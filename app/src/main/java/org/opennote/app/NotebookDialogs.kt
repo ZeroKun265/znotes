@@ -12,6 +12,7 @@ import android.widget.TextView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.R as MaterialR
 import org.opennote.core.ColorHex
+import org.opennote.core.CoverStyle
 import org.opennote.core.Folder
 import org.opennote.core.NoteKind
 import org.opennote.core.TemplateSpec
@@ -25,13 +26,13 @@ object NotebookDialogs {
     fun showCreateNotebook(
         context: Context,
         kind: NoteKind,
-        onCreate: (title: String, spec: TemplateSpec) -> Unit
+        onCreate: (title: String, spec: TemplateSpec, cover: CoverStyle) -> Unit
     ) {
         val isWhiteboard = kind == NoteKind.WHITEBOARD
         val defaultSpec = TemplateSpec(
             template = if (isWhiteboard) org.opennote.core.PageTemplate.DOTS else org.opennote.core.PageTemplate.RULE
         )
-        val picker = TemplatePickerHelper(context, defaultSpec)
+        val picker = TemplatePickerHelper(context, defaultSpec, CoverStyle.NONE, showSizeAndCover = !isWhiteboard)
         val titleInput = EditText(context).apply {
             hint = if (isWhiteboard) "Whiteboard title" else "Notebook title"
             setSingleLine(true)
@@ -53,7 +54,7 @@ object NotebookDialogs {
                 val title = titleInput.text.toString().trim().ifEmpty {
                     if (isWhiteboard) "Untitled Whiteboard" else "Untitled Notebook"
                 }
-                onCreate(title, picker.spec)
+                onCreate(title, picker.spec, picker.cover)
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -64,7 +65,7 @@ object NotebookDialogs {
         initial: TemplateSpec,
         onApply: (TemplateSpec, applyAllPages: Boolean) -> Unit
     ) {
-        val picker = TemplatePickerHelper(context, initial)
+        val picker = TemplatePickerHelper(context, initial, showSizeAndCover = false)
         val content = paddedColumn(context).apply { addView(picker.view) }
         val scroll = ScrollView(context).apply { addView(content) }
 

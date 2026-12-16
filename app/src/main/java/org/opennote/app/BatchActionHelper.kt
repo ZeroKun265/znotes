@@ -150,26 +150,38 @@ object BatchActionHelper {
         context: Context,
         library: Library,
         selectedFolders: List<Folder>,
-        selectedNotes: List<Note>
+        selectedNotes: List<Note>,
+        onPickSingle: (Note, asPdf: Boolean) -> Unit,
+        onPickZip: (List<Note>, asPdf: Boolean) -> Unit
     ) {
         val allNotes = LinkedHashMap<String, Note>()
         selectedNotes.forEach { allNotes[it.id] = it }
         selectedFolders.forEach { folder ->
             library.notesInRecursive(folder.id).forEach { allNotes[it.id] = it }
         }
-
-        // TODO(batch-export): Implement multi-format batch export once export options (PDF, SVG, .onote, etc.) are added.
-        // - If allNotes.size == 1, export the single note directly in the user-chosen format (PDF / SVG / .onote).
-        // - If allNotes.size > 1 (e.g., multiple notes or a folder containing multiple files recursively),
-        //   bundle all exported files into a single .zip archive while preserving folder structure.
-        MaterialAlertDialogBuilder(context)
-            .setTitle("Batch Export")
-            .setMessage(
-                "Prepared ${allNotes.size} note(s) (including recursive folder contents).\n\n" +
-                    "Batch export (PDF, SVG, .onote, and multi-file ZIP packaging) will be enabled in a future update."
-            )
-            .setPositiveButton("OK", null)
-            .show()
+        val list = allNotes.values.toList()
+        if (list.isEmpty()) {
+            Toast.makeText(context, "No notes in selection to export", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (list.size == 1) {
+            val single = list.first()
+            MaterialAlertDialogBuilder(context)
+                .setTitle("Export \"${single.title}\"")
+                .setItems(arrayOf("Export as PDF", "Export as .onote")) { _, which ->
+                    onPickSingle(single, which == 0)
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        } else {
+            MaterialAlertDialogBuilder(context)
+                .setTitle("Export ${list.size} notes (ZIP)")
+                .setItems(arrayOf("ZIP of PDFs", "ZIP of .onote archives")) { _, which ->
+                    onPickZip(list, which == 0)
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
     }
 
     fun mergeSelected(

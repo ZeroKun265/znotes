@@ -49,8 +49,8 @@ class PaperPreviewView(context: Context) : View(context) {
         patternPaint.color = spec.paperColor
         canvas.drawRect(rect, patternPaint)
 
-        // Scale spacing relative to a virtual 1000-wide page so preview reflects spacing changes accurately.
-        val scale = w / 1000f
+        val (pw, ph) = spec.dimensions()
+        val scale = w / pw
         canvas.save()
         canvas.scale(scale, scale)
         PageRenderer.drawPattern(
@@ -60,7 +60,7 @@ class PaperPreviewView(context: Context) : View(context) {
             color = spec.patternColor,
             left = 0f,
             top = 0f,
-            right = 1000f,
+            right = pw,
             bottom = h / scale,
             paint = patternPaint,
             scaleHint = scale.coerceAtLeast(0.25f)

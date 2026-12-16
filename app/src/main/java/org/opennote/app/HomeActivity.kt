@@ -8,11 +8,13 @@ import android.view.MenuItem
 import android.view.View
 import android.widget.PopupMenu
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SearchView
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.recyclerview.widget.GridLayoutManager
@@ -52,8 +54,11 @@ class HomeActivity : AppCompatActivity() {
     private var searchQuery: String = ""
     private val selectedTagIds = linkedSetOf<String>()
     private var inTrashMode: Boolean = false
+    private var inUnfiledMode: Boolean = false
     private var selectionMode: Boolean = false
     private val selectedKeys = linkedSetOf<String>()
+    private var pendingExportNotes: List<Note> = emptyList()
+    private var pendingExportAsPdf: Boolean = true
 
     private val upArrow by lazy { ContextCompat.getDrawable(this, R.drawable.ic_arrow_back) }
     private val openNoteLauncher = registerForActivityResult(StartActivityForResult()) { reload() }
@@ -73,6 +78,27 @@ class HomeActivity : AppCompatActivity() {
     private val openDocLauncher = registerForActivityResult(OpenDocument()) { uri ->
         if (uri != null) runImport(uri, pendingImportType)
     }
+    private val batchExportPdfLauncher = registerForActivityResult(CreateDocument("application/pdf")) { uri ->
+        val note = pendingExportNotes.firstOrNull() ?: return@registerForActivityResult
+        if (uri != null) runBatchExport {
+            val spec = org.opennote.core.TemplateSpec(note.template, note.patternSpacing,
+                ColorHex.parse(note.patternColor), ColorHex.parse(note.paperColor))
+            DocumentExporter.exportPdf(this, uri, store.loadDoc(note.id, note.kind, spec))
+        }
+    }
+    private val batchExportZipLauncher = registerForActivityResult(CreateDocument("application/zip")) { uri ->
+        val notes = pendingExportNotes
+        if (uri != null && notes.isNotEmpty()) runBatchExport {
+            if (notes.size == 1 && !pendingExportAsPdf) {
+                val n = notes.first()
+                val spec = org.opennote.core.TemplateSpec(n.template, n.patternSpacing,
+                    ColorHex.parse(n.patternColor), ColorHex.parse(n.paperColor))
+                DocumentExporter.exportOnote(this, uri, store.loadDoc(n.id, n.kind, spec))
+            } else {
+                DocumentExporter.exportBatchZip(this, uri, store, notes, pendingExportAsPdf)
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         settingsStore = SettingsStore(this)
@@ -91,6 +117,7 @@ class HomeActivity : AppCompatActivity() {
             onToggleViewStyle = ::toggleViewStyle,
             onOpenSortMenu = ::showSortMenu,
             onSelectTreeFolder = ::jumpToTreeFolder,
+            onSelectUnfiled = ::openUnfiled,
             onSelectTrash = ::openTrashBin
         )
         setContentView(ui.buildRoot(::batchDelete, ::batchDuplicate, ::batchMove, ::batchTag, ::batchExport, ::batchMerge))
@@ -101,6 +128,7 @@ class HomeActivity : AppCompatActivity() {
             saved.filterNotNull().forEach { navStack.addLast(it) }
         }
         inTrashMode = savedInstanceState?.getBoolean("trash") == true
+        inUnfiledMode = savedInstanceState?.getBoolean("unfiled") == true
 
         adapter = HomeAdapter(
             store = store,
@@ -121,6 +149,7 @@ class HomeActivity : AppCompatActivity() {
                 when {
                     selectionMode -> exitSelectionMode()
                     inTrashMode -> exitTrashBin()
+                    inUnfiledMode -> { inUnfiledMode = false; render() }
                     !goUp() -> finish()
                 }
             }
@@ -192,7 +221,7 @@ class HomeActivity : AppCompatActivity() {
     private fun render() {
         val current = navStack.lastOrNull()
         val all = HomeQueryHelper.buildItems(
-            library, current, searchQuery, selectedTagIds, appSettings.sortMode, appSettings.pinFolders, inTrashMode
+            library, current, searchQuery, selectedTagIds, appSettings.sortMode, appSettings.pinFolders, inTrashMode, inUnfiledMode
         )
         adapter.viewStyle = appSettings.libraryViewStyle
         adapter.selectionMode = selectionMode
@@ -200,9 +229,13 @@ class HomeActivity : AppCompatActivity() {
         adapter.showDragHandles = appSettings.sortMode == SortMode.CUSTOM && !inTrashMode
         adapter.tagsById = library.tags.associateBy { it.id }
         adapter.submit(all)
-        ui.emptyView.text = if (inTrashMode) "Trash bin is empty." else getString(R.string.empty_folder_hint)
+        ui.emptyView.text = when {
+            inTrashMode -> "Trash bin is empty."
+            inUnfiledMode -> "No unfiled notes."
+            else -> getString(R.string.empty_folder_hint)
+        }
         ui.emptyView.visibility = if (all.isEmpty()) View.VISIBLE else View.GONE
-        ui.folderTree.update(library, current, inTrashMode)
+        ui.folderTree.update(library, current, inTrashMode, inUnfiledMode)
         ui.updateToolbarIcons(appSettings.showFolderTree, appSettings.libraryViewStyle, selectedTagIds.size)
 
         if (selectionMode) {
@@ -223,24 +256,34 @@ class HomeActivity : AppCompatActivity() {
         } else {
             supportActionBar?.title = when {
                 inTrashMode -> "Trash Bin"
+                inUnfiledMode -> "Unfiled"
                 current != null -> library.folder(current)?.name ?: getString(R.string.app_name)
                 else -> getString(R.string.app_name)
             }
-            ui.toolbar.navigationIcon = if (inTrashMode || current != null) upArrow else null
-            supportActionBar?.setDisplayHomeAsUpEnabled(inTrashMode || current != null)
+            ui.toolbar.navigationIcon = if (inTrashMode || inUnfiledMode || current != null) upArrow else null
+            supportActionBar?.setDisplayHomeAsUpEnabled(inTrashMode || inUnfiledMode || current != null)
             ui.fab.visibility = if (inTrashMode) View.GONE else View.VISIBLE
             ui.controlStrip.visibility = View.VISIBLE
             ui.batchBar.visibility = View.GONE
         }
 
         val path = library.folderPath(current)
-        ui.renderBreadcrumbs(inTrashMode, path, { navStack.clear(); render() }) { idx ->
-            navStack.clear(); path.take(idx + 1).forEach { navStack.addLast(it.id) }; render()
+        ui.renderBreadcrumbs(inTrashMode, inUnfiledMode, path, { inUnfiledMode = false; navStack.clear(); render() }) { idx ->
+            inUnfiledMode = false; navStack.clear(); path.take(idx + 1).forEach { navStack.addLast(it.id) }; render()
         }
+    }
+
+    private fun openUnfiled() {
+        inTrashMode = false
+        inUnfiledMode = true
+        exitSelectionMode()
+        invalidateOptionsMenu()
+        render()
     }
 
     private fun openTrashBin() {
         inTrashMode = true
+        inUnfiledMode = false
         exitSelectionMode()
         invalidateOptionsMenu()
         render()
@@ -300,6 +343,7 @@ class HomeActivity : AppCompatActivity() {
 
     private fun jumpToTreeFolder(folderId: String?) {
         inTrashMode = false
+        inUnfiledMode = false
         navStack.clear()
         if (folderId != null) library.folderPath(folderId).forEach { navStack.addLast(it.id) }
         invalidateOptionsMenu()
@@ -351,7 +395,33 @@ class HomeActivity : AppCompatActivity() {
 
     private fun batchExport() {
         val (folders, notes) = selectedEntities()
-        BatchActionHelper.exportSelected(this, library, folders, notes)
+        BatchActionHelper.exportSelected(
+            context = this,
+            library = library,
+            selectedFolders = folders,
+            selectedNotes = notes,
+            onPickSingle = { single, asPdf ->
+                pendingExportNotes = listOf(single)
+                pendingExportAsPdf = asPdf
+                if (asPdf) batchExportPdfLauncher.launch("${single.title}.pdf")
+                else batchExportZipLauncher.launch("${single.title}.onote")
+            },
+            onPickZip = { list, asPdf ->
+                pendingExportNotes = list
+                pendingExportAsPdf = asPdf
+                batchExportZipLauncher.launch("opennote-export.zip")
+            }
+        )
+    }
+
+    private fun runBatchExport(action: () -> Unit) {
+        Thread {
+            val res = runCatching { action() }
+            runOnUiThread {
+                res.onSuccess { Toast.makeText(this, "Exported successfully", Toast.LENGTH_SHORT).show(); exitSelectionMode() }
+                    .onFailure { Toast.makeText(this, it.message ?: "Export failed", Toast.LENGTH_LONG).show() }
+            }
+        }.start()
     }
 
     private fun batchMerge() {
@@ -366,6 +436,7 @@ class HomeActivity : AppCompatActivity() {
     private fun goUp(): Boolean {
         if (selectionMode) { exitSelectionMode(); return true }
         if (inTrashMode) { exitTrashBin(); return true }
+        if (inUnfiledMode) { inUnfiledMode = false; render(); return true }
         if (navStack.isEmpty()) return false
         navStack.removeLast(); render(); return true
     }
@@ -387,13 +458,15 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private fun createNotebookPrompt(kind: NoteKind) {
-        NotebookDialogs.showCreateNotebook(this, kind) { title, spec ->
+        NotebookDialogs.showCreateNotebook(this, kind) { title, spec, cover ->
+            val targetFolder = if (inUnfiledMode) null else navStack.lastOrNull()
             val note = library.createNote(
-                title = title, folderId = navStack.lastOrNull(), kind = kind,
+                title = title, folderId = targetFolder, kind = kind,
                 template = spec.template, patternSpacing = spec.spacing,
-                patternColor = ColorHex.format(spec.patternColor), paperColor = ColorHex.format(spec.paperColor), pageCount = 1
+                patternColor = ColorHex.format(spec.patternColor), paperColor = ColorHex.format(spec.paperColor),
+                pageCount = 1, cover = cover
             )
-            val doc = NotebookDoc(kind = kind, defaultTemplate = spec, pages = listOf(Page.fromTemplate(spec)))
+            val doc = NotebookDoc(kind = kind, defaultTemplate = spec, cover = cover, pages = listOf(Page.fromTemplate(spec)))
             render()
             Thread { store.saveDoc(note.id, doc); store.save(library); runOnUiThread { openNote(note) } }.start()
         }
@@ -460,5 +533,6 @@ class HomeActivity : AppCompatActivity() {
         super.onSaveInstanceState(outState)
         outState.putStringArrayList("nav", ArrayList(navStack))
         outState.putBoolean("trash", inTrashMode)
+        outState.putBoolean("unfiled", inUnfiledMode)
     }
 }

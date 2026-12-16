@@ -55,6 +55,7 @@ object ThumbnailCache {
             c,
             page,
             bg,
+            { null },
             Paint(Paint.ANTI_ALIAS_FLAG),
             Paint(Paint.ANTI_ALIAS_FLAG),
             Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG),

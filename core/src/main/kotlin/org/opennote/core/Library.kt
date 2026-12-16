@@ -93,7 +93,8 @@ class Library(
         patternSpacing: Float = TemplateSpec.DEFAULT_SPACING,
         patternColor: String = "#FF808080",
         paperColor: String = "#FFFFFFFF",
-        pageCount: Int = 1
+        pageCount: Int = 1,
+        cover: CoverStyle = CoverStyle.NONE
     ): Note {
         require(title.isNotBlank()) { "note title required" }
         require(folderId == null || folderIndex.containsKey(folderId)) { "unknown folder" }
@@ -110,11 +111,18 @@ class Library(
             patternSpacing = patternSpacing,
             patternColor = patternColor,
             paperColor = paperColor,
-            pageCount = pageCount.coerceAtLeast(1)
+            pageCount = pageCount.coerceAtLeast(1),
+            cover = cover
         )
         notes = notes + note
         return note
     }
+
+    fun setNoteLocked(id: String, locked: Boolean): Note =
+        replaceNote(id) { it.copy(locked = locked) }
+
+    fun setNoteCover(id: String, cover: CoverStyle): Note =
+        replaceNote(id) { it.copy(cover = cover) }
 
     fun moveNote(id: String, newFolderId: String?): Note {
         require(newFolderId == null || folderIndex.containsKey(newFolderId)) { "unknown folder" }

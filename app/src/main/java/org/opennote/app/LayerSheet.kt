@@ -1,0 +1,157 @@
+package org.opennote.app
+
+import android.content.Context
+import android.graphics.Color
+import android.view.Gravity
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.R as MaterialR
+import org.opennote.core.Page
+import org.opennote.core.PageLayer
+import java.util.UUID
+
+/**
+ * Bottom sheet for managing layers on the current page: add layer, select active
+ * layer, toggle visibility, lock/unlock, rename, merge down, or delete.
+ */
+object LayerSheet {
+
+    fun show(context: Context, page: Page, onUpdatePage: (Page) -> Unit) {
+        var cur = page
+        val dialog = BottomSheetDialog(context)
+        val listCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+
+        fun rebuild() {
+            listCol.removeAllViews()
+            cur.layers.forEachIndexed { idx, layer ->
+                val isActive = layer.id == cur.activeLayerId
+                val card = MaterialCardView(context).apply {
+                    radius = UiUtils.dpF(context, 12f)
+                    strokeWidth = UiUtils.dp(context, if (isActive) 2 else 1)
+                    setStrokeColor(if (isActive) UiUtils.colorPrimary(context) else UiUtils.themeColor(context, MaterialR.attr.colorOutlineVariant, Color.LTGRAY))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = UiUtils.dp(context, 8)
+                    }
+                    setOnClickListener {
+                        cur = cur.copy(activeLayerId = layer.id)
+                        onUpdatePage(cur)
+                        rebuild()
+                    }
+                }
+                val row = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(UiUtils.dp(context, 12), UiUtils.dp(context, 10), UiUtils.dp(context, 8), UiUtils.dp(context, 10))
+                }
+                row.addView(TextView(context).apply {
+                    text = if (isActive) "${layer.name} (Active)" else layer.name
+                    textSize = 14f
+                    setTypeface(typeface, if (isActive) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                row.addView(chipAction(context, if (layer.visible) "Hide" else "Show") {
+                    val updated = cur.layers.map { if (it.id == layer.id) it.copy(visible = !it.visible) else it }
+                    cur = cur.copy(layers = updated)
+                    onUpdatePage(cur)
+                    rebuild()
+                })
+                row.addView(chipAction(context, if (layer.locked) "Unlock" else "Lock") {
+                    val updated = cur.layers.map { if (it.id == layer.id) it.copy(locked = !it.locked) else it }
+                    cur = cur.copy(layers = updated)
+                    onUpdatePage(cur)
+                    rebuild()
+                })
+                row.addView(chipAction(context, "•••") {
+                    val items = mutableListOf("Rename")
+                    if (idx > 0) items.add("Merge down")
+                    if (cur.layers.size > 1) items.add("Delete")
+                    MaterialAlertDialogBuilder(context)
+                        .setTitle(layer.name)
+                        .setItems(items.toTypedArray()) { _, which ->
+                            when (items[which]) {
+                                "Rename" -> NotebookDialogs.showRenameDialog(context, "Rename Layer", layer.name) { newName ->
+                                    cur = cur.copy(layers = cur.layers.map { if (it.id == layer.id) it.copy(name = newName) else it })
+                                    onUpdatePage(cur); rebuild()
+                                }
+                                "Merge down" -> {
+                                    val belowId = cur.layers[idx - 1].id
+                                    val movedStrokes = cur.strokes.map { if (it.layerId == layer.id) it.copy(layerId = belowId) else it }
+                                    val movedObjects = cur.objects.map { if (it.layerId == layer.id) it.copy(layerId = belowId) else it }
+                                    val remLayers = cur.layers.filterNot { it.id == layer.id }
+                                    cur = cur.copy(
+                                        strokes = movedStrokes,
+                                        objects = movedObjects,
+                                        layers = remLayers,
+                                        activeLayerId = if (cur.activeLayerId == layer.id) belowId else cur.activeLayerId
+                                    )
+                                    onUpdatePage(cur); rebuild()
+                                }
+                                "Delete" -> {
+                                    val remLayers = cur.layers.filterNot { it.id == layer.id }
+                                    cur = cur.copy(
+                                        strokes = cur.strokes.filterNot { it.layerId == layer.id },
+                                        objects = cur.objects.filterNot { it.layerId == layer.id },
+                                        layers = remLayers,
+                                        activeLayerId = if (cur.activeLayerId == layer.id) remLayers.first().id else cur.activeLayerId
+                                    )
+                                    onUpdatePage(cur); rebuild()
+                                }
+                            }
+                        }.show()
+                })
+                card.addView(row)
+                listCol.addView(card)
+            }
+        }
+        rebuild()
+
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val p = UiUtils.dp(context, 16)
+            setPadding(p, p, p, UiUtils.dp(context, 24))
+        }
+        val header = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = UiUtils.dp(context, 12)
+            }
+        }
+        header.addView(TextView(context).apply {
+            text = "Layers"
+            textSize = 18f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        header.addView(MaterialButton(context).apply {
+            text = "+ Add Layer"
+            setOnClickListener {
+                val nextNum = cur.layers.size + 1
+                val added = PageLayer(id = "layer_${UUID.randomUUID().toString().take(6)}", name = "Layer $nextNum")
+                cur = cur.copy(layers = cur.layers + added, activeLayerId = added.id)
+                onUpdatePage(cur)
+                rebuild()
+            }
+        })
+        root.addView(header)
+        root.addView(ScrollView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiUtils.dp(context, 280))
+            addView(listCol)
+        })
+        dialog.setContentView(root)
+        dialog.show()
+    }
+
+    private fun chipAction(context: Context, label: String, onClick: () -> Unit) = TextView(context).apply {
+        text = label
+        textSize = 12f
+        setTextColor(UiUtils.colorPrimary(context))
+        setPadding(UiUtils.dp(context, 8), UiUtils.dp(context, 4), UiUtils.dp(context, 8), UiUtils.dp(context, 4))
+        setOnClickListener { onClick() }
+    }
+}

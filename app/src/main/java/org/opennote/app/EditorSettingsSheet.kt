@@ -1,0 +1,189 @@
+package org.opennote.app
+
+import android.content.Context
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.chip.Chip
+import com.google.android.material.chip.ChipGroup
+import org.opennote.core.AppSettings
+import org.opennote.core.NoteKind
+import org.opennote.core.NotebookDoc
+import org.opennote.core.PalmRejectionMode
+
+private enum class EditorSettingsTab { COMMON, CANVAS, WRITING, MORE }
+
+interface EditorSettingsCallbacks {
+    fun onExportPdf()
+    fun onExportPng()
+    fun onExportOnote()
+    fun onAddPageToOutline()
+    fun onChangeTemplate()
+    fun onToggleSplitScreen()
+    fun onReadingInDuplicate()
+    fun onToggleSmartDark(enabled: Boolean)
+    fun onTogglePinToolbar(enabled: Boolean)
+    fun onCustomizeToolbar()
+    fun onOpenTimer()
+    fun onOpenVideo()
+    fun onToggleAutoAddPage(enabled: Boolean)
+    fun onToggleTurnHorizontal(horizontal: Boolean)
+    fun onCopyCurrentPage()
+    fun onExpandCurrentPage()
+    fun onRotateCurrentPage()
+    fun onToggleShapeRecognition(enabled: Boolean)
+    fun onToggleRulerUnits(metric: Boolean)
+    fun onPickPalmRejection()
+    fun onToggleFingerPan(enabled: Boolean)
+    fun onShowBasicInfo()
+    fun onConfigureLock()
+    fun onSaveHistoryVersion()
+    fun onRestoreHistoryVersion()
+    fun onOpenAppSettings()
+}
+
+/**
+ * 4-tab in-editor settings bottom sheet (Common, Canvas, Writing, More)
+ * mirroring FreeNotes' quick-settings workflow in Material 3 style.
+ */
+object EditorSettingsSheet {
+
+    fun show(
+        context: Context,
+        doc: NotebookDoc,
+        settings: AppSettings,
+        splitActive: Boolean,
+        cb: EditorSettingsCallbacks
+    ) {
+        val dialog = BottomSheetDialog(context)
+        var tab = EditorSettingsTab.COMMON
+        val ui = SettingsUiBuilder(context, settings)
+
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val p = UiUtils.dp(context, 16)
+            setPadding(p, p, p, UiUtils.dp(context, 24))
+        }
+
+        val tabs = ChipGroup(context).apply {
+            isSingleSelection = true
+            isSelectionRequired = true
+            chipSpacingHorizontal = UiUtils.dp(context, 6)
+        }
+        val contentCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+
+        fun rebuild() {
+            contentCol.removeAllViews()
+            when (tab) {
+                EditorSettingsTab.COMMON -> {
+                    contentCol.addView(ui.actionRow("Export as PDF", "Share or save multi-page PDF") { dialog.dismiss(); cb.onExportPdf() })
+                    contentCol.addView(ui.divider())
+                    contentCol.addView(ui.actionRow("Export Current Page (PNG)", "Save current page image") { dialog.dismiss(); cb.onExportPng() })
+                    contentCol.addView(ui.divider())
+                    contentCol.addView(ui.actionRow("Export .onote", "Portable archive with strokes & assets") { dialog.dismiss(); cb.onExportOnote() })
+                    contentCol.addView(ui.divider())
+                    contentCol.addView(ui.actionRow("Add Page to Outline", "Bookmark current page in outlines") { dialog.dismiss(); cb.onAddPageToOutline() })
+                    contentCol.addView(ui.divider())
+                    contentCol.addView(ui.actionRow("Change Template", "Pattern, spacing, paper & line color") { dialog.dismiss(); cb.onChangeTemplate() })
+                    contentCol.addView(ui.divider())
+                    contentCol.addView(ui.actionRow(if (splitActive) "Close Split Screen" else "In-App Split Screen", "View another note side-by-side") {
+                        dialog.dismiss(); cb.onToggleSplitScreen()
+                    })
+                    contentCol.addView(ui.divider())
+                    contentCol.addView(ui.actionRow("Reading in Duplicate", "Open this same note in split view") { dialog.dismiss(); cb.onReadingInDuplicate() })
+                    contentCol.addView(ui.divider())
+                    contentCol.addView(ui.actionRow("Study Timer", "Pomodoro & stopwatch while writing") { dialog.dismiss(); cb.onOpenTimer() })
+                    contentCol.addView(ui.divider())
+                    contentCol.addView(ui.actionRow("Study Video Panel", "Watch lectures alongside your notes") { dialog.dismiss(); cb.onOpenVideo() })
+                    contentCol.addView(ui.divider())
+                    contentCol.addView(ui.switchRow("Smart Dark Paper", "Invert light paper & dark ink for night reading", doc.smartDarkInversion) {
+                        cb.onToggleSmartDark(it)
+                    })
+                    contentCol.addView(ui.divider())
+                    contentCol.addView(ui.actionRow("Customize Toolbar", "Reorder or toggle editor tools") { dialog.dismiss(); cb.onCustomizeToolbar() })
+                    contentCol.addView(ui.divider())
+                    contentCol.addView(ui.switchRow("Pin Toolbar to Top", "Keep drawing tools visible at the top", settings.pinEditorToolbar) {
+                        cb.onTogglePinToolbar(it)
+                    })
+                }
+                EditorSettingsTab.CANVAS -> {
+                    if (doc.kind == NoteKind.NOTEBOOK) {
+                        contentCol.addView(ui.switchRow("Auto-add New Page", "Create a page when writing on the last page", doc.autoAddPage) {
+                            cb.onToggleAutoAddPage(it)
+                        })
+                        contentCol.addView(ui.divider())
+                        contentCol.addView(ui.switchRow("Horizontal Page Turning", "Lay out pages side-by-side instead of vertical", doc.turnHorizontal) {
+                            cb.onToggleTurnHorizontal(it)
+                        })
+                        contentCol.addView(ui.divider())
+                        contentCol.addView(ui.actionRow("Copy Page", "Duplicate the current page after itself") { dialog.dismiss(); cb.onCopyCurrentPage() })
+                        contentCol.addView(ui.divider())
+                    }
+                    contentCol.addView(ui.actionRow("Expand Page", "Increase current page width or height") { dialog.dismiss(); cb.onExpandCurrentPage() })
+                    contentCol.addView(ui.divider())
+                    contentCol.addView(ui.actionRow("Rotate This Page 90°", "Rotate page dimensions, strokes, and objects") { dialog.dismiss(); cb.onRotateCurrentPage() })
+                }
+                EditorSettingsTab.WRITING -> {
+                    contentCol.addView(ui.switchRow("Shape Recognition", "Hold pen at end of stroke to snap lines, circles & boxes", settings.shapeRecognition) {
+                        cb.onToggleShapeRecognition(it)
+                    })
+                    contentCol.addView(ui.divider())
+                    contentCol.addView(ui.actionRow("Palm Rejection", SettingsDialogs.palmLabel(settings.palmRejection)) {
+                        dialog.dismiss(); cb.onPickPalmRejection()
+                    })
+                    contentCol.addView(ui.divider())
+                    contentCol.addView(ui.switchRow("Finger Panning (Stylus Active)", "Use stylus to write and 1 finger to pan", settings.fingerPanWhenStylus) {
+                        cb.onToggleFingerPan(it)
+                    })
+                    contentCol.addView(ui.divider())
+                    contentCol.addView(ui.switchRow("Metric Ruler Units", "Show cm on ruler (off = inches)", settings.rulerMetric) {
+                        cb.onToggleRulerUnits(it)
+                    })
+                }
+                EditorSettingsTab.MORE -> {
+                    contentCol.addView(ui.actionRow("Basic Information", "Page count, strokes, objects, and format") { dialog.dismiss(); cb.onShowBasicInfo() })
+                    contentCol.addView(ui.divider())
+                    contentCol.addView(ui.actionRow(if (doc.lockPinHash != null) "Note Lock (Enabled)" else "Add Lock (PIN)", "Require PIN when opening this notebook") {
+                        dialog.dismiss(); cb.onConfigureLock()
+                    })
+                    contentCol.addView(ui.divider())
+                    contentCol.addView(ui.actionRow("Save Current Note as History Version", "Create a restorable snapshot") {
+                        dialog.dismiss(); cb.onSaveHistoryVersion()
+                    })
+                    contentCol.addView(ui.divider())
+                    contentCol.addView(ui.actionRow("Restore History Version", "Revert to a previously saved snapshot") {
+                        dialog.dismiss(); cb.onRestoreHistoryVersion()
+                    })
+                    contentCol.addView(ui.divider())
+                    contentCol.addView(ui.actionRow("All App Settings", "Themes, OLED, backups, stylus buttons, language") {
+                        dialog.dismiss(); cb.onOpenAppSettings()
+                    })
+                }
+            }
+        }
+
+        listOf(
+            EditorSettingsTab.COMMON to "Common",
+            EditorSettingsTab.CANVAS to "Canvas",
+            EditorSettingsTab.WRITING to "Writing",
+            EditorSettingsTab.MORE to "More"
+        ).forEach { (et, label) ->
+            tabs.addView(Chip(context).apply {
+                id = View.generateViewId(); text = label; isCheckable = true; isChecked = et == tab
+                setOnClickListener { tab = et; rebuild() }
+            })
+        }
+
+        root.addView(tabs)
+        root.addView(ScrollView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiUtils.dp(context, 360)).apply {
+                topMargin = UiUtils.dp(context, 8)
+            }
+            addView(contentCol)
+        })
+        rebuild()
+        dialog.setContentView(root)
+        dialog.show()
+    }
+}

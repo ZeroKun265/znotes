@@ -1,0 +1,82 @@
+package org.opennote.core
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+internal data class PointDto(val x: Float, val y: Float, val pressure: Float)
+
+@Serializable
+internal data class StrokeDto(
+    val tool: String,
+    val color: String,
+    val width: Float,
+    val points: List<PointDto>,
+    val layerId: String = DEFAULT_LAYER_ID
+)
+
+@Serializable
+internal data class PageObjectDto(
+    val id: String,
+    val kind: String,
+    val x: Float,
+    val y: Float,
+    val width: Float,
+    val height: Float,
+    val text: String = "",
+    val color: String = "#FF111827",
+    val fontSize: Float = 28f,
+    val assetPath: String? = null,
+    val stickerId: String? = null,
+    val layerId: String = DEFAULT_LAYER_ID
+)
+
+@Serializable
+internal data class PageLayerDto(
+    val id: String = DEFAULT_LAYER_ID,
+    val name: String = "Layer 1",
+    val visible: Boolean = true,
+    val locked: Boolean = false
+)
+
+@Serializable
+internal data class TemplateDto(
+    val template: String = "plain",
+    val spacing: Float = TemplateSpec.DEFAULT_SPACING,
+    val patternColor: String = "#FF808080",
+    val paperColor: String = "#FFFFFFFF",
+    val pageSize: String = "A4",
+    val orientation: String = "PORTRAIT"
+)
+
+@Serializable
+internal data class PageDto(
+    val width: Float = Page.WIDTH,
+    val height: Float = Page.HEIGHT,
+    val template: String = "plain",
+    val patternSpacing: Float = TemplateSpec.DEFAULT_SPACING,
+    val patternColor: String = "#FF808080",
+    val paperColor: String = "#FFFFFFFF",
+    val backgroundAsset: String? = null,
+    val strokes: List<StrokeDto> = emptyList(),
+    val objects: List<PageObjectDto> = emptyList(),
+    val layers: List<PageLayerDto> = listOf(PageLayerDto()),
+    val activeLayerId: String = DEFAULT_LAYER_ID,
+    val bookmarked: Boolean = false,
+    val extractedText: String = ""
+)
+
+@Serializable
+internal data class ManifestDto(
+    val format: String,
+    val version: Int,
+    val pages: Int,
+    val kind: String = "notebook",
+    val cover: String = "none",
+    val defaultTemplate: TemplateDto? = null,
+    val outlines: List<OutlineEntry> = emptyList(),
+    val audioClips: List<AudioClip> = emptyList(),
+    val turnHorizontal: Boolean = false,
+    val autoAddPage: Boolean = false,
+    val smartDarkInversion: Boolean = false,
+    val lockPinHash: String? = null
+)

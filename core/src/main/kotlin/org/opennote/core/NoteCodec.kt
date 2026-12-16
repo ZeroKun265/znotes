@@ -1,6 +1,5 @@
 package org.opennote.core
 
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.InputStream
 import java.io.OutputStream
@@ -11,46 +10,10 @@ import java.util.zip.ZipOutputStream
 /**
  * Reads and writes .onote files (see docs/FORMAT.md): a ZIP of UTF-8 JSON with a
  * manifest, one numbered file per page, and optional binary assets under assets/.
- * Readers reject a newer version and an unknown format.
  */
 object NoteCodec {
     const val FORMAT = "onote"
     const val VERSION = 1
-
-    @Serializable
-    private data class PointDto(val x: Float, val y: Float, val pressure: Float)
-
-    @Serializable
-    private data class StrokeDto(val tool: String, val color: String, val width: Float, val points: List<PointDto>)
-
-    @Serializable
-    private data class TemplateDto(
-        val template: String = "plain",
-        val spacing: Float = TemplateSpec.DEFAULT_SPACING,
-        val patternColor: String = "#FF808080",
-        val paperColor: String = "#FFFFFFFF"
-    )
-
-    @Serializable
-    private data class PageDto(
-        val width: Float = Page.WIDTH,
-        val height: Float = Page.HEIGHT,
-        val template: String = "plain",
-        val patternSpacing: Float = TemplateSpec.DEFAULT_SPACING,
-        val patternColor: String = "#FF808080",
-        val paperColor: String = "#FFFFFFFF",
-        val backgroundAsset: String? = null,
-        val strokes: List<StrokeDto> = emptyList()
-    )
-
-    @Serializable
-    private data class ManifestDto(
-        val format: String,
-        val version: Int,
-        val pages: Int,
-        val kind: String = "notebook",
-        val defaultTemplate: TemplateDto? = null
-    )
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -69,7 +32,14 @@ object NoteCodec {
                 version = VERSION,
                 pages = doc.pages.size,
                 kind = doc.kind.name.lowercase(),
-                defaultTemplate = doc.defaultTemplate.toDto()
+                cover = doc.cover.name.lowercase(),
+                defaultTemplate = doc.defaultTemplate.toDto(),
+                outlines = doc.outlines,
+                audioClips = doc.audioClips,
+                turnHorizontal = doc.turnHorizontal,
+                autoAddPage = doc.autoAddPage,
+                smartDarkInversion = doc.smartDarkInversion,
+                lockPinHash = doc.lockPinHash
             )
             z.putNextEntry(ZipEntry("manifest.json"))
             z.write(json.encodeToString(ManifestDto.serializer(), manifest).toByteArray(Charsets.UTF_8))
@@ -120,10 +90,17 @@ object NoteCodec {
                 (byIndex[n] ?: throw IllegalArgumentException("missing page $n")).toModel()
             }
             NotebookDoc(
-                kind = parseKind(m.kind),
+                kind = parseEnum(m.kind, NoteKind.NOTEBOOK),
                 defaultTemplate = m.defaultTemplate?.toModel() ?: TemplateSpec(),
+                cover = parseEnum(m.cover, CoverStyle.NONE),
                 pages = pages,
-                assets = assets
+                outlines = m.outlines,
+                audioClips = m.audioClips,
+                assets = assets,
+                turnHorizontal = m.turnHorizontal,
+                autoAddPage = m.autoAddPage,
+                smartDarkInversion = m.smartDarkInversion,
+                lockPinHash = m.lockPinHash
             )
         }
     }
@@ -132,14 +109,18 @@ object NoteCodec {
         template = template.name.lowercase(),
         spacing = spacing,
         patternColor = ColorHex.format(patternColor),
-        paperColor = ColorHex.format(paperColor)
+        paperColor = ColorHex.format(paperColor),
+        pageSize = pageSize.name,
+        orientation = orientation.name
     )
 
     private fun TemplateDto.toModel() = TemplateSpec(
-        template = parseTemplate(template),
+        template = parseEnum(template, PageTemplate.PLAIN),
         spacing = spacing.coerceIn(TemplateSpec.MIN_SPACING, TemplateSpec.MAX_SPACING),
         patternColor = runCatching { ColorHex.parse(patternColor) }.getOrDefault(TemplateSpec.DEFAULT_PATTERN_COLOR),
-        paperColor = runCatching { ColorHex.parse(paperColor) }.getOrDefault(TemplateSpec.DEFAULT_PAPER_COLOR)
+        paperColor = runCatching { ColorHex.parse(paperColor) }.getOrDefault(TemplateSpec.DEFAULT_PAPER_COLOR),
+        pageSize = parseEnum(pageSize, PageSize.A4),
+        orientation = parseEnum(orientation, PageOrientation.PORTRAIT)
     )
 
     private fun Page.toDto() = PageDto(
@@ -150,37 +131,74 @@ object NoteCodec {
         patternColor = ColorHex.format(patternColor),
         paperColor = ColorHex.format(paperColor),
         backgroundAsset = backgroundAsset,
-        strokes = strokes.map { it.toDto() }
+        strokes = strokes.map { it.toDto() },
+        objects = objects.map { it.toDto() },
+        layers = layers.map { PageLayerDto(it.id, it.name, it.visible, it.locked) },
+        activeLayerId = activeLayerId,
+        bookmarked = bookmarked,
+        extractedText = extractedText
     )
 
     private fun Stroke.toDto() = StrokeDto(
         tool = tool.name.lowercase(),
         color = ColorHex.format(color),
         width = width,
-        points = points.map { PointDto(it.x, it.y, it.pressure) }
+        points = points.map { PointDto(it.x, it.y, it.pressure) },
+        layerId = layerId
     )
 
-    private fun PageDto.toModel() = Page(
-        strokes = strokes.map { it.toModel() },
-        width = width.takeIf { it > 0f } ?: Page.WIDTH,
-        height = height.takeIf { it > 0f } ?: Page.HEIGHT,
-        template = parseTemplate(template),
-        patternSpacing = patternSpacing.coerceIn(TemplateSpec.MIN_SPACING, TemplateSpec.MAX_SPACING),
-        patternColor = runCatching { ColorHex.parse(patternColor) }.getOrDefault(TemplateSpec.DEFAULT_PATTERN_COLOR),
-        paperColor = runCatching { ColorHex.parse(paperColor) }.getOrDefault(TemplateSpec.DEFAULT_PAPER_COLOR),
-        backgroundAsset = backgroundAsset
+    private fun PageObject.toDto() = PageObjectDto(
+        id = id,
+        kind = kind.name.lowercase(),
+        x = x, y = y, width = width, height = height,
+        text = text,
+        color = ColorHex.format(color),
+        fontSize = fontSize,
+        assetPath = assetPath,
+        stickerId = stickerId,
+        layerId = layerId
     )
+
+    private fun PageDto.toModel(): Page {
+        val modelLayers = layers.map { PageLayer(it.id, it.name, it.visible, it.locked) }
+            .ifEmpty { listOf(PageLayer()) }
+        return Page(
+            strokes = strokes.map { it.toModel() },
+            width = width.takeIf { it > 0f } ?: Page.WIDTH,
+            height = height.takeIf { it > 0f } ?: Page.HEIGHT,
+            template = parseEnum(template, PageTemplate.PLAIN),
+            patternSpacing = patternSpacing.coerceIn(TemplateSpec.MIN_SPACING, TemplateSpec.MAX_SPACING),
+            patternColor = runCatching { ColorHex.parse(patternColor) }.getOrDefault(TemplateSpec.DEFAULT_PATTERN_COLOR),
+            paperColor = runCatching { ColorHex.parse(paperColor) }.getOrDefault(TemplateSpec.DEFAULT_PAPER_COLOR),
+            backgroundAsset = backgroundAsset,
+            objects = objects.map { it.toModel() },
+            layers = modelLayers,
+            activeLayerId = activeLayerId.ifBlank { modelLayers.first().id },
+            bookmarked = bookmarked,
+            extractedText = extractedText
+        )
+    }
 
     private fun StrokeDto.toModel() = Stroke(
         points = points.map { Point(it.x, it.y, it.pressure) },
         color = ColorHex.parse(color),
         width = width,
-        tool = runCatching { Tool.valueOf(tool.uppercase()) }.getOrDefault(Tool.PEN)
+        tool = parseEnum(tool, Tool.PEN),
+        layerId = layerId.ifBlank { DEFAULT_LAYER_ID }
     )
 
-    private fun parseTemplate(name: String): PageTemplate =
-        runCatching { PageTemplate.valueOf(name.uppercase()) }.getOrDefault(PageTemplate.PLAIN)
+    private fun PageObjectDto.toModel() = PageObject(
+        id = id,
+        kind = parseEnum(kind, PageItemKind.TEXT),
+        x = x, y = y, width = width, height = height,
+        text = text,
+        color = runCatching { ColorHex.parse(color) }.getOrDefault(0xFF111827.toInt()),
+        fontSize = fontSize,
+        assetPath = assetPath,
+        stickerId = stickerId,
+        layerId = layerId.ifBlank { DEFAULT_LAYER_ID }
+    )
 
-    private fun parseKind(name: String): NoteKind =
-        runCatching { NoteKind.valueOf(name.uppercase()) }.getOrDefault(NoteKind.NOTEBOOK)
+    private inline fun <reified E : Enum<E>> parseEnum(raw: String, fallback: E): E =
+        runCatching { enumValueOf<E>(raw.uppercase()) }.getOrDefault(fallback)
 }

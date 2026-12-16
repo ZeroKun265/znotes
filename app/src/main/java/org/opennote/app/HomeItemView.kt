@@ -20,6 +20,7 @@ import com.google.android.material.card.MaterialCardView
 import com.google.android.material.R as MaterialR
 import org.opennote.core.AppSettings
 import org.opennote.core.ColorHex
+import org.opennote.core.CoverStyle
 import org.opennote.core.Folder
 import org.opennote.core.LibraryViewStyle
 import org.opennote.core.Note
@@ -48,6 +49,7 @@ class HomeItemView(context: Context, private val settings: AppSettings = AppSett
         setImageDrawable(ContextCompat.getDrawable(context, R.drawable.ic_folder))
     }
     private val badge = TextView(context)
+    private val coverSpine = View(context)
     private val tagRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     private val checkBadge = TextView(context)
     private val footer = LinearLayout(context)
@@ -69,6 +71,7 @@ class HomeItemView(context: Context, private val settings: AppSettings = AppSett
         previewBox.addView(previewImage, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         folderIconWrap.addView(folderIcon)
         previewBox.addView(folderIconWrap, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        previewBox.addView(coverSpine, FrameLayout.LayoutParams(UiUtils.dp(context, 7), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START))
 
         badge.apply {
             textSize = 10f
@@ -190,6 +193,7 @@ class HomeItemView(context: Context, private val settings: AppSettings = AppSett
     fun bindFolder(folder: Folder, itemCount: Int) {
         val tint = runCatching { ColorHex.parse(folder.color) }.getOrDefault(Color.parseColor("#FF3B82F6"))
         tagRow.visibility = View.GONE
+        coverSpine.visibility = View.GONE
         paperPreview.visibility = View.GONE
         previewImage.visibility = View.GONE
         previewImage.tag = null
@@ -218,6 +222,12 @@ class HomeItemView(context: Context, private val settings: AppSettings = AppSett
     fun bindNote(note: Note, store: LibraryStore, tagsById: Map<String, Tag>) {
         folderIconWrap.visibility = View.GONE
         paperPreview.visibility = View.VISIBLE
+        if (note.cover != CoverStyle.NONE) {
+            coverSpine.visibility = View.VISIBLE
+            coverSpine.setBackgroundColor(runCatching { ColorHex.parse(note.cover.accentHex) }.getOrDefault(Color.DKGRAY))
+        } else {
+            coverSpine.visibility = View.GONE
+        }
         val patColor = runCatching { ColorHex.parse(note.patternColor) }.getOrDefault(TemplateSpec.DEFAULT_PATTERN_COLOR)
         val papColor = runCatching { ColorHex.parse(note.paperColor) }.getOrDefault(TemplateSpec.DEFAULT_PAPER_COLOR)
         paperPreview.spec = TemplateSpec(note.template, note.patternSpacing, patColor, papColor)
@@ -256,7 +266,7 @@ class HomeItemView(context: Context, private val settings: AppSettings = AppSett
                 styleBadge(Color.argb(180, 30, 41, 59), Color.WHITE)
             }
         }
-        titleView.text = note.title
+        titleView.text = if (note.locked) "🔒 ${note.title}" else note.title
         val tplName = note.template.name.lowercase().replaceFirstChar { it.uppercase() }
         val delAt = note.deletedAt
         val whenText = if (delAt != null) {

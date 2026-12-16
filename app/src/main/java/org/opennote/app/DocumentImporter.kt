@@ -14,6 +14,7 @@ import android.provider.OpenableColumns
 import org.opennote.core.DocumentExtractor
 import org.opennote.core.NoteKind
 import org.opennote.core.NotebookDoc
+import org.opennote.core.OutlineEntry
 import org.opennote.core.Page
 import org.opennote.core.TemplateSpec
 import java.io.ByteArrayInputStream
@@ -70,7 +71,7 @@ object DocumentImporter {
                 }
             }
         }
-        return ImportedNote(title, NotebookDoc(NoteKind.NOTEBOOK, TemplateSpec(), pages, assets))
+        return ImportedNote(title, NotebookDoc(kind = NoteKind.NOTEBOOK, defaultTemplate = TemplateSpec(), pages = pages, assets = assets))
     }
 
     private fun importImage(cr: ContentResolver, uri: Uri, title: String): ImportedNote {
@@ -118,13 +119,16 @@ object DocumentImporter {
         val title = extracted.title?.takeIf { it.isNotBlank() } ?: fallbackTitle
         val pages = mutableListOf<Page>()
         val assets = LinkedHashMap<String, ByteArray>()
+        val outlines = mutableListOf<OutlineEntry>()
         val total = extracted.pages.size
         extracted.pages.forEachIndexed { idx, ep ->
             val assetPath = "assets/slide_${idx + 1}.png"
             assets[assetPath] = DocumentBitmapRenderer.renderSlidePng(ep, idx + 1, total)
-            pages.add(Page(width = 1600f, height = 900f, backgroundAsset = assetPath))
+            val txt = (listOfNotNull(ep.title) + ep.blocks.map { it.text }).joinToString("\n")
+            pages.add(Page(width = 1600f, height = 900f, backgroundAsset = assetPath, extractedText = txt))
+            ep.title?.takeIf { it.isNotBlank() }?.let { outlines.add(OutlineEntry(it, idx, 0)) }
         }
-        return ImportedNote(title, NotebookDoc(NoteKind.NOTEBOOK, TemplateSpec(), pages, assets))
+        return ImportedNote(title, NotebookDoc(kind = NoteKind.NOTEBOOK, pages = pages, outlines = outlines, assets = assets))
     }
 
     private fun importWord(cr: ContentResolver, uri: Uri, fallbackTitle: String): ImportedNote {
@@ -138,13 +142,16 @@ object DocumentImporter {
         val title = extracted.title?.takeIf { it.isNotBlank() } ?: fallbackTitle
         val pages = mutableListOf<Page>()
         val assets = LinkedHashMap<String, ByteArray>()
+        val outlines = mutableListOf<OutlineEntry>()
         val total = extracted.pages.size
         extracted.pages.forEachIndexed { idx, ep ->
             val assetPath = "assets/doc_${idx + 1}.png"
             assets[assetPath] = DocumentBitmapRenderer.renderDocumentPagePng(ep, idx + 1, total, serif = false)
-            pages.add(Page(width = Page.WIDTH, height = Page.HEIGHT, backgroundAsset = assetPath))
+            val txt = (listOfNotNull(ep.title) + ep.blocks.map { it.text }).joinToString("\n")
+            pages.add(Page(width = Page.WIDTH, height = Page.HEIGHT, backgroundAsset = assetPath, extractedText = txt))
+            ep.blocks.firstOrNull { it.isHeading }?.let { outlines.add(OutlineEntry(it.text, idx, 0)) }
         }
-        return ImportedNote(title, NotebookDoc(NoteKind.NOTEBOOK, TemplateSpec(), pages, assets))
+        return ImportedNote(title, NotebookDoc(kind = NoteKind.NOTEBOOK, pages = pages, outlines = outlines, assets = assets))
     }
 
     private fun importEpub(cr: ContentResolver, uri: Uri, fallbackTitle: String): ImportedNote {
@@ -154,13 +161,16 @@ object DocumentImporter {
         val title = extracted.title?.takeIf { it.isNotBlank() } ?: fallbackTitle
         val pages = mutableListOf<Page>()
         val assets = LinkedHashMap<String, ByteArray>()
+        val outlines = mutableListOf<OutlineEntry>()
         val total = extracted.pages.size
         extracted.pages.forEachIndexed { idx, ep ->
             val assetPath = "assets/epub_${idx + 1}.png"
             assets[assetPath] = DocumentBitmapRenderer.renderDocumentPagePng(ep, idx + 1, total, serif = true)
-            pages.add(Page(width = Page.WIDTH, height = Page.HEIGHT, backgroundAsset = assetPath))
+            val txt = (listOfNotNull(ep.title) + ep.blocks.map { it.text }).joinToString("\n")
+            pages.add(Page(width = Page.WIDTH, height = Page.HEIGHT, backgroundAsset = assetPath, extractedText = txt))
+            ep.title?.takeIf { it.isNotBlank() }?.let { outlines.add(OutlineEntry(it, idx, 0)) }
         }
-        return ImportedNote(title, NotebookDoc(NoteKind.NOTEBOOK, TemplateSpec(), pages, assets))
+        return ImportedNote(title, NotebookDoc(kind = NoteKind.NOTEBOOK, pages = pages, outlines = outlines, assets = assets))
     }
 
     private fun isZip(bytes: ByteArray): Boolean =

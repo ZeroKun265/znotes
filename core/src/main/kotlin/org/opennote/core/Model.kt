@@ -2,32 +2,61 @@ package org.opennote.core
 
 import kotlinx.serialization.Serializable
 
-/** Coordinates are page units, not screen pixels. A standard page is 1000 x 1414 (A4 ratio). */
+/** Coordinates are page units, not screen pixels. A standard A4 page is 1000 x 1414. */
 data class Point(val x: Float, val y: Float, val pressure: Float = 1f)
 
-/** Drawing tools. */
+/** Drawing brush and tool types. */
 @Serializable
-enum class Tool { PEN, HIGHLIGHTER, ERASER }
+enum class Tool { PEN, BALLPOINT, PENCIL, HIGHLIGHTER, ERASER, LASER }
 
 /** Page background pattern templates. */
 @Serializable
-enum class PageTemplate { PLAIN, DOTS, GRID, RULE }
+enum class PageTemplate { PLAIN, DOTS, GRID, RULE, CORNELL_RULE, CORNELL_GRID, STAFF, WEEKLY }
 
 /** Notebook container mode: paginated notebook vs infinite whiteboard canvas. */
 @Serializable
 enum class NoteKind { NOTEBOOK, WHITEBOARD }
 
-/**
- * Appearance settings for a page or default template of a notebook.
- * Spacing is in page units (default 40f). Colors are ARGB ints (default mid grey pattern on white).
- */
+/** Standard paper sizes scaled relative to A4 width = 1000 units. */
+@Serializable
+enum class PageSize(val label: String, val w: Float, val h: Float) {
+    A3("A3", 1414f, 2000f),
+    A4("A4", 1000f, 1414f),
+    A5("A5", 707f, 1000f),
+    A6("A6", 500f, 707f),
+    A7("A7", 354f, 500f),
+    LETTER("Letter", 1000f, 1294f),
+    LEGAL("Legal", 1000f, 1647f),
+    TABLOID("Tabloid", 1294f, 2000f)
+}
+
+@Serializable
+enum class PageOrientation { PORTRAIT, LANDSCAPE }
+
+@Serializable
+enum class CoverStyle(val label: String, val colorHex: String, val accentHex: String) {
+    NONE("No Cover", "#00000000", "#FF64748B"),
+    CLASSIC_NAVY("Classic Navy", "#FF1E3A8A", "#FF93C5FD"),
+    KRAFT("Kraft Paper", "#FFC4A484", "#FF78350F"),
+    SKY_GRID("Sky Blue", "#FFBFDBFE", "#FF2563EB"),
+    SAGE("Sage Green", "#FFBBF7D0", "#FF059669"),
+    TERRACOTTA("Terracotta", "#FFFECACA", "#FFDC2626"),
+    GRAPHITE("Graphite", "#FF334155", "#FFCBD5E1"),
+    ROSE_PASTEL("Rose Pastel", "#FFFBCFE8", "#FFDB2777")
+}
+
 @Serializable
 data class TemplateSpec(
     val template: PageTemplate = PageTemplate.PLAIN,
     val spacing: Float = DEFAULT_SPACING,
     val patternColor: Int = DEFAULT_PATTERN_COLOR,
-    val paperColor: Int = DEFAULT_PAPER_COLOR
+    val paperColor: Int = DEFAULT_PAPER_COLOR,
+    val pageSize: PageSize = PageSize.A4,
+    val orientation: PageOrientation = PageOrientation.PORTRAIT
 ) {
+    fun dimensions(): Pair<Float, Float> =
+        if (orientation == PageOrientation.PORTRAIT) pageSize.w to pageSize.h else pageSize.h to pageSize.w
+
     companion object {
         const val DEFAULT_SPACING = 40f
         const val MIN_SPACING = 16f
@@ -36,64 +65,6 @@ data class TemplateSpec(
         const val DEFAULT_PAPER_COLOR = 0xFFFFFFFF.toInt()
     }
 }
-
-/** color is ARGB, width is in page units. [tool] records which tool drew the stroke. */
-data class Stroke(val points: List<Point>, val color: Int, val width: Float, val tool: Tool = Tool.PEN)
-
-/**
- * One page (or the unbounded canvas of a whiteboard).
- * Coordinates in notebooks normally fall within [0..width] x [0..height], whereas
- * whiteboard strokes can lie at arbitrary coordinates.
- */
-data class Page(
-    val strokes: List<Stroke> = emptyList(),
-    val width: Float = WIDTH,
-    val height: Float = HEIGHT,
-    val template: PageTemplate = PageTemplate.PLAIN,
-    val patternSpacing: Float = TemplateSpec.DEFAULT_SPACING,
-    val patternColor: Int = TemplateSpec.DEFAULT_PATTERN_COLOR,
-    val paperColor: Int = TemplateSpec.DEFAULT_PAPER_COLOR,
-    val backgroundAsset: String? = null
-) {
-    fun add(stroke: Stroke) = copy(strokes = strokes + stroke)
-
-    fun templateSpec() = TemplateSpec(template, patternSpacing, patternColor, paperColor)
-
-    fun withTemplate(spec: TemplateSpec) = copy(
-        template = spec.template,
-        patternSpacing = spec.spacing.coerceIn(TemplateSpec.MIN_SPACING, TemplateSpec.MAX_SPACING),
-        patternColor = spec.patternColor,
-        paperColor = spec.paperColor
-    )
-
-    companion object {
-        const val WIDTH = 1000f
-        const val HEIGHT = 1414f
-
-        fun fromTemplate(
-            spec: TemplateSpec,
-            width: Float = WIDTH,
-            height: Float = HEIGHT,
-            backgroundAsset: String? = null
-        ) = Page(
-            width = width,
-            height = height,
-            template = spec.template,
-            patternSpacing = spec.spacing.coerceIn(TemplateSpec.MIN_SPACING, TemplateSpec.MAX_SPACING),
-            patternColor = spec.patternColor,
-            paperColor = spec.paperColor,
-            backgroundAsset = backgroundAsset
-        )
-    }
-}
-
-/** Full in-memory representation of a .onote archive including embedded binary assets. */
-data class NotebookDoc(
-    val kind: NoteKind = NoteKind.NOTEBOOK,
-    val defaultTemplate: TemplateSpec = TemplateSpec(),
-    val pages: List<Page> = listOf(Page()),
-    val assets: Map<String, ByteArray> = emptyMap()
-)
 
 object ColorHex {
     fun format(color: Int): String = String.format("#%08X", color)

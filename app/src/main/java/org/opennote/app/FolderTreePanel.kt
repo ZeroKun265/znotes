@@ -36,6 +36,7 @@ class FolderTreePanel(
     private val context: Context,
     private val settings: AppSettings,
     private val onSelectFolder: (String?) -> Unit,
+    private val onSelectUnfiled: () -> Unit = {},
     private val onSelectTrash: () -> Unit = {}
 ) {
     private val expandedIds = HashSet<String>()
@@ -45,11 +46,14 @@ class FolderTreePanel(
         clipToPadding = false
     }
     private val treeAdapter = TreeAdapter()
+    private val unfiledRow = LinearLayout(context)
+    private val unfiledLabel = TextView(context)
     private val trashRow = LinearLayout(context)
     private val trashLabel = TextView(context)
     private var currentLibrary = Library()
     private var activeFolderId: String? = null
     private var inTrashMode: Boolean = false
+    private var inUnfiledMode: Boolean = false
 
     val view: LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
@@ -61,12 +65,13 @@ class FolderTreePanel(
         val inner = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+            addView(buildUnfiledHeader())
             addView(TextView(context).apply {
                 text = "Folders"
                 textSize = 12f
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
                 setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurfaceVariant, Color.GRAY))
-                setPadding(UiUtils.dp(context, 12), UiUtils.dp(context, 10), UiUtils.dp(context, 10), UiUtils.dp(context, 4))
+                setPadding(UiUtils.dp(context, 12), UiUtils.dp(context, 6), UiUtils.dp(context, 10), UiUtils.dp(context, 4))
             })
             addView(recycler.apply {
                 layoutParams = LinearLayout.LayoutParams(
@@ -87,21 +92,52 @@ class FolderTreePanel(
         recycler.adapter = treeAdapter
     }
 
-    fun update(library: Library, currentFolderId: String?, inTrash: Boolean = false) {
+    fun update(library: Library, currentFolderId: String?, inTrash: Boolean = false, inUnfiled: Boolean = false) {
         currentLibrary = library
         activeFolderId = currentFolderId
         inTrashMode = inTrash
-        // Auto-expand ancestors of the active folder so it is visible in the tree.
+        inUnfiledMode = inUnfiled
         library.folderPath(currentFolderId).dropLast(1).forEach { expandedIds.add(it.id) }
+        val unfiledCount = library.notesIn(null).size
+        unfiledLabel.text = if (unfiledCount > 0) "Unfiled ($unfiledCount)" else "Unfiled"
+        val activeBg = UiUtils.themeColor(context, MaterialR.attr.colorPrimaryContainer, Color.LTGRAY)
+        unfiledRow.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = UiUtils.dpF(context, 10f)
+            setColor(if (inUnfiled) activeBg else Color.TRANSPARENT)
+        }
         val count = library.trashCount()
         trashLabel.text = if (count > 0) "Trash ($count)" else "Trash"
-        val activeBg = UiUtils.themeColor(context, MaterialR.attr.colorPrimaryContainer, Color.LTGRAY)
         trashRow.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = UiUtils.dpF(context, 10f)
             setColor(if (inTrash) activeBg else Color.TRANSPARENT)
         }
         rebuildRows()
+    }
+
+    private fun buildUnfiledHeader(): LinearLayout {
+        unfiledRow.apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(UiUtils.dp(context, 12), UiUtils.dp(context, 9), UiUtils.dp(context, 10), UiUtils.dp(context, 9))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(UiUtils.dp(context, 6), UiUtils.dp(context, 8), UiUtils.dp(context, 6), UiUtils.dp(context, 2))
+            }
+            addView(ImageView(context).apply {
+                setImageDrawable(ContextCompat.getDrawable(context, R.drawable.ic_document))
+                imageTintList = ColorStateList.valueOf(UiUtils.themeColor(context, MaterialR.attr.colorOnSurfaceVariant, Color.GRAY))
+                layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 18), UiUtils.dp(context, 18)).apply { marginEnd = UiUtils.dp(context, 8) }
+            })
+            unfiledLabel.apply {
+                text = "Unfiled"
+                textSize = 13f
+                setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurface, Color.BLACK))
+            }
+            addView(unfiledLabel)
+            setOnClickListener { onSelectUnfiled() }
+        }
+        return unfiledRow
     }
 
     private fun buildTrashFooter(): LinearLayout {
@@ -204,7 +240,7 @@ class FolderTreePanel(
 
         override fun onBindViewHolder(holder: Holder, position: Int) {
             val item = rows[position]
-            val isSelected = !inTrashMode && item.folder?.id == activeFolderId
+            val isSelected = !inTrashMode && !inUnfiledMode && item.folder?.id == activeFolderId
             val indent = UiUtils.dp(context, 6 + item.depth * 14)
             holder.row.setPadding(indent, UiUtils.dp(context, 7), UiUtils.dp(context, 8), UiUtils.dp(context, 7))
 

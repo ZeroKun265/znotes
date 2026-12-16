@@ -1,0 +1,142 @@
+package org.opennote.core
+
+import kotlinx.serialization.Serializable
+
+const val DEFAULT_LAYER_ID = "layer_1"
+
+/** color is ARGB, width is in page units. */
+data class Stroke(
+    val points: List<Point>,
+    val color: Int,
+    val width: Float,
+    val tool: Tool = Tool.PEN,
+    val layerId: String = DEFAULT_LAYER_ID
+)
+
+@Serializable
+data class PageLayer(
+    val id: String = DEFAULT_LAYER_ID,
+    val name: String = "Layer 1",
+    val visible: Boolean = true,
+    val locked: Boolean = false
+)
+
+@Serializable
+enum class PageItemKind { IMAGE, TEXT, STICKER }
+
+/** Movable/resizable embedded element on a page (image, text box, or FOSS vector sticker). */
+@Serializable
+data class PageObject(
+    val id: String,
+    val kind: PageItemKind,
+    val x: Float,
+    val y: Float,
+    val width: Float,
+    val height: Float,
+    val text: String = "",
+    val color: Int = 0xFF111827.toInt(),
+    val fontSize: Float = 28f,
+    val assetPath: String? = null,
+    val stickerId: String? = null,
+    val layerId: String = DEFAULT_LAYER_ID
+)
+
+@Serializable
+data class OutlineEntry(
+    val title: String,
+    val pageIndex: Int,
+    val level: Int = 0
+)
+
+@Serializable
+data class AudioClip(
+    val id: String,
+    val title: String,
+    val assetPath: String,
+    val durationMs: Long = 0L,
+    val created: Long = 0L
+)
+
+/**
+ * One page (or the unbounded canvas of a whiteboard), supporting layers,
+ * strokes, embedded objects, bookmarks, rotation, and search text.
+ */
+data class Page(
+    val strokes: List<Stroke> = emptyList(),
+    val width: Float = WIDTH,
+    val height: Float = HEIGHT,
+    val template: PageTemplate = PageTemplate.PLAIN,
+    val patternSpacing: Float = TemplateSpec.DEFAULT_SPACING,
+    val patternColor: Int = TemplateSpec.DEFAULT_PATTERN_COLOR,
+    val paperColor: Int = TemplateSpec.DEFAULT_PAPER_COLOR,
+    val backgroundAsset: String? = null,
+    val objects: List<PageObject> = emptyList(),
+    val layers: List<PageLayer> = listOf(PageLayer()),
+    val activeLayerId: String = DEFAULT_LAYER_ID,
+    val bookmarked: Boolean = false,
+    val extractedText: String = ""
+) {
+    fun add(stroke: Stroke) = copy(strokes = strokes + stroke)
+
+    fun hasAnnotations(): Boolean = strokes.isNotEmpty() || objects.isNotEmpty()
+
+    fun templateSpec() = TemplateSpec(template, patternSpacing, patternColor, paperColor)
+
+    fun withTemplate(spec: TemplateSpec) = copy(
+        template = spec.template,
+        patternSpacing = spec.spacing.coerceIn(TemplateSpec.MIN_SPACING, TemplateSpec.MAX_SPACING),
+        patternColor = spec.patternColor,
+        paperColor = spec.paperColor
+    )
+
+    fun rotate90(): Page {
+        val rotStrokes = strokes.map { s ->
+            s.copy(points = s.points.map { p -> Point(height - p.y, p.x, p.pressure) })
+        }
+        val rotObjects = objects.map { o ->
+            o.copy(x = height - (o.y + o.height), y = o.x, width = o.height, height = o.width)
+        }
+        return copy(width = height, height = width, strokes = rotStrokes, objects = rotObjects)
+    }
+
+    fun expandBy(extraWidth: Float, extraHeight: Float): Page =
+        copy(width = (width + extraWidth).coerceAtLeast(300f), height = (height + extraHeight).coerceAtLeast(300f))
+
+    companion object {
+        const val WIDTH = 1000f
+        const val HEIGHT = 1414f
+
+        fun fromTemplate(
+            spec: TemplateSpec,
+            width: Float? = null,
+            height: Float? = null,
+            backgroundAsset: String? = null
+        ): Page {
+            val (dw, dh) = spec.dimensions()
+            return Page(
+                width = width ?: dw,
+                height = height ?: dh,
+                template = spec.template,
+                patternSpacing = spec.spacing.coerceIn(TemplateSpec.MIN_SPACING, TemplateSpec.MAX_SPACING),
+                patternColor = spec.patternColor,
+                paperColor = spec.paperColor,
+                backgroundAsset = backgroundAsset
+            )
+        }
+    }
+}
+
+/** Full in-memory representation of a .onote archive including embedded binary assets. */
+data class NotebookDoc(
+    val kind: NoteKind = NoteKind.NOTEBOOK,
+    val defaultTemplate: TemplateSpec = TemplateSpec(),
+    val cover: CoverStyle = CoverStyle.NONE,
+    val pages: List<Page> = listOf(Page()),
+    val outlines: List<OutlineEntry> = emptyList(),
+    val audioClips: List<AudioClip> = emptyList(),
+    val assets: Map<String, ByteArray> = emptyMap(),
+    val turnHorizontal: Boolean = false,
+    val autoAddPage: Boolean = false,
+    val smartDarkInversion: Boolean = false,
+    val lockPinHash: String? = null
+)

@@ -40,5 +40,7 @@ data class Note(
     val patternSpacing: Float = TemplateSpec.DEFAULT_SPACING,
     val patternColor: String = "#FF808080",
     val paperColor: String = "#FFFFFFFF",
-    val pageCount: Int = 1
+    val pageCount: Int = 1,
+    val cover: CoverStyle = CoverStyle.NONE,
+    val locked: Boolean = false
 )
