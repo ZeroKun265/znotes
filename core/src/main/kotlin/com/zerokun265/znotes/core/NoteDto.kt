@@ -21,6 +21,7 @@ internal data class StrokeDto(
     val roundCap: Boolean = true,
     val feather: Float = 0.5f,
     val tapePattern: String = "striped",
+    val isRectTape: Boolean = false,
     val eraserTarget: String = "all",
     val masks: List<EraserMaskDto> = emptyList()
 )

@@ -36,7 +36,7 @@ library.json
                      "linkUrl":null,"linkPageIndex":null,"collapsed":false,"isBookmark":false,"rotation":0.0}],
          "strokes":[{"tool":"pen","color":"#FF000000","width":3.0,"layerId":"layer_1",
                      "style":"solid","opacity":1.0,"revealed":false,"roundCap":true,
-                     "feather":0.5,"tapePattern":"striped","eraserTarget":"all",
+                     "feather":0.5,"tapePattern":"striped","isRectTape":false,"eraserTarget":"all",
                      "masks":[{"width":24.0,"points":[[15.0,20.0,1.0]]}],
                      "points":[[10.0,20.0,0.5]]}]}
     assets/               images, rendered document pages, and audio recordings

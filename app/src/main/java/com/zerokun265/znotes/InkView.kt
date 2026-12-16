@@ -150,6 +150,7 @@ class InkView(context: Context) : View(context) {
     private var handDownY = 0f
     private var handDownMs = 0L
     private var handMoved = false
+    private var handSingleFingerDown = false
     private var fingerLongPressFired = false
     private var lastSingleTapMs = 0L
     private var lastSingleTapX = 0f
@@ -463,16 +464,27 @@ class InkView(context: Context) : View(context) {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (viewport.rulerVisible && handleRulerTouch(event)) return true
+        if (viewport.rulerVisible && handleRulerTouch(event)) {
+            cancelFingerLongPress()
+            return true
+        }
 
         val stylusIdx = router.findStylusPointerIndex(event)
-        if (stylusIdx >= 0) return handleStylusTouch(event, stylusIdx)
-        if (router.shouldRejectFingerTouch(event)) { cancelStroke(); return true }
+        if (stylusIdx >= 0) {
+            cancelFingerLongPress()
+            return handleStylusTouch(event, stylusIdx)
+        }
+        if (router.shouldRejectFingerTouch(event)) {
+            cancelFingerLongPress()
+            cancelStroke()
+            return true
+        }
 
         trackMultiFingerTap(event)
 
         // Simultaneous 2-finger zoom + pan
         if (event.pointerCount >= 2) {
+            cancelFingerLongPress()
             cancelStroke()
             resetObjDrag()
             resetLassoTransform()
@@ -486,6 +498,7 @@ class InkView(context: Context) : View(context) {
         }
 
         if (event.actionMasked == MotionEvent.ACTION_UP && multiTapMaxPointers >= 2) {
+            cancelFingerLongPress()
             val dt = SystemClock.uptimeMillis() - multiTapStartMs
             val pointers = multiTapMaxPointers
             val moved = multiTapMaxMove
@@ -518,8 +531,12 @@ class InkView(context: Context) : View(context) {
             (router.stylusSeen && router.settings.fingerPanWhenStylus)
 
         if (wantsHand) {
-            if (handleSelectedObjectTouch(event.actionMasked, event.x, event.y, deselectOnOutsideDown = false)) return true
-            if (handleLassoTransformTouch(event.actionMasked, event.x, event.y, deselectOnOutsideDown = false)) return true
+            if (handleSelectedObjectTouch(event.actionMasked, event.x, event.y, deselectOnOutsideDown = false)) {
+                cancelFingerLongPress(); return true
+            }
+            if (handleLassoTransformTouch(event.actionMasked, event.x, event.y, deselectOnOutsideDown = false)) {
+                cancelFingerLongPress(); return true
+            }
             cancelStroke()
             handleHandSingleFinger(event)
             return true
@@ -554,27 +571,36 @@ class InkView(context: Context) : View(context) {
         }
     }
 
+    private fun cancelFingerLongPress() {
+        handSingleFingerDown = false
+        handler.removeCallbacks(fingerLongPressRunnable)
+    }
+
     private fun handleHandSingleFinger(event: MotionEvent) {
+        if (event.pointerCount != 1 || scaleDetector.isInProgress) {
+            cancelFingerLongPress()
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 handDownX = event.x; handDownY = event.y
                 handDownMs = SystemClock.uptimeMillis(); handMoved = false; fingerLongPressFired = false
+                handSingleFingerDown = (event.pointerCount == 1 && !scaleDetector.isInProgress)
                 handler.removeCallbacks(fingerLongPressRunnable)
-                if (!readingMode) {
-                    handler.postDelayed(fingerLongPressRunnable, 480L)
+                if (!readingMode && handSingleFingerDown) {
+                    handler.postDelayed(fingerLongPressRunnable, 560L)
                 }
             }
             MotionEvent.ACTION_MOVE -> {
-                if (hypot(event.x - handDownX, event.y - handDownY) > UiUtils.dpF(context, 10f)) {
+                if (hypot(event.x - handDownX, event.y - handDownY) > UiUtils.dpF(context, 7f)) {
                     handMoved = true
-                    handler.removeCallbacks(fingerLongPressRunnable)
+                    cancelFingerLongPress()
                 }
             }
-            MotionEvent.ACTION_CANCEL -> {
-                handler.removeCallbacks(fingerLongPressRunnable)
+            MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                cancelFingerLongPress()
             }
             MotionEvent.ACTION_UP -> {
-                handler.removeCallbacks(fingerLongPressRunnable)
+                cancelFingerLongPress()
                 if (fingerLongPressFired) {
                     fingerLongPressFired = false
                     viewport.handlePan(event) {}
@@ -610,12 +636,13 @@ class InkView(context: Context) : View(context) {
     }
 
     private fun triggerFingerLongPress() {
-        if (readingMode || handMoved) return
+        if (!handSingleFingerDown || readingMode || handMoved || scaleDetector.isInProgress || multiTapMaxPointers > 1) return
         val wx = (handDownX - viewport.panX) / viewport.zoom
         val wy = (handDownY - viewport.panY) / viewport.zoom
         val pIdx = model.hitTestPage(wx, wy)
         if (pIdx < 0) return
         val pt = toPagePoint(wx, wy, 1f, pIdx)
+        handSingleFingerDown = false
         fingerLongPressFired = true
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         onFingerLongPressCanvas?.invoke(pIdx, pt.x, pt.y, handDownX, handDownY)
@@ -809,20 +836,25 @@ class InkView(context: Context) : View(context) {
 
                 when (effTool) {
                     EditorTool.ERASER -> {
-                        val batch = mutableListOf<Point>()
-                        for (i in 0 until event.historySize) {
-                            val hwx = (event.getHistoricalX(pIdx, i) - viewport.panX) / viewport.zoom
-                            val hwy = (event.getHistoricalY(pIdx, i) - viewport.panY) / viewport.zoom
-                            batch.add(toPagePoint(hwx, hwy, 1f, activePageIdx))
-                        }
+                        val prevCursor = eraserCursor
                         val pt = toPagePoint((rawSx - viewport.panX) / viewport.zoom, (rawSy - viewport.panY) / viewport.zoom, 1f, activePageIdx)
-                        batch.add(pt)
                         eraserCursor = pt
                         if (currentPreset.eraserPrecision) {
-                            liveEraseMaskPts.addAll(batch)
+                            for (i in 0 until event.historySize) {
+                                val hwx = (event.getHistoricalX(pIdx, i) - viewport.panX) / viewport.zoom
+                                val hwy = (event.getHistoricalY(pIdx, i) - viewport.panY) / viewport.zoom
+                                liveEraseMaskPts.add(toPagePoint(hwx, hwy, 1f, activePageIdx))
+                            }
+                            liveEraseMaskPts.add(pt)
                         } else {
+                            // Fast lag-free full-stroke erase: test only the clean segment [prevCursor -> pt]
+                            val seg = if (prevCursor != null && hypot(pt.x - prevCursor.x, pt.y - prevCursor.y) > 0.5f) {
+                                listOf(prevCursor, pt)
+                            } else {
+                                listOf(pt)
+                            }
                             model.applyLiveErase(
-                                activePageIdx, batch, eraserRadiusWorld,
+                                activePageIdx, seg, eraserRadiusWorld,
                                 precision = false,
                                 highlightOnly = currentPreset.eraserHighlightOnly,
                                 tapeOnly = currentPreset.eraserTapeOnly

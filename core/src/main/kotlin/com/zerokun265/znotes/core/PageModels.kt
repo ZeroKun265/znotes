@@ -23,6 +23,7 @@ data class Stroke(
     val roundCap: Boolean = true,
     val feather: Float = 0.5f,
     val tapePattern: TapePattern = TapePattern.STRIPED,
+    val isRectTape: Boolean = false,
     val eraserTarget: EraserTarget = EraserTarget.ALL,
     val masks: List<EraserMask> = emptyList()
 )

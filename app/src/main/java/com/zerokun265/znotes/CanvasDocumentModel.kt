@@ -143,21 +143,20 @@ class CanvasDocumentModel {
             EditorTool.TAPE -> {
                 val stroke = if (tapeDrawMode == TapeDrawMode.RECTANGLE && points.size >= 2) {
                     val a = points.first(); val b = points.last()
-                    val left = minOf(a.x, b.x); val right = maxOf(a.x, b.x)
-                    val top = minOf(a.y, b.y); val bottom = maxOf(a.y, b.y)
-                    val midY = (top + bottom) * 0.5f
-                    val rectH = abs(bottom - top).coerceAtLeast(22f)
+                    val left = minOf(a.x, b.x); val right = maxOf(a.x, b.x).coerceAtLeast(left + 16f)
+                    val top = minOf(a.y, b.y); val bottom = maxOf(a.y, b.y).coerceAtLeast(top + 16f)
                     Stroke(
-                        points = listOf(Point(left, midY), Point(right.coerceAtLeast(left + 8f), midY)),
+                        points = listOf(Point(left, top), Point(right, top), Point(right, bottom), Point(left, bottom)),
                         color = penColor,
-                        width = rectH,
+                        width = width,
                         tool = Tool.TAPE,
                         layerId = layerId,
                         style = StrokeStyle.SOLID,
                         opacity = 1f,
                         revealed = false,
                         roundCap = roundCap,
-                        tapePattern = tapePattern
+                        tapePattern = tapePattern,
+                        isRectTape = true
                     )
                 } else {
                     Stroke(smoothed, penColor, width, Tool.TAPE, layerId, StrokeStyle.SOLID, 1f, revealed = false, roundCap = roundCap, tapePattern = tapePattern)
@@ -277,7 +276,10 @@ class CanvasDocumentModel {
         val page = currentPages.getOrNull(pageIdx) ?: return false
         val visibleLayers = page.layers.filter { it.visible }.map { it.id }.toSet()
         val hitIdx = page.strokes.indexOfLast { s ->
-            s.tool == Tool.TAPE && s.layerId in visibleLayers && isPointNearStroke(pt, s, (s.width * 0.65f).coerceAtLeast(18f))
+            s.tool == Tool.TAPE && s.layerId in visibleLayers && (
+                (s.isRectTape && s.points.size >= 3 && LassoSelector.containsPoint(pt, s.points)) ||
+                    isPointNearStroke(pt, s, (s.width * 0.65f).coerceAtLeast(18f))
+                )
         }
         if (hitIdx < 0) return false
         val before = PageSnapshot(page.strokes, page.objects)

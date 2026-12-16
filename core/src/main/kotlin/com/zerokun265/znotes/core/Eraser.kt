@@ -81,6 +81,7 @@ object Eraser {
             return false
         }
 
+        if (stroke.isRectTape && stroke.points.size >= 3 && mask.points.any { LassoSelector.containsPoint(it, stroke.points) }) return true
         if (stroke.points.any { distanceToPolyline(it, mask.points) <= reach }) return true
         if (mask.points.any { distanceToPolyline(it, stroke.points) <= reach }) return true
 
@@ -187,20 +188,97 @@ object Eraser {
         return if (mutated) out else null
     }
 
+    /** Squared perpendicular distance from [p] to the segment [a]-[b] (avoids sqrt in hot loops). */
+    private fun distanceSqToSegment(px: Float, py: Float, a: Point, b: Point): Float {
+        val dx = b.x - a.x
+        val dy = b.y - a.y
+        val lenSq = dx * dx + dy * dy
+        return if (lenSq == 0f) {
+            val ox = px - a.x; val oy = py - a.y
+            ox * ox + oy * oy
+        } else {
+            val t = (((px - a.x) * dx + (py - a.y) * dy) / lenSq).coerceIn(0f, 1f)
+            val ox = px - (a.x + t * dx); val oy = py - (a.y + t * dy)
+            ox * ox + oy * oy
+        }
+    }
+
+    private fun isWithinPolylineSq(p: Point, poly: List<Point>, threshSq: Float): Boolean {
+        val n = poly.size
+        if (n == 0) return false
+        if (n == 1) {
+            val ox = p.x - poly[0].x; val oy = p.y - poly[0].y
+            return ox * ox + oy * oy <= threshSq
+        }
+        var i = 0
+        while (i < n - 1) {
+            if (distanceSqToSegment(p.x, p.y, poly[i], poly[i + 1]) <= threshSq) return true
+            i++
+        }
+        return false
+    }
+
     /**
-     * Strokes erased by dragging [path]. A stroke matches when one of its points is
-     * within [threshold] of the drag path, or the drag path is within [threshold] of one
-     * of the stroke's segments. Page units; default [threshold] covers a thin stroke.
+     * Strokes erased by dragging [path]. Uses fast AABB pre-filtering and
+     * squared-distance early-exit checks so 120Hz–240Hz live stroke erasing
+     * stays lag-free even on dense pages.
      */
     fun findStrokesToErase(
         strokes: List<Stroke>,
         path: List<Point>,
         threshold: Float = DEFAULT_THRESHOLD
     ): List<Stroke> {
-        return strokes.filter { stroke ->
-            stroke.points.any { distanceToPolyline(it, path) <= threshold } ||
-                path.any { distanceToPolyline(it, stroke.points) <= threshold }
+        if (strokes.isEmpty() || path.isEmpty()) return emptyList()
+        val threshSq = threshold * threshold
+
+        var pMinX = Float.MAX_VALUE; var pMinY = Float.MAX_VALUE
+        var pMaxX = -Float.MAX_VALUE; var pMaxY = -Float.MAX_VALUE
+        for (i in path.indices) {
+            val p = path[i]
+            if (p.x < pMinX) pMinX = p.x
+            if (p.y < pMinY) pMinY = p.y
+            if (p.x > pMaxX) pMaxX = p.x
+            if (p.y > pMaxY) pMaxY = p.y
         }
+        pMinX -= threshold; pMinY -= threshold
+        pMaxX += threshold; pMaxY += threshold
+
+        val out = ArrayList<Stroke>()
+        for (sIdx in strokes.indices) {
+            val stroke = strokes[sIdx]
+            val pts = stroke.points
+            if (pts.isEmpty()) continue
+
+            // Fast AABB reject (O(N) float compares, zero allocations, zero sqrt)
+            var sMinX = Float.MAX_VALUE; var sMinY = Float.MAX_VALUE
+            var sMaxX = -Float.MAX_VALUE; var sMaxY = -Float.MAX_VALUE
+            for (k in pts.indices) {
+                val q = pts[k]
+                if (q.x < sMinX) sMinX = q.x
+                if (q.y < sMinY) sMinY = q.y
+                if (q.x > sMaxX) sMaxX = q.x
+                if (q.y > sMaxY) sMaxY = q.y
+            }
+            if (sMaxX < pMinX || sMinX > pMaxX || sMaxY < pMinY || sMinY > pMaxY) continue
+
+            // Rectangle study tape: erase if any eraser point falls inside the filled rectangle
+            if (stroke.isRectTape && pts.size >= 3 && path.any { LassoSelector.containsPoint(it, pts) }) {
+                out.add(stroke)
+                continue
+            }
+
+            var hit = false
+            for (k in pts.indices) {
+                if (isWithinPolylineSq(pts[k], path, threshSq)) { hit = true; break }
+            }
+            if (!hit) {
+                for (k in path.indices) {
+                    if (isWithinPolylineSq(path[k], pts, threshSq)) { hit = true; break }
+                }
+            }
+            if (hit) out.add(stroke)
+        }
+        return out
     }
 
     /** Default eraser reach in page units. */

@@ -640,13 +640,13 @@ class CanvasViewport {
             EditorTool.TAPE -> {
                 if (p.tapeDrawMode == TapeDrawMode.RECTANGLE && p.current.size >= 2) {
                     val a = p.current.first(); val b = p.current.last()
-                    val left = minOf(a.x, b.x); val right = maxOf(a.x, b.x)
-                    val top = minOf(a.y, b.y); val bottom = maxOf(a.y, b.y)
-                    val midY = (top + bottom) * 0.5f
-                    val h = abs(bottom - top).coerceAtLeast(22f)
+                    val left = minOf(a.x, b.x); val right = maxOf(a.x, b.x).coerceAtLeast(left + 12f)
+                    val top = minOf(a.y, b.y); val bottom = maxOf(a.y, b.y).coerceAtLeast(top + 12f)
                     PageRenderer.drawPoints(
-                        canvas, listOf(Point(left, midY), Point(right.coerceAtLeast(left + 8f), midY)),
-                        p.penColor, h, Tool.TAPE, strokePaint, roundCap = p.roundCap, tapePattern = p.tapePattern
+                        canvas,
+                        listOf(Point(left, top), Point(right, top), Point(right, bottom), Point(left, bottom)),
+                        p.penColor, p.penWidth, Tool.TAPE, strokePaint,
+                        roundCap = p.roundCap, tapePattern = p.tapePattern, isRectTape = true
                     )
                 } else {
                     PageRenderer.drawPoints(canvas, p.current, p.penColor, p.penWidth, Tool.TAPE, strokePaint, roundCap = p.roundCap, tapePattern = p.tapePattern)

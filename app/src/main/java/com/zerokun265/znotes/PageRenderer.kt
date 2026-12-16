@@ -5,6 +5,7 @@ import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
@@ -32,6 +33,7 @@ import com.zerokun265.znotes.core.TapePattern
 import com.zerokun265.znotes.core.Tool
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.hypot
@@ -48,6 +50,7 @@ object PageRenderer {
 
     private val pencilStampCache = object : LruCache<Long, Array<Bitmap>>(32) {}
     private val tapeShaderCache = object : LruCache<Long, BitmapShader>(48) {}
+    private val tapeShaderMatrix = Matrix()
     private val multiplyXfermode = PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)
     private val screenXfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
     private val dstOutXfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
@@ -529,6 +532,7 @@ object PageRenderer {
             roundCap = stroke.roundCap,
             feather = stroke.feather,
             tapePattern = stroke.tapePattern,
+            isRectTape = stroke.isRectTape,
             highlighterBlendMode = highlighterBlendMode
         )
     }
@@ -546,6 +550,7 @@ object PageRenderer {
         roundCap: Boolean = true,
         feather: Float = 0.5f,
         tapePattern: TapePattern = TapePattern.STRIPED,
+        isRectTape: Boolean = false,
         highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL
     ) {
         if (points.isEmpty()) return
@@ -554,7 +559,7 @@ object PageRenderer {
         paint.xfermode = null
 
         if (tool == Tool.TAPE) {
-            drawTapeStroke(canvas, points, color, width, revealed, roundCap, tapePattern, paint)
+            drawTapeStroke(canvas, points, color, width, revealed, roundCap, tapePattern, isRectTape, paint)
             return
         }
 
@@ -841,8 +846,46 @@ object PageRenderer {
         revealed: Boolean,
         roundCap: Boolean,
         tapePattern: TapePattern,
+        isRectTape: Boolean,
         paint: Paint
     ) {
+        // True 4-corner rounded rectangle study tape (supports moving, stretching, and rotation!)
+        if (isRectTape && points.size >= 4) {
+            val tl = points[0]
+            val tr = points[1]
+            val bl = points[3]
+            val w = hypot(tr.x - tl.x, tr.y - tl.y).coerceAtLeast(12f)
+            val h = hypot(bl.x - tl.x, bl.y - tl.y).coerceAtLeast(12f)
+            val angleDeg = Math.toDegrees(atan2((tr.y - tl.y).toDouble(), (tr.x - tl.x).toDouble())).toFloat()
+            val cornerR = if (roundCap) (minOf(w, h) * 0.16f).coerceIn(6f, 18f) else 0f
+            val localRect = RectF(0f, 0f, w, h)
+
+            canvas.save()
+            canvas.translate(tl.x, tl.y)
+            if (abs(angleDeg) > 0.05f) canvas.rotate(angleDeg)
+            if (revealed) {
+                paint.style = Paint.Style.FILL
+                paint.color = Color.argb(46, Color.red(color), Color.green(color), Color.blue(color))
+                canvas.drawRoundRect(localRect, cornerR, cornerR, paint)
+                paint.style = Paint.Style.STROKE
+                paint.color = Color.argb(145, Color.red(color), Color.green(color), Color.blue(color))
+                paint.strokeWidth = 2.4f
+                paint.pathEffect = DashPathEffect(floatArrayOf(10f, 8f), 0f)
+                canvas.drawRoundRect(localRect, cornerR, cornerR, paint)
+            } else {
+                paint.style = Paint.Style.FILL
+                paint.color = Color.argb(248, Color.red(color), Color.green(color), Color.blue(color))
+                val shader = getTapeShader(color, tapePattern)
+                tapeShaderMatrix.reset()
+                shader.setLocalMatrix(tapeShaderMatrix)
+                paint.shader = shader
+                canvas.drawRoundRect(localRect, cornerR, cornerR, paint)
+            }
+            canvas.restore()
+            clearPaintEffects(paint)
+            return
+        }
+
         val path = buildSmoothPath(points)
         val tapeW = width.coerceAtLeast(22f)
         paint.style = Paint.Style.STROKE
@@ -861,14 +904,26 @@ object PageRenderer {
             return
         }
 
+        // Anchor and align the tape's pattern directly to the tape strip's own origin & angle!
+        val origin = points.first()
+        val end = points.last()
+        val angleDeg = if (hypot(end.x - origin.x, end.y - origin.y) > 4f) {
+            Math.toDegrees(atan2((end.y - origin.y).toDouble(), (end.x - origin.x).toDouble())).toFloat()
+        } else 0f
+        val shader = getTapeShader(color, tapePattern)
+        tapeShaderMatrix.reset()
+        tapeShaderMatrix.postRotate(angleDeg)
+        tapeShaderMatrix.postTranslate(origin.x, origin.y)
+        shader.setLocalMatrix(tapeShaderMatrix)
+
         paint.color = Color.argb(248, Color.red(color), Color.green(color), Color.blue(color))
-        paint.shader = getTapeShader(color, tapePattern)
+        paint.shader = shader
         paint.strokeWidth = tapeW
         canvas.drawPath(path, paint)
         clearPaintEffects(paint)
     }
 
-    /** Generates a tileable 64x64 Study Tape pattern tinted directly from the chosen palette color. */
+    /** Generates a mathematically seamless 64x64 Study Tape tile tinted directly from the chosen palette color. */
     private fun getTapeShader(color: Int, pattern: TapePattern): BitmapShader {
         val key = (color.toLong() shl 8) or pattern.ordinal.toLong()
         tapeShaderCache.get(key)?.let { return it }
@@ -890,26 +945,30 @@ object PageRenderer {
         when (pattern) {
             TapePattern.SOLID -> Unit
             TapePattern.STRIPED -> {
-                p.style = Paint.Style.STROKE; p.strokeWidth = 10f
-                for (offset in -size..size * 2 step 22) {
+                // Exact divisor of 64 (16px period) so diagonal stripes tile with zero seams
+                p.style = Paint.Style.STROKE; p.strokeWidth = 7f
+                for (offset in -size..size * 2 step 16) {
                     c.drawLine(offset.toFloat(), 0f, (offset + size).toFloat(), size.toFloat(), p)
                 }
             }
             TapePattern.DOTS -> {
+                // Centered staggered polka dots inside 16x16 cells so no dot is ever clipped at tile edges
                 p.style = Paint.Style.FILL
                 for (row in 0 until 4) {
+                    val cy = row * 16f + 8f
                     for (col in 0 until 4) {
-                        val cx = col * 16f + if (row % 2 == 1) 8f else 0f
-                        val cy = row * 16f + 8f
-                        c.drawCircle(cx, cy, 4.2f, p)
+                        val cx = col * 16f + if (row % 2 == 1) 12f else 4f
+                        c.drawCircle(cx, cy, 3.6f, p)
                     }
                 }
             }
             TapePattern.GRID -> {
-                p.style = Paint.Style.STROKE; p.strokeWidth = 2.6f
-                for (k in 0 until size step 16) {
-                    c.drawLine(k.toFloat(), 0f, k.toFloat(), size.toFloat(), p)
-                    c.drawLine(0f, k.toFloat(), size.toFloat(), k.toFloat(), p)
+                // Centered lines inside 16x16 cells for uniform, seamless stroke thickness
+                p.style = Paint.Style.STROKE; p.strokeWidth = 2.2f
+                for (k in 0 until 4) {
+                    val pos = k * 16f + 8f
+                    c.drawLine(pos, 0f, pos, size.toFloat(), p)
+                    c.drawLine(0f, pos, size.toFloat(), pos, p)
                 }
             }
             TapePattern.CHECKER -> {
@@ -924,11 +983,12 @@ object PageRenderer {
                 }
             }
             TapePattern.WAVY -> {
-                p.style = Paint.Style.STROKE; p.strokeWidth = 4f
+                // Exact 2 full sine periods per 64px tile (period = 32px) so waves join smoothly
+                p.style = Paint.Style.STROKE; p.strokeWidth = 3.6f
                 for (baseY in listOf(16f, 48f)) {
                     val wave = Path()
                     for (x in 0..size step 2) {
-                        val y = baseY + sin(x / size.toFloat() * 2.0 * PI).toFloat() * 7f
+                        val y = baseY + sin(x / 32.0 * 2.0 * PI).toFloat() * 5.5f
                         if (x == 0) wave.moveTo(x.toFloat(), y) else wave.lineTo(x.toFloat(), y)
                     }
                     c.drawPath(wave, p)

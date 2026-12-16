@@ -362,6 +362,20 @@ object SvgExporter {
             else -> buildSmoothPathData(stroke.points)
         }
         val maskAttr = if (maskId != null) """ mask="url(#$maskId)"""" else ""
+        if (isTape && stroke.isRectTape && stroke.points.size >= 4) {
+            val tl = stroke.points[0]; val tr = stroke.points[1]; val bl = stroke.points[3]
+            val rw = hypot(tr.x - tl.x, tr.y - tl.y).coerceAtLeast(12f)
+            val rh = hypot(bl.x - tl.x, bl.y - tl.y).coerceAtLeast(12f)
+            val deg = Math.toDegrees(kotlin.math.atan2((tr.y - tl.y).toDouble(), (tr.x - tl.x).toDouble())).toFloat()
+            val rx = if (stroke.roundCap) (minOf(rw, rh) * 0.16f).coerceIn(6f, 18f) else 0f
+            val xform = if (kotlin.math.abs(deg) > 0.05f) """ transform="translate(${fmt(tl.x)} ${fmt(tl.y)}) rotate(${fmt(deg)})"""" else """ transform="translate(${fmt(tl.x)} ${fmt(tl.y)})""""
+            if (revealed) {
+                sb.append("""    <rect x="0" y="0" width="${fmt(rw)}" height="${fmt(rh)}" rx="${fmt(rx)}" fill="${cssHex(effectiveColor)}" fill-opacity="0.18" stroke="${cssHex(effectiveColor)}" stroke-width="2.4" stroke-dasharray="10 8"$xform$maskAttr/>""").append('\n')
+            } else {
+                sb.append("""    <rect x="0" y="0" width="${fmt(rw)}" height="${fmt(rh)}" rx="${fmt(rx)}" fill="$strokeAttr"$xform$maskAttr/>""").append('\n')
+            }
+            return
+        }
         sb.append("""    <path d="$d" fill="none" stroke="$strokeAttr" stroke-width="${fmt(stroke.width)}" stroke-opacity="${fmt(opacity)}" stroke-linecap="$cap" stroke-linejoin="round"$dash$blendStyle$maskAttr/>""").append('\n')
     }
 

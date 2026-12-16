@@ -157,6 +157,7 @@ object NoteCodec {
         roundCap = roundCap,
         feather = feather,
         tapePattern = tapePattern.name.lowercase(),
+        isRectTape = isRectTape,
         eraserTarget = eraserTarget.name.lowercase(),
         masks = masks.map { m -> EraserMaskDto(m.points.map { PointDto(it.x, it.y, it.pressure) }, m.width) }
     )
@@ -217,6 +218,7 @@ object NoteCodec {
         roundCap = roundCap,
         feather = feather.coerceIn(0f, 1f),
         tapePattern = parseEnum(tapePattern, TapePattern.STRIPED),
+        isRectTape = isRectTape,
         eraserTarget = parseEnum(eraserTarget, EraserTarget.ALL),
         masks = masks.map { m -> EraserMask(m.points.map { Point(it.x, it.y, it.pressure) }, m.width) }
     )
