@@ -1,0 +1,33 @@
+<resources>
+    <style name="Theme.OpenNote" parent="Theme.Material3.DynamicColors.DayNight.NoActionBar" />
+
+    <style name="Theme.OpenNote.Blue" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">#2563EB</item>
+        <item name="colorPrimaryContainer">#DBEAFE</item>
+        <item name="colorOnPrimaryContainer">#1E3A8A</item>
+    </style>
+
+    <style name="Theme.OpenNote.Purple" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">#7C3AED</item>
+        <item name="colorPrimaryContainer">#EDE9FE</item>
+        <item name="colorOnPrimaryContainer">#4C1D95</item>
+    </style>
+
+    <style name="Theme.OpenNote.Emerald" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">#059669</item>
+        <item name="colorPrimaryContainer">#D1FAE5</item>
+        <item name="colorOnPrimaryContainer">#064E3B</item>
+    </style>
+
+    <style name="Theme.OpenNote.Amber" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">#D97706</item>
+        <item name="colorPrimaryContainer">#FEF3C7</item>
+        <item name="colorOnPrimaryContainer">#78350F</item>
+    </style>
+
+    <style name="Theme.OpenNote.Rose" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">#E11D48</item>
+        <item name="colorPrimaryContainer">#FFE4E6</item>
+        <item name="colorOnPrimaryContainer">#881337</item>
+    </style>
+</resources>

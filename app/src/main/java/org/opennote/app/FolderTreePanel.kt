@@ -1,0 +1,252 @@
+package org.opennote.app
+
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.core.content.ContextCompat
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.R as MaterialR
+import org.opennote.core.AppSettings
+import org.opennote.core.ColorHex
+import org.opennote.core.Folder
+import org.opennote.core.Library
+
+data class TreeNodeRow(
+    val folder: Folder?, // null = Root ("All Notes")
+    val depth: Int,
+    val hasChildren: Boolean,
+    val expanded: Boolean,
+    val itemCount: Int
+)
+
+/**
+ * Collapsible left-side folder tree panel for browsing and jumping across
+ * nested folders in one tap.
+ */
+class FolderTreePanel(
+    private val context: Context,
+    private val settings: AppSettings,
+    private val onSelectFolder: (String?) -> Unit,
+    private val onSelectTrash: () -> Unit = {}
+) {
+    private val expandedIds = HashSet<String>()
+    private val recycler = RecyclerView(context).apply {
+        layoutManager = LinearLayoutManager(context)
+        setPadding(UiUtils.dp(context, 6), UiUtils.dp(context, 4), UiUtils.dp(context, 6), UiUtils.dp(context, 16))
+        clipToPadding = false
+    }
+    private val treeAdapter = TreeAdapter()
+    private val trashRow = LinearLayout(context)
+    private val trashLabel = TextView(context)
+    private var currentLibrary = Library()
+    private var activeFolderId: String? = null
+    private var inTrashMode: Boolean = false
+
+    val view: LinearLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        setBackgroundColor(ThemeHelper.barColor(context, settings))
+        layoutParams = LinearLayout.LayoutParams(
+            UiUtils.dp(context, 210),
+            LinearLayout.LayoutParams.MATCH_PARENT
+        )
+        val inner = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+            addView(TextView(context).apply {
+                text = "Folders"
+                textSize = 12f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurfaceVariant, Color.GRAY))
+                setPadding(UiUtils.dp(context, 12), UiUtils.dp(context, 10), UiUtils.dp(context, 10), UiUtils.dp(context, 4))
+            })
+            addView(recycler.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+                )
+            })
+            addView(buildTrashFooter())
+        }
+        addView(inner)
+        addView(View(context).apply {
+            setBackgroundColor(UiUtils.themeColor(context, MaterialR.attr.colorOutlineVariant, Color.LTGRAY))
+            alpha = 0.5f
+            layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 1), LinearLayout.LayoutParams.MATCH_PARENT)
+        })
+    }
+
+    init {
+        recycler.adapter = treeAdapter
+    }
+
+    fun update(library: Library, currentFolderId: String?, inTrash: Boolean = false) {
+        currentLibrary = library
+        activeFolderId = currentFolderId
+        inTrashMode = inTrash
+        // Auto-expand ancestors of the active folder so it is visible in the tree.
+        library.folderPath(currentFolderId).dropLast(1).forEach { expandedIds.add(it.id) }
+        val count = library.trashCount()
+        trashLabel.text = if (count > 0) "Trash ($count)" else "Trash"
+        val activeBg = UiUtils.themeColor(context, MaterialR.attr.colorPrimaryContainer, Color.LTGRAY)
+        trashRow.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = UiUtils.dpF(context, 10f)
+            setColor(if (inTrash) activeBg else Color.TRANSPARENT)
+        }
+        rebuildRows()
+    }
+
+    private fun buildTrashFooter(): LinearLayout {
+        trashRow.apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(UiUtils.dp(context, 12), UiUtils.dp(context, 10), UiUtils.dp(context, 10), UiUtils.dp(context, 10))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(UiUtils.dp(context, 6), UiUtils.dp(context, 4), UiUtils.dp(context, 6), UiUtils.dp(context, 12))
+            }
+            addView(ImageView(context).apply {
+                setImageDrawable(ContextCompat.getDrawable(context, R.drawable.ic_delete))
+                imageTintList = ColorStateList.valueOf(UiUtils.themeColor(context, MaterialR.attr.colorOnSurfaceVariant, Color.GRAY))
+                layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 18), UiUtils.dp(context, 18)).apply { marginEnd = UiUtils.dp(context, 8) }
+            })
+            trashLabel.apply {
+                text = "Trash"
+                textSize = 13f
+                setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurface, Color.BLACK))
+            }
+            addView(trashLabel)
+            setOnClickListener { onSelectTrash() }
+        }
+        return trashRow
+    }
+
+    private fun rebuildRows() {
+        val rows = mutableListOf<TreeNodeRow>()
+        val rootCount = currentLibrary.subFolders(null).size + currentLibrary.notesIn(null).size
+        rows.add(TreeNodeRow(null, 0, hasChildren = false, expanded = true, itemCount = rootCount))
+
+        fun walk(parentId: String?, depth: Int) {
+            for (folder in currentLibrary.subFolders(parentId)) {
+                val children = currentLibrary.subFolders(folder.id)
+                val isExpanded = folder.id in expandedIds
+                rows.add(
+                    TreeNodeRow(
+                        folder = folder,
+                        depth = depth,
+                        hasChildren = children.isNotEmpty(),
+                        expanded = isExpanded,
+                        itemCount = currentLibrary.folderItemCount(folder.id)
+                    )
+                )
+                if (isExpanded && children.isNotEmpty()) {
+                    walk(folder.id, depth + 1)
+                }
+            }
+        }
+        walk(null, 1)
+        treeAdapter.submit(rows)
+    }
+
+    private inner class TreeAdapter : RecyclerView.Adapter<TreeAdapter.Holder>() {
+        private val rows = mutableListOf<TreeNodeRow>()
+
+        inner class Holder(val row: LinearLayout) : RecyclerView.ViewHolder(row) {
+            val expander = TextView(context).apply {
+                textSize = 12f
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 20), UiUtils.dp(context, 28))
+            }
+            val icon = ImageView(context).apply {
+                setImageDrawable(ContextCompat.getDrawable(context, R.drawable.ic_folder))
+                layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 18), UiUtils.dp(context, 18)).apply {
+                    marginEnd = UiUtils.dp(context, 8)
+                }
+            }
+            val label = TextView(context).apply {
+                textSize = 13f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+
+            init {
+                row.orientation = LinearLayout.HORIZONTAL
+                row.gravity = Gravity.CENTER_VERTICAL
+                row.setPadding(UiUtils.dp(context, 6), UiUtils.dp(context, 6), UiUtils.dp(context, 8), UiUtils.dp(context, 6))
+                row.addView(expander)
+                row.addView(icon)
+                row.addView(label)
+            }
+        }
+
+        fun submit(newRows: List<TreeNodeRow>) {
+            rows.clear()
+            rows.addAll(newRows)
+            notifyDataSetChanged()
+        }
+
+        override fun getItemCount(): Int = rows.size
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder =
+            Holder(LinearLayout(parent.context).apply {
+                layoutParams = RecyclerView.LayoutParams(
+                    RecyclerView.LayoutParams.MATCH_PARENT, RecyclerView.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = UiUtils.dp(parent.context, 2) }
+            })
+
+        override fun onBindViewHolder(holder: Holder, position: Int) {
+            val item = rows[position]
+            val isSelected = !inTrashMode && item.folder?.id == activeFolderId
+            val indent = UiUtils.dp(context, 6 + item.depth * 14)
+            holder.row.setPadding(indent, UiUtils.dp(context, 7), UiUtils.dp(context, 8), UiUtils.dp(context, 7))
+
+            val activeBg = UiUtils.themeColor(context, MaterialR.attr.colorPrimaryContainer, Color.LTGRAY)
+            holder.row.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = UiUtils.dpF(context, 10f)
+                setColor(if (isSelected) activeBg else Color.TRANSPARENT)
+            }
+
+            if (item.hasChildren) {
+                holder.expander.visibility = View.VISIBLE
+                holder.expander.text = if (item.expanded) "▾" else "▸"
+                holder.expander.setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurfaceVariant, Color.GRAY))
+                holder.expander.setOnClickListener {
+                    val fid = item.folder?.id ?: return@setOnClickListener
+                    if (!expandedIds.add(fid)) expandedIds.remove(fid)
+                    rebuildRows()
+                }
+            } else {
+                holder.expander.visibility = View.INVISIBLE
+                holder.expander.setOnClickListener(null)
+            }
+
+            val folder = item.folder
+            if (folder == null) {
+                holder.icon.setImageDrawable(ContextCompat.getDrawable(context, R.drawable.ic_notebook))
+                holder.icon.imageTintList = ColorStateList.valueOf(UiUtils.colorPrimary(context))
+                holder.label.text = context.getString(R.string.all_notes)
+            } else {
+                holder.icon.setImageDrawable(ContextCompat.getDrawable(context, R.drawable.ic_folder))
+                val tint = runCatching { ColorHex.parse(folder.color) }.getOrDefault(Color.parseColor("#FF3B82F6"))
+                holder.icon.imageTintList = ColorStateList.valueOf(tint)
+                holder.label.text = folder.name
+            }
+
+            holder.label.setTextColor(
+                if (isSelected) UiUtils.themeColor(context, MaterialR.attr.colorOnPrimaryContainer, Color.BLACK)
+                else UiUtils.themeColor(context, MaterialR.attr.colorOnSurface, Color.BLACK)
+            )
+            holder.label.setTypeface(null, if (isSelected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+            holder.row.setOnClickListener { onSelectFolder(folder?.id) }
+        }
+    }
+}

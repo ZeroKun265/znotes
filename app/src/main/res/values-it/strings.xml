@@ -1,0 +1,37 @@
+<resources>
+    <string name="app_name">OpenNote</string>
+    <string name="all_notes">Tutte le note</string>
+    <string name="empty_folder_hint">Questa cartella è vuota.\nTocca + per creare un quaderno, una lavagna, una cartella o importare un documento.</string>
+    <string name="settings_title">Impostazioni</string>
+
+    <string name="section_display">Schermo e Tema</string>
+    <string name="keep_screen_on">Mantieni schermo sempre acceso</string>
+    <string name="keep_screen_on_sub">Impedisci lo spegnimento dello schermo durante la scrittura</string>
+    <string name="view_mode">Modalità visualizzazione</string>
+    <string name="color_theme">Tema colore</string>
+    <string name="app_icon">Icona app</string>
+
+    <string name="section_cloud">Cloud e Backup</string>
+    <string name="not_connected">Non connesso (in arrivo)</string>
+    <string name="export_backup">Esporta backup completo (.zip)</string>
+    <string name="export_backup_sub">Salva tutte le cartelle, quaderni e impostazioni</string>
+    <string name="import_backup">Ripristina backup (.zip)</string>
+    <string name="import_backup_sub">Importa quaderni e libreria da un file di backup</string>
+    <string name="trash_retention">Svuotamento automatico cestino</string>
+
+    <string name="section_stylus">Scrittura e Pennino</string>
+    <string name="palm_rejection">Rifiuto del palmo</string>
+    <string name="finger_pan">Scorrimento con un dito con pennino attivo</string>
+    <string name="finger_pan_sub">Scrivi con il pennino e sposta il foglio con il dito</string>
+    <string name="hover_reject">Ignora tocco mentre il pennino è vicino</string>
+    <string name="hover_reject_sub">Ignora il palmo quando la punta è rilevata in sospensione</string>
+    <string name="stylus_primary">Pulsante principale pennino</string>
+    <string name="stylus_secondary">Pulsante secondario / gomma</string>
+
+    <string name="section_language">Lingua</string>
+    <string name="app_language">Lingua app</string>
+
+    <string name="section_about">Informazioni</string>
+    <string name="about_desc">App FOSS per appunti, lavagne infinite e annotazione documenti.</string>
+    <string name="about_licenses">Licenze e riconoscimenti saranno aggiunti nelle prossime versioni.</string>
+</resources>

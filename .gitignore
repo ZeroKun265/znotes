@@ -1,0 +1,16 @@
+build/
+.gradle/
+.kotlin/
+local.properties
+apks/
+logs/
+failed/
+__pycache__/
+*.log
+*.apk
+*.aab
+*.iml
+.idea/
+.DS_Store
+captures/
+.cxx/
