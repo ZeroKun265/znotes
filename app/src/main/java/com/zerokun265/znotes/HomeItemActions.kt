@@ -222,50 +222,46 @@ object HomeItemActions {
         note: Note,
         onChanged: () -> Unit
     ) {
-        val styles = CoverStyle.entries
-        val labels = styles.map { if (it == CoverStyle.NONE) "No Cover (Remove)" else it.label }.toTypedArray()
-        val checked = styles.indexOf(note.cover).coerceAtLeast(0)
-        MaterialAlertDialogBuilder(activity)
-            .setTitle("Notebook Cover")
-            .setSingleChoiceItems(labels, checked) { d, idx ->
-                d.dismiss()
-                val chosen = styles[idx]
-                Thread {
-                    val doc = store.loadDoc(note.id, note.kind)
-                    val curPages = doc.pages.toMutableList()
-                    val hasCover = curPages.firstOrNull()?.isCover == true
-                    val nextPages = when {
-                        chosen == CoverStyle.NONE && hasCover -> {
-                            curPages.removeAt(0)
-                            if (curPages.isEmpty()) curPages.add(Page.fromTemplate(doc.defaultTemplate))
-                            curPages
-                        }
-                        chosen != CoverStyle.NONE && hasCover -> {
-                            val existing = curPages[0]
-                            val bgColor = runCatching { com.zerokun265.znotes.core.ColorHex.parse(chosen.colorHex) }.getOrDefault(existing.paperColor)
-                            curPages[0] = existing.copy(coverStyle = chosen, paperColor = bgColor)
-                            curPages
-                        }
-                        chosen != CoverStyle.NONE && !hasCover -> {
-                            curPages.add(0, Page.coverPage(doc.defaultTemplate, chosen))
-                            curPages
-                        }
-                        else -> curPages
+        CoverPickerDialog.show(
+            context = activity,
+            title = "Notebook Cover",
+            current = note.cover,
+            includeNone = true
+        ) { chosen ->
+            Thread {
+                val doc = store.loadDoc(note.id, note.kind)
+                val curPages = doc.pages.toMutableList()
+                val hasCover = curPages.firstOrNull()?.isCover == true
+                val nextPages = when {
+                    chosen == CoverStyle.NONE && hasCover -> {
+                        curPages.removeAt(0)
+                        if (curPages.isEmpty()) curPages.add(Page.fromTemplate(doc.defaultTemplate))
+                        curPages
                     }
-                    val updatedDoc = doc.copy(cover = chosen, pages = nextPages)
-                    store.saveDoc(note.id, updatedDoc)
-                    ThumbnailCache.invalidate(activity, note.id)
-                    ThumbnailCache.renderAndSave(activity, note.id, updatedDoc)
-                    activity.runOnUiThread {
-                        library.setNoteCover(note.id, chosen)
-                        library.updateNoteMeta(note.id, updatedDoc.pages.size)
-                        onChanged()
-                        Thread { store.save(library) }.start()
+                    chosen != CoverStyle.NONE && hasCover -> {
+                        val existing = curPages[0]
+                        val bgColor = runCatching { com.zerokun265.znotes.core.ColorHex.parse(chosen.colorHex) }.getOrDefault(existing.paperColor)
+                        curPages[0] = existing.copy(coverStyle = chosen, paperColor = bgColor)
+                        curPages
                     }
-                }.start()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+                    chosen != CoverStyle.NONE && !hasCover -> {
+                        curPages.add(0, Page.coverPage(doc.defaultTemplate, chosen))
+                        curPages
+                    }
+                    else -> curPages
+                }
+                val updatedDoc = doc.copy(cover = chosen, pages = nextPages)
+                store.saveDoc(note.id, updatedDoc)
+                ThumbnailCache.invalidate(activity, note.id)
+                ThumbnailCache.renderAndSave(activity, note.id, updatedDoc)
+                activity.runOnUiThread {
+                    library.setNoteCover(note.id, chosen)
+                    library.updateNoteMeta(note.id, updatedDoc.pages.size)
+                    onChanged()
+                    Thread { store.save(library) }.start()
+                }
+            }.start()
+        }
     }
 
     /** Removes any trashed or permanently deleted note IDs from open editor tabs. */

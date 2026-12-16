@@ -330,7 +330,8 @@ object PageManagerSheet {
         private val onOutline: (Int) -> Unit
     ) : RecyclerView.Adapter<PageThumbAdapter.Holder>() {
 
-        private val thumbCache = android.util.LruCache<Int, Bitmap>(36)
+        private val thumbCache = android.util.LruCache<Int, Bitmap>(96)
+        private val renderPool = java.util.concurrent.Executors.newSingleThreadExecutor()
 
         class Holder(
             val card: MaterialCardView,
@@ -393,13 +394,30 @@ object PageManagerSheet {
             if (cached != null && !cached.isRecycled) {
                 holder.thumbImg.setImageBitmap(cached)
                 holder.thumbImg.visibility = View.VISIBLE
+            } else if (page.pdfAssetPath != null && page.pdfPageIndex != null && !page.hasAnnotations() && !doc.smartDarkInversion) {
+                val pdfBytes = doc.assets[page.pdfAssetPath]
+                val fastThumb = pdfBytes?.let { PdfPageRenderCache.getCachedThumbnail(page.pdfAssetPath!!, it, page.pdfPageIndex!!) }
+                if (fastThumb != null) {
+                    holder.thumbImg.setImageBitmap(fastThumb)
+                    holder.thumbImg.visibility = View.VISIBLE
+                } else {
+                    holder.thumbImg.visibility = View.GONE
+                    if (pdfBytes != null) {
+                        PdfPageRenderCache.requestThumbnail(ctx, page.pdfAssetPath!!, pdfBytes, page.pdfPageIndex!!) { bmp ->
+                            if (holder.thumbImg.tag == pageIdx && !bmp.isRecycled) {
+                                holder.thumbImg.setImageBitmap(bmp)
+                                holder.thumbImg.visibility = View.VISIBLE
+                            }
+                        }
+                    }
+                }
             } else {
                 holder.thumbImg.visibility = View.GONE
-                Thread {
+                renderPool.execute {
                     val tw = 220
                     val scale = tw / page.width.coerceAtLeast(1f)
                     val th = (page.height * scale).toInt().coerceIn(120, 320)
-                    val bmp = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
+                    val bmp = Bitmap.createBitmap(tw, th, Bitmap.Config.RGB_565)
                     val c = Canvas(bmp)
                     c.scale(scale, scale)
                     val pdfBg = if (page.pdfAssetPath != null && page.pdfPageIndex != null) {
@@ -422,7 +440,7 @@ object PageManagerSheet {
                             holder.thumbImg.visibility = View.VISIBLE
                         }
                     }
-                }.start()
+                }
             }
             val baseLabel = if (page.isCover) "Cover" else "Page ${pageIdx + 1}"
             val bmCount = page.objects.count { it.kind == PageItemKind.STICKY_NOTE && it.isBookmark }

@@ -122,7 +122,7 @@ class HomeActivity : AppCompatActivity() {
             onSelectUnfiled = ::openUnfiled,
             onSelectTrash = ::openTrashBin
         )
-        setContentView(ui.buildRoot(::batchDelete, ::batchDuplicate, ::batchMove, ::batchTag, ::batchExport, ::batchMerge))
+        setContentView(ui.buildRoot(::batchDelete, ::batchRestore, ::batchDuplicate, ::batchMove, ::batchTag, ::batchExport, ::batchMerge))
         setSupportActionBar(ui.toolbar)
 
         savedInstanceState?.getStringArrayList("nav")?.let { saved ->
@@ -251,6 +251,7 @@ class HomeActivity : AppCompatActivity() {
             ui.controlStrip.visibility = View.GONE
             ui.batchBar.visibility = View.VISIBLE
             val (folders, notes) = selectedEntities()
+            ui.restoreBtn.visibility = if (inTrashMode) View.VISIBLE else View.GONE
             ui.duplicateBtn.visibility = if (inTrashMode) View.GONE else View.VISIBLE
             ui.moveBtn.visibility = if (inTrashMode) View.GONE else View.VISIBLE
             ui.exportBtn.visibility = if (inTrashMode) View.GONE else View.VISIBLE
@@ -396,6 +397,11 @@ class HomeActivity : AppCompatActivity() {
             HomeItemActions.pruneTrashedFromTabs(this, library)
             exitSelectionMode()
         }
+    }
+
+    private fun batchRestore() {
+        val (folders, notes) = selectedEntities()
+        BatchActionHelper.restoreSelected(this, library, store, folders, notes) { exitSelectionMode() }
     }
 
     private fun batchDuplicate() {

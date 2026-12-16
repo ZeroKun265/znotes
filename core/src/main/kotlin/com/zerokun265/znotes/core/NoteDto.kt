@@ -54,6 +54,9 @@ internal data class PageObjectDto(
     val shapeType: String? = null,
     val fillColor: String = "#00000000",
     val gradientEndColor: String = "#00000000",
+    val fillGradientAngle: Float = 45f,
+    val borderGradientEndColor: String = "#00000000",
+    val borderGradientAngle: Float = 45f,
     val strokeWidth: Float = 4f,
     val hasShadow: Boolean = false,
     val layerId: String = DEFAULT_LAYER_ID

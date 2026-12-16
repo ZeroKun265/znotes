@@ -188,6 +188,9 @@ object NoteCodec {
         shapeType = shapeType,
         fillColor = ColorHex.format(fillColor),
         gradientEndColor = ColorHex.format(gradientEndColor),
+        fillGradientAngle = fillGradientAngle,
+        borderGradientEndColor = ColorHex.format(borderGradientEndColor),
+        borderGradientAngle = borderGradientAngle,
         strokeWidth = strokeWidth,
         hasShadow = hasShadow,
         layerId = layerId
@@ -258,6 +261,9 @@ object NoteCodec {
         shapeType = shapeType,
         fillColor = runCatching { ColorHex.parse(fillColor) }.getOrDefault(0),
         gradientEndColor = runCatching { ColorHex.parse(gradientEndColor) }.getOrDefault(0),
+        fillGradientAngle = fillGradientAngle,
+        borderGradientEndColor = runCatching { ColorHex.parse(borderGradientEndColor) }.getOrDefault(0),
+        borderGradientAngle = borderGradientAngle,
         strokeWidth = strokeWidth,
         hasShadow = hasShadow,
         layerId = layerId.ifBlank { DEFAULT_LAYER_ID }

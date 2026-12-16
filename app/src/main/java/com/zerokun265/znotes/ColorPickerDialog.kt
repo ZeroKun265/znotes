@@ -12,17 +12,120 @@ import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.R as MaterialR
 import com.zerokun265.znotes.core.ColorHex
+import com.zerokun265.znotes.core.ColorPalette
+import com.zerokun265.znotes.core.DefaultPalettes
 
 /**
  * HSV square + Hue slider + Hex input custom color picker dialog.
  */
 object ColorPickerDialog {
+
+    /**
+     * Global-palette-first color picker: shows all colors from the user's global
+     * [palettes] first for one-tap selection, with a "Custom Color..." button
+     * that opens the full HSV/RGB picker.
+     */
+    fun showWithPalettes(
+        context: Context,
+        title: String,
+        initialColor: Int,
+        palettes: List<ColorPalette> = DefaultPalettes.ALL_BUILT_IN,
+        allowNone: Boolean = false,
+        onPick: (Int) -> Unit
+    ) {
+        val allPalettes = palettes.ifEmpty { DefaultPalettes.ALL_BUILT_IN }
+        val primary = UiUtils.colorPrimary(context)
+        val muted = UiUtils.themeColor(context, MaterialR.attr.colorOnSurfaceVariant, Color.GRAY)
+        lateinit var dialog: androidx.appcompat.app.AlertDialog
+
+        val col = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val p = UiUtils.dp(context, 18)
+            setPadding(p, UiUtils.dp(context, 10), p, UiUtils.dp(context, 8))
+        }
+
+        if (allowNone) {
+            col.addView(TextView(context).apply {
+                text = "✕ None (Transparent)"
+                textSize = 13f
+                setPadding(UiUtils.dp(context, 12), UiUtils.dp(context, 8), UiUtils.dp(context, 12), UiUtils.dp(context, 8))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = UiUtils.dpF(context, 10f)
+                    setColor(UiUtils.themeColor(context, MaterialR.attr.colorSurfaceContainerHigh, Color.LTGRAY))
+                    if (initialColor == 0) setStroke(UiUtils.dp(context, 2), primary)
+                }
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = UiUtils.dp(context, 10)
+                }
+                setOnClickListener {
+                    dialog.dismiss()
+                    onPick(0)
+                }
+            })
+        }
+
+        val swatchSz = UiUtils.dp(context, 34)
+        allPalettes.forEach { pal ->
+            col.addView(TextView(context).apply {
+                text = pal.name
+                textSize = 12f
+                setTextColor(muted)
+                setPadding(0, UiUtils.dp(context, 4), 0, UiUtils.dp(context, 4))
+            })
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            pal.colors.forEach { c ->
+                val isSel = (c and 0xFFFFFF) == (initialColor and 0xFFFFFF) && initialColor != 0
+                row.addView(View(context).apply {
+                    layoutParams = LinearLayout.LayoutParams(swatchSz, swatchSz).apply {
+                        marginEnd = UiUtils.dp(context, 8)
+                    }
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(c)
+                        setStroke(UiUtils.dp(context, if (isSel) 3 else 1), if (isSel) primary else Color.argb(90, 128, 128, 128))
+                    }
+                    setOnClickListener {
+                        dialog.dismiss()
+                        onPick(c)
+                    }
+                })
+            }
+            col.addView(HorizontalScrollView(context).apply {
+                isHorizontalScrollBarEnabled = false
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = UiUtils.dp(context, 8)
+                }
+                addView(row)
+            })
+        }
+
+        val scroll = ScrollView(context).apply {
+            addView(col)
+        }
+        dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(title)
+            .setView(scroll)
+            .setNeutralButton("Custom Color...") { _, _ ->
+                show(context, title, if (initialColor != 0) initialColor else Color.parseColor("#FF2563EB"), onPick)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
 
     fun show(context: Context, title: String, initialColor: Int, onPick: (Int) -> Unit) {
         val hsv = FloatArray(3)

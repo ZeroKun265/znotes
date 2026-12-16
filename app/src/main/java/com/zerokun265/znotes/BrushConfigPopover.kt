@@ -13,7 +13,10 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.R as MaterialR
+import com.zerokun265.znotes.core.ColorPalette
+import com.zerokun265.znotes.core.DefaultPalettes
 import com.zerokun265.znotes.core.EditorToolSlot
+import com.zerokun265.znotes.core.PageObject
 import com.zerokun265.znotes.core.StrokeStyle
 import com.zerokun265.znotes.core.TapeDrawMode
 import com.zerokun265.znotes.core.TapePattern
@@ -45,6 +48,7 @@ object BrushConfigPopover {
         context: Context,
         initialPreset: ToolPreset,
         activePaletteName: String,
+        globalPalettes: List<ColorPalette> = DefaultPalettes.ALL_BUILT_IN,
         canDeletePreset: Boolean,
         hasClipboard: Boolean,
         onPresetChanged: (ToolPreset) -> Unit,
@@ -293,64 +297,35 @@ object BrushConfigPopover {
             }
 
             EditorToolSlot.SHAPE -> {
-                col.addView(sectionLabel(context, "Shape Type"))
-                col.addView(chipChoiceRow(
+                addShapeStyleControls(
                     context = context,
-                    items = listOf(
-                        "rectangle" to "Rectangle",
-                        "rounded_rect" to "Rounded",
-                        "circle" to "Circle",
-                        "ellipse" to "Ellipse",
-                        "triangle" to "Triangle",
-                        "diamond" to "Diamond",
-                        "pentagon" to "Pentagon",
-                        "hexagon" to "Hexagon",
-                        "star" to "Star",
-                        "arrow" to "Arrow"
-                    ),
-                    selected = preset.shapeType
-                ) { st -> emit(preset.copy(shapeType = st)) })
-
-                val bw = preset.width.roundToInt().coerceIn(0, 24)
-                col.addView(sliderRow(context, "Border Thickness (0 = None)", "${bw}pt", 24, bw) { v ->
-                    emit(preset.copy(width = v.toFloat()))
-                    "${v}pt"
-                })
-                col.addView(switchRow(context, "Fill Shape", preset.shapeFillColor != 0) { on ->
-                    val nextFill = if (on) (if (preset.shapeFillColor != 0) preset.shapeFillColor else Color.argb(72, Color.red(preset.color), Color.green(preset.color), Color.blue(preset.color))) else 0
-                    emit(preset.copy(shapeFillColor = nextFill, shapeGradientEndColor = if (on) preset.shapeGradientEndColor else 0))
-                })
-                col.addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
-                    text = "Pick Fill Color..."
-                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                        bottomMargin = UiUtils.dp(context, 6)
+                    col = col,
+                    palettes = globalPalettes,
+                    initialType = preset.shapeType,
+                    initialBorderWidth = preset.width,
+                    initialBorderColor = preset.color,
+                    initialBorderGradEnd = preset.shapeBorderGradientEndColor,
+                    initialBorderGradAngle = preset.shapeBorderGradientAngle,
+                    initialFillColor = preset.shapeFillColor,
+                    initialFillGradEnd = preset.shapeGradientEndColor,
+                    initialFillGradAngle = preset.shapeFillGradientAngle,
+                    initialShadow = preset.shapeHasShadow,
+                    onChange = { st, bw, bc, bge, bga, fc, fge, fga, sh ->
+                        emit(
+                            preset.copy(
+                                shapeType = st,
+                                width = bw,
+                                color = bc,
+                                shapeBorderGradientEndColor = bge,
+                                shapeBorderGradientAngle = bga,
+                                shapeFillColor = fc,
+                                shapeGradientEndColor = fge,
+                                shapeFillGradientAngle = fga,
+                                shapeHasShadow = sh
+                            )
+                        )
                     }
-                    setOnClickListener {
-                        ColorPickerDialog.show(context, "Shape Fill Color", if (preset.shapeFillColor != 0) preset.shapeFillColor else preset.color) { c ->
-                            emit(preset.copy(shapeFillColor = c))
-                        }
-                    }
-                })
-                col.addView(switchRow(context, "Gradient Fill", preset.shapeGradientEndColor != 0) { on ->
-                    val endC = if (on) (if (preset.shapeGradientEndColor != 0) preset.shapeGradientEndColor else Color.parseColor("#FF7C3AED")) else 0
-                    val startC = if (on && preset.shapeFillColor == 0) preset.color else preset.shapeFillColor
-                    emit(preset.copy(shapeFillColor = startC, shapeGradientEndColor = endC))
-                })
-                col.addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
-                    text = "Pick Gradient End Color..."
-                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                        bottomMargin = UiUtils.dp(context, 6)
-                    }
-                    setOnClickListener {
-                        ColorPickerDialog.show(context, "Gradient End Color", if (preset.shapeGradientEndColor != 0) preset.shapeGradientEndColor else Color.parseColor("#FF7C3AED")) { c ->
-                            val startC = if (preset.shapeFillColor == 0) preset.color else preset.shapeFillColor
-                            emit(preset.copy(shapeFillColor = startC, shapeGradientEndColor = c))
-                        }
-                    }
-                })
-                col.addView(switchRow(context, "Drop Shadow", preset.shapeHasShadow) {
-                    emit(preset.copy(shapeHasShadow = it))
-                })
+                )
             }
 
             EditorToolSlot.TEXT -> {
@@ -575,4 +550,216 @@ object BrushConfigPopover {
             setPadding(0, UiUtils.dp(context, 4), 0, UiUtils.dp(context, 4))
             setOnCheckedChangeListener { _, isChecked -> onToggle(isChecked) }
         }
+
+    /** Bottom sheet to edit an existing selected Shape object's type, border, fill, gradients, angles & shadow live! */
+    fun showShapeObjectEditor(
+        context: Context,
+        initialObj: PageObject,
+        globalPalettes: List<ColorPalette>,
+        onObjChanged: (PageObject) -> Unit
+    ) {
+        var cur = initialObj
+        val sheet = BottomSheetDialog(context)
+        val col = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val p = UiUtils.dp(context, 18)
+            setPadding(p, p, p, UiUtils.dp(context, 24))
+        }
+        col.addView(TextView(context).apply {
+            text = "Edit Shape Style"
+            textSize = 18f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, 0, 0, UiUtils.dp(context, 8))
+        })
+        addShapeStyleControls(
+            context = context,
+            col = col,
+            palettes = globalPalettes,
+            initialType = cur.shapeType ?: "rectangle",
+            initialBorderWidth = cur.strokeWidth,
+            initialBorderColor = cur.color,
+            initialBorderGradEnd = cur.borderGradientEndColor,
+            initialBorderGradAngle = cur.borderGradientAngle,
+            initialFillColor = cur.fillColor,
+            initialFillGradEnd = cur.gradientEndColor,
+            initialFillGradAngle = cur.fillGradientAngle,
+            initialShadow = cur.hasShadow,
+            onChange = { st, bw, bc, bge, bga, fc, fge, fga, sh ->
+                cur = cur.copy(
+                    shapeType = st,
+                    strokeWidth = bw,
+                    color = bc,
+                    borderGradientEndColor = bge,
+                    borderGradientAngle = bga,
+                    fillColor = fc,
+                    gradientEndColor = fge,
+                    fillGradientAngle = fga,
+                    hasShadow = sh
+                )
+                onObjChanged(cur)
+            }
+        )
+        sheet.setContentView(ScrollView(context).apply { addView(col) })
+        sheet.show()
+    }
+
+    private fun addShapeStyleControls(
+        context: Context,
+        col: LinearLayout,
+        palettes: List<ColorPalette>,
+        initialType: String,
+        initialBorderWidth: Float,
+        initialBorderColor: Int,
+        initialBorderGradEnd: Int,
+        initialBorderGradAngle: Float,
+        initialFillColor: Int,
+        initialFillGradEnd: Int,
+        initialFillGradAngle: Float,
+        initialShadow: Boolean,
+        onChange: (
+            shapeType: String,
+            borderWidth: Float,
+            borderColor: Int,
+            borderGradEnd: Int,
+            borderGradAngle: Float,
+            fillColor: Int,
+            fillGradEnd: Int,
+            fillGradAngle: Float,
+            hasShadow: Boolean
+        ) -> Unit
+    ) {
+        var shapeType = initialType
+        var borderWidth = initialBorderWidth
+        var borderColor = initialBorderColor
+        var borderGradEnd = initialBorderGradEnd
+        var borderGradAngle = initialBorderGradAngle
+        var fillColor = initialFillColor
+        var fillGradEnd = initialFillGradEnd
+        var fillGradAngle = initialFillGradAngle
+        var hasShadow = initialShadow
+
+        fun emitAll() = onChange(
+            shapeType, borderWidth, borderColor, borderGradEnd, borderGradAngle,
+            fillColor, fillGradEnd, fillGradAngle, hasShadow
+        )
+
+        fun colorPickerRow(label: String, getColor: () -> Int, allowNone: Boolean, onPicked: (Int) -> Unit): LinearLayout {
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, UiUtils.dp(context, 5), 0, UiUtils.dp(context, 5))
+            }
+            val dot = android.view.View(context).apply {
+                val s = UiUtils.dp(context, 24)
+                layoutParams = LinearLayout.LayoutParams(s, s).apply { marginEnd = UiUtils.dp(context, 10) }
+            }
+            fun updateDot() {
+                val c = getColor()
+                dot.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(if (c != 0) c else Color.TRANSPARENT)
+                    setStroke(UiUtils.dp(context, 1), Color.argb(110, 128, 128, 128))
+                }
+            }
+            updateDot()
+            row.addView(dot)
+            row.addView(TextView(context).apply {
+                text = label
+                textSize = 14f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            row.addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
+                text = "Pick"
+                textSize = 12f
+                setPadding(UiUtils.dp(context, 12), 0, UiUtils.dp(context, 12), 0)
+                setOnClickListener {
+                    ColorPickerDialog.showWithPalettes(context, label, getColor(), palettes, allowNone) { c ->
+                        onPicked(c)
+                        updateDot()
+                    }
+                }
+            })
+            return row
+        }
+
+        col.addView(sectionLabel(context, "Shape Type"))
+        col.addView(chipChoiceRow(
+            context = context,
+            items = listOf(
+                "rectangle" to "Rectangle",
+                "rounded_rect" to "Rounded",
+                "circle" to "Circle",
+                "ellipse" to "Ellipse",
+                "triangle" to "Triangle",
+                "diamond" to "Diamond",
+                "pentagon" to "Pentagon",
+                "hexagon" to "Hexagon",
+                "star" to "Star",
+                "arrow" to "Arrow"
+            ),
+            selected = shapeType
+        ) { st -> shapeType = st; emitAll() })
+
+        // ---- Border Section ----
+        col.addView(sectionLabel(context, "Border"))
+        val bw = borderWidth.roundToInt().coerceIn(0, 24)
+        col.addView(sliderRow(context, "Border Thickness (0 = None)", "${bw}pt", 24, bw) { v ->
+            borderWidth = v.toFloat()
+            emitAll()
+            "${v}pt"
+        })
+        col.addView(colorPickerRow("Border Color", { borderColor }, allowNone = false) { c ->
+            borderColor = c
+            emitAll()
+        })
+        col.addView(switchRow(context, "Border Gradient", borderGradEnd != 0) { on ->
+            borderGradEnd = if (on) (if (borderGradEnd != 0) borderGradEnd else Color.parseColor("#FF7C3AED")) else 0
+            emitAll()
+        })
+        col.addView(colorPickerRow("Border Gradient End Color", { borderGradEnd }, allowNone = true) { c ->
+            borderGradEnd = c
+            emitAll()
+        })
+        val bga = borderGradAngle.roundToInt().coerceIn(0, 360)
+        col.addView(sliderRow(context, "Border Gradient Angle", "${bga}°", 360, bga) { v ->
+            borderGradAngle = v.toFloat()
+            emitAll()
+            "${v}°"
+        })
+
+        // ---- Fill Section ----
+        col.addView(sectionLabel(context, "Fill"))
+        col.addView(switchRow(context, "Fill Shape", fillColor != 0) { on ->
+            fillColor = if (on) (if (fillColor != 0) fillColor else Color.argb(96, Color.red(borderColor), Color.green(borderColor), Color.blue(borderColor))) else 0
+            if (!on) fillGradEnd = 0
+            emitAll()
+        })
+        col.addView(colorPickerRow("Fill Color", { fillColor }, allowNone = true) { c ->
+            fillColor = c
+            emitAll()
+        })
+        col.addView(switchRow(context, "Fill Gradient", fillGradEnd != 0) { on ->
+            fillGradEnd = if (on) (if (fillGradEnd != 0) fillGradEnd else Color.parseColor("#FF7C3AED")) else 0
+            if (on && fillColor == 0) fillColor = borderColor
+            emitAll()
+        })
+        col.addView(colorPickerRow("Fill Gradient End Color", { fillGradEnd }, allowNone = true) { c ->
+            fillGradEnd = c
+            if (c != 0 && fillColor == 0) fillColor = borderColor
+            emitAll()
+        })
+        val fga = fillGradAngle.roundToInt().coerceIn(0, 360)
+        col.addView(sliderRow(context, "Fill Gradient Angle", "${fga}°", 360, fga) { v ->
+            fillGradAngle = v.toFloat()
+            emitAll()
+            "${v}°"
+        })
+
+        // ---- Shadow ----
+        col.addView(sectionLabel(context, "Effects"))
+        col.addView(switchRow(context, "Drop Shadow", hasShadow) { on ->
+            hasShadow = on
+            emitAll()
+        })
+    }
 }

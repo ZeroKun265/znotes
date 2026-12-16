@@ -281,6 +281,10 @@ class AudioOverlayWidget(
         }
     }
 
+    fun onPermissionGranted() {
+        if (!isRecording) toggleRecording()
+    }
+
     private fun toggleRecording() {
         if (recorder != null) {
             stopRecording(save = true)
@@ -293,17 +297,19 @@ class AudioOverlayWidget(
         stopPlayback()
         val id = UUID.randomUUID().toString().take(8)
         val outFile = File(context.cacheDir, "rec_${id}_${System.currentTimeMillis()}.m4a")
-        val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
+        var r: MediaRecorder? = null
         runCatching {
-            r.setAudioSource(MediaRecorder.AudioSource.MIC)
-            r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            r.setAudioSamplingRate(44100)
-            r.setAudioEncodingBitRate(96000)
-            r.setOutputFile(outFile.absolutePath)
-            r.prepare()
-            r.start()
-            recorder = r
+            val rec = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
+            r = rec
+            rec.setAudioSource(MediaRecorder.AudioSource.MIC)
+            rec.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            rec.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            rec.setAudioSamplingRate(44100)
+            rec.setAudioEncodingBitRate(96000)
+            rec.setOutputFile(outFile.absolutePath)
+            rec.prepare()
+            rec.start()
+            recorder = rec
             recordingFile = outFile
             recordingClipId = id
             recordStartWallMs = System.currentTimeMillis()
@@ -316,8 +322,9 @@ class AudioOverlayWidget(
             handler.removeCallbacks(pollRunnable)
             handler.post(pollRunnable)
         }.onFailure {
-            runCatching { r.release() }
+            runCatching { r?.release() }
             runCatching { outFile.delete() }
+            recorder = null
             Toast.makeText(context, "Mic unavailable: ${it.message}", Toast.LENGTH_SHORT).show()
         }
     }
@@ -617,14 +624,14 @@ class AudioOverlayWidget(
             val w = width.toFloat(); val h = height.toFloat()
             if (w <= 0f || h <= 0f) return
             val cy = h * 0.5f
-            val bars: List<Int> = if (liveMode) {
-                liveBars.toList()
-            } else if (staticBars.isNotEmpty()) {
-                staticBars
-            } else {
-                List(28) { 10 }
+            val bars: List<Int> = when {
+                liveMode && liveBars.isNotEmpty() -> liveBars.toList()
+                liveMode -> List(28) { 8 }
+                staticBars.isNotEmpty() -> staticBars
+                else -> List(28) { 10 }
             }
-            val count = bars.size.coerceAtLeast(1)
+            val count = bars.size
+            if (count == 0) return
             val step = w / count
             val barW = (step * 0.58f).coerceIn(2f, 6f)
             activePaint.strokeWidth = barW
@@ -636,8 +643,8 @@ class AudioOverlayWidget(
                 val frac = bars[i] / 100f
                 val halfH = (h * 0.44f * frac).coerceAtLeast(2.5f)
                 val p = when {
-                    liveMode -> activePaint
-                    i.toFloat() / count <= progress -> playedPaint
+                    liveMode && liveBars.isNotEmpty() -> activePaint
+                    !liveMode && i.toFloat() / count <= progress -> playedPaint
                     else -> idlePaint
                 }
                 canvas.drawLine(x, cy - halfH, x, cy + halfH, p)

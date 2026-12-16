@@ -59,6 +59,7 @@ object PageRenderer {
 
     private val pencilStampCache = object : LruCache<Long, Array<Bitmap>>(32) {}
     private val tapeShaderCache = object : LruCache<Long, BitmapShader>(48) {}
+    private val tapeOutlineCache = object : LruCache<Int, Path>(64) {}
     private val tapeShaderMatrix = Matrix()
     private val multiplyXfermode = PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)
     private val screenXfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
@@ -159,7 +160,7 @@ object PageRenderer {
         val all = if (liveMask != null) visibleStrokes + liveMask else visibleStrokes
         if (all.isEmpty()) return
 
-        val hasAnyMask = all.any { it.tool == Tool.ERASER || it.masks.isNotEmpty() }
+        val hasAnyMask = all.any { it.tool == Tool.ERASER || it.masks.isNotEmpty() || (it.tool == Tool.TAPE && (it.revealed || allTapeRevealed)) }
         if (!hasAnyMask) {
             all.forEach { s ->
                 drawStroke(canvas, s, strokePaint, smartDarkInversion, allTapeRevealed, highlighterBlendMode)
@@ -183,6 +184,19 @@ object PageRenderer {
                     EraserTarget.TAPE -> s.tool == Tool.TAPE
                 }
                 if (applies) masks.add(EraserMask(m.points, m.width))
+            }
+
+            val isRevealedTape = s.tool == Tool.TAPE && (s.revealed || allTapeRevealed)
+            if (isRevealedTape) {
+                val bounds = strokeBounds(s)
+                val intersecting = if (bounds != null) {
+                    masks.filter { m ->
+                        val mb = maskBounds(m)
+                        mb != null && RectF.intersects(bounds, mb)
+                    }
+                } else emptyList()
+                drawRevealedTapeWithPerimeter(canvas, s, intersecting, strokePaint)
+                continue
             }
 
             if (masks.isEmpty()) {
@@ -530,12 +544,12 @@ object PageRenderer {
             canvas.restore()
         }
 
-        // Solid fill OR LinearGradient fill
+        // Solid fill OR angled LinearGradient fill
         if (obj.fillColor != 0 || obj.gradientEndColor != 0) {
             paint.style = Paint.Style.FILL
             if (obj.gradientEndColor != 0) {
                 val startC = if (obj.fillColor != 0) obj.fillColor else obj.color
-                paint.shader = LinearGradient(rect.left, rect.top, rect.right, rect.bottom, startC, obj.gradientEndColor, Shader.TileMode.CLAMP)
+                paint.shader = angledLinearGradient(rect, obj.fillGradientAngle, startC, obj.gradientEndColor)
                 paint.color = Color.WHITE
             } else {
                 paint.shader = null
@@ -545,15 +559,38 @@ object PageRenderer {
             paint.shader = null
         }
 
-        // Border stroke
+        // Border stroke (solid OR angled LinearGradient!)
         if (obj.strokeWidth > 0.2f) {
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = obj.strokeWidth
             paint.strokeJoin = Paint.Join.ROUND
             paint.strokeCap = Paint.Cap.ROUND
-            paint.color = if (smartDarkInversion) SmartDarkColors.invertInk(obj.color) else obj.color
+            val startBorder = if (smartDarkInversion) SmartDarkColors.invertInk(obj.color) else obj.color
+            if (obj.borderGradientEndColor != 0) {
+                val endBorder = if (smartDarkInversion) SmartDarkColors.invertInk(obj.borderGradientEndColor) else obj.borderGradientEndColor
+                paint.shader = angledLinearGradient(rect, obj.borderGradientAngle, startBorder, endBorder)
+                paint.color = Color.WHITE
+            } else {
+                paint.shader = null
+                paint.color = startBorder
+            }
             canvas.drawPath(shapePath, paint)
+            paint.shader = null
         }
+    }
+
+    private fun angledLinearGradient(rect: RectF, angleDeg: Float, startColor: Int, endColor: Int): LinearGradient {
+        val rad = Math.toRadians(angleDeg.toDouble())
+        val dx = cos(rad).toFloat()
+        val dy = sin(rad).toFloat()
+        val halfSpan = hypot(rect.width() * 0.5f, rect.height() * 0.5f)
+        val cx = rect.centerX()
+        val cy = rect.centerY()
+        return LinearGradient(
+            cx - dx * halfSpan, cy - dy * halfSpan,
+            cx + dx * halfSpan, cy + dy * halfSpan,
+            startColor, endColor, Shader.TileMode.CLAMP
+        )
     }
 
     private fun buildShapeObjectPath(type: String, rect: RectF): Path = Path().apply {
@@ -1004,13 +1041,13 @@ object PageRenderer {
                 paint.color = Color.argb(46, Color.red(color), Color.green(color), Color.blue(color))
                 canvas.drawRoundRect(localRect, cornerR, cornerR, paint)
                 paint.style = Paint.Style.STROKE
-                paint.color = Color.argb(145, Color.red(color), Color.green(color), Color.blue(color))
+                paint.color = Color.argb(175, Color.red(color), Color.green(color), Color.blue(color))
                 paint.strokeWidth = 2.4f
                 paint.pathEffect = DashPathEffect(floatArrayOf(10f, 8f), 0f)
                 canvas.drawRoundRect(localRect, cornerR, cornerR, paint)
             } else {
                 paint.style = Paint.Style.FILL
-                paint.color = Color.argb(248, Color.red(color), Color.green(color), Color.blue(color))
+                paint.color = Color.rgb(Color.red(color), Color.green(color), Color.blue(color))
                 val shader = getTapeShader(color, tapePattern)
                 tapeShaderMatrix.reset()
                 shader.setLocalMatrix(tapeShaderMatrix)
@@ -1029,18 +1066,15 @@ object PageRenderer {
         paint.strokeJoin = Paint.Join.ROUND
 
         if (revealed) {
-            // Compute the true outer perimeter outline of the tape strip (not a dotted centerline!)
-            val outlinePath = Path()
-            paint.strokeWidth = tapeW
-            paint.getFillPath(path, outlinePath)
+            val clean = buildCleanTapeSilhouette(points, tapeW, roundCap, isRectTape = false, masks = emptyList(), paint = paint)
             paint.style = Paint.Style.FILL
             paint.color = Color.argb(46, Color.red(color), Color.green(color), Color.blue(color))
-            canvas.drawPath(outlinePath, paint)
+            canvas.drawPath(clean, paint)
             paint.style = Paint.Style.STROKE
-            paint.color = Color.argb(145, Color.red(color), Color.green(color), Color.blue(color))
+            paint.color = Color.argb(175, Color.red(color), Color.green(color), Color.blue(color))
             paint.strokeWidth = 2.4f
             paint.pathEffect = DashPathEffect(floatArrayOf(10f, 8f), 0f)
-            canvas.drawPath(outlinePath, paint)
+            canvas.drawPath(clean, paint)
             clearPaintEffects(paint)
             return
         }
@@ -1057,14 +1091,146 @@ object PageRenderer {
         tapeShaderMatrix.postTranslate(origin.x, origin.y)
         shader.setLocalMatrix(tapeShaderMatrix)
 
-        paint.color = Color.argb(248, Color.red(color), Color.green(color), Color.blue(color))
+        paint.color = Color.rgb(Color.red(color), Color.green(color), Color.blue(color))
         paint.shader = shader
         paint.strokeWidth = tapeW
         canvas.drawPath(path, paint)
         clearPaintEffects(paint)
     }
 
-    /** Generates a mathematically seamless 64x64 Study Tape tile tinted directly from the chosen palette color. */
+    /**
+     * Renders a revealed Study Tape with a clean non-intersecting outer perimeter
+     * that removes internal overlapping passes (e.g. a filled-in circle) AND
+     * recalculates the dotted boundary around any partial eraser cutouts.
+     */
+    private fun drawRevealedTapeWithPerimeter(
+        canvas: Canvas,
+        stroke: Stroke,
+        masks: List<EraserMask>,
+        paint: Paint
+    ) {
+        if (stroke.points.isEmpty()) return
+        val tapeW = stroke.width.coerceAtLeast(22f)
+        val cacheKey = computeTapeCacheKey(stroke, masks)
+        val silhouette = tapeOutlineCache.get(cacheKey) ?: buildCleanTapeSilhouette(
+            points = stroke.points,
+            tapeW = tapeW,
+            roundCap = stroke.roundCap,
+            isRectTape = stroke.isRectTape,
+            masks = masks,
+            paint = paint
+        ).also { tapeOutlineCache.put(cacheKey, it) }
+
+        if (silhouette.isEmpty) return
+        val color = stroke.color
+        paint.reset()
+        paint.isAntiAlias = true
+        paint.style = Paint.Style.FILL
+        paint.color = Color.argb(46, Color.red(color), Color.green(color), Color.blue(color))
+        canvas.drawPath(silhouette, paint)
+        paint.style = Paint.Style.STROKE
+        paint.color = Color.argb(175, Color.red(color), Color.green(color), Color.blue(color))
+        paint.strokeWidth = 2.4f
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.strokeJoin = Paint.Join.ROUND
+        paint.pathEffect = DashPathEffect(floatArrayOf(10f, 8f), 0f)
+        canvas.drawPath(silhouette, paint)
+        clearPaintEffects(paint)
+    }
+
+    private fun computeTapeCacheKey(stroke: Stroke, masks: List<EraserMask>): Int {
+        var h = stroke.points.size
+        if (stroke.points.isNotEmpty()) {
+            h = 31 * h + stroke.points.first().x.toBits()
+            h = 31 * h + stroke.points.first().y.toBits()
+            h = 31 * h + stroke.points.last().x.toBits()
+            h = 31 * h + stroke.points.last().y.toBits()
+            h = 31 * h + stroke.points[stroke.points.size / 2].x.toBits()
+        }
+        h = 31 * h + stroke.width.toBits()
+        h = 31 * h + (if (stroke.roundCap) 1 else 0)
+        h = 31 * h + (if (stroke.isRectTape) 2 else 0)
+        h = 31 * h + masks.size
+        for (m in masks) {
+            h = 31 * h + m.points.size
+            h = 31 * h + m.width.toBits()
+            if (m.points.isNotEmpty()) {
+                h = 31 * h + m.points.first().x.toBits()
+                h = 31 * h + m.points.last().x.toBits()
+                h = 31 * h + m.points.last().y.toBits()
+            }
+        }
+        return h
+    }
+
+    private fun buildCleanTapeSilhouette(
+        points: List<Point>,
+        tapeW: Float,
+        roundCap: Boolean,
+        isRectTape: Boolean,
+        masks: List<EraserMask>,
+        paint: Paint
+    ): Path {
+        val clean = Path()
+        if (isRectTape && points.size >= 4) {
+            val tl = points[0]; val tr = points[1]; val bl = points[3]
+            val w = hypot(tr.x - tl.x, tr.y - tl.y).coerceAtLeast(12f)
+            val h = hypot(bl.x - tl.x, bl.y - tl.y).coerceAtLeast(12f)
+            val angleDeg = Math.toDegrees(atan2((tr.y - tl.y).toDouble(), (tr.x - tl.x).toDouble())).toFloat()
+            val cornerR = if (roundCap) (minOf(w, h) * 0.16f).coerceIn(6f, 18f) else 0f
+            clean.addRoundRect(RectF(0f, 0f, w, h), cornerR, cornerR, Path.Direction.CW)
+            val m = Matrix()
+            if (abs(angleDeg) > 0.05f) m.postRotate(angleDeg)
+            m.postTranslate(tl.x, tl.y)
+            clean.transform(m)
+        } else if (points.size == 1) {
+            clean.addCircle(points[0].x, points[0].y, tapeW * 0.5f, Path.Direction.CW)
+        } else {
+            val rawPath = buildSmoothPath(points)
+            val rawFill = Path()
+            paint.reset()
+            paint.style = Paint.Style.STROKE
+            paint.strokeCap = if (roundCap) Paint.Cap.ROUND else Paint.Cap.BUTT
+            paint.strokeJoin = Paint.Join.ROUND
+            paint.strokeWidth = tapeW
+            paint.getFillPath(rawPath, rawFill)
+            // Self-union via Skia PathOps resolves ALL overlapping internal strokes into one clean outer perimeter!
+            if (!clean.op(rawFill, rawFill, Path.Op.UNION)) {
+                clean.set(rawFill)
+            }
+        }
+
+        // Subtract any partial eraser masks so the dotted perimeter hugs the erased cutout edges!
+        if (masks.isNotEmpty() && !clean.isEmpty) {
+            val mPaint = Paint().apply {
+                style = Paint.Style.STROKE
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+            }
+            for (mask in masks) {
+                if (mask.points.isEmpty()) continue
+                val maskW = mask.width.coerceAtLeast(4f)
+                val maskShape = Path()
+                if (mask.points.size == 1) {
+                    maskShape.addCircle(mask.points[0].x, mask.points[0].y, maskW * 0.5f, Path.Direction.CW)
+                } else {
+                    mPaint.strokeWidth = maskW
+                    val rawMaskFill = Path()
+                    mPaint.getFillPath(buildSmoothPath(mask.points), rawMaskFill)
+                    if (!maskShape.op(rawMaskFill, rawMaskFill, Path.Op.UNION)) {
+                        maskShape.set(rawMaskFill)
+                    }
+                }
+                val diff = Path()
+                if (diff.op(clean, maskShape, Path.Op.DIFFERENCE)) {
+                    clean.set(diff)
+                }
+            }
+        }
+        return clean
+    }
+
+    /** Generates a mathematically seamless 100% opaque 64x64 Study Tape tile tinted directly from the chosen palette color. */
     private fun getTapeShader(color: Int, pattern: TapePattern): BitmapShader {
         val key = (color.toLong() shl 8) or pattern.ordinal.toLong()
         tapeShaderCache.get(key)?.let { return it }
@@ -1072,14 +1238,14 @@ object PageRenderer {
         val size = 64
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        val base = Color.argb(248, Color.red(color), Color.green(color), Color.blue(color))
+        val base = Color.rgb(Color.red(color), Color.green(color), Color.blue(color))
         c.drawColor(base)
 
         val lum = (Color.red(color) * 299 + Color.green(color) * 587 + Color.blue(color) * 114) / 1000
         val motifColor = if (lum > 155) {
             darkenColor(base, 0.78f)
         } else {
-            Color.argb(248, (Color.red(color) + 68).coerceAtMost(255), (Color.green(color) + 68).coerceAtMost(255), (Color.blue(color) + 68).coerceAtMost(255))
+            Color.rgb((Color.red(color) + 68).coerceAtMost(255), (Color.green(color) + 68).coerceAtMost(255), (Color.blue(color) + 68).coerceAtMost(255))
         }
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = motifColor }
 

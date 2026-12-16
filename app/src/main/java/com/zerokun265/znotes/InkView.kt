@@ -228,6 +228,33 @@ class InkView(context: Context) : View(context) {
         }
     }
 
+    private var flingRunning = false
+    private val flingRunnable = object : Runnable {
+        override fun run() {
+            if (viewport.computeFlingStep()) {
+                onActivePageChanged?.invoke(currentPageIndex())
+                onViewportChanged?.invoke()
+                invalidate()
+                postOnAnimation(this)
+            } else {
+                flingRunning = false
+            }
+        }
+    }
+
+    private fun startFlingLoop() {
+        if (!flingRunning && viewport.isFlinging()) {
+            flingRunning = true
+            postOnAnimation(flingRunnable)
+        }
+    }
+
+    private fun stopFlingLoop() {
+        viewport.stopFling()
+        flingRunning = false
+        removeCallbacks(flingRunnable)
+    }
+
     private val handler = Handler(Looper.getMainLooper())
     private val shapeHoldRunnable = Runnable { trySnapShapeLive() }
     private val holdToEraseRunnable = Runnable { activateHoldToErase() }
@@ -244,6 +271,7 @@ class InkView(context: Context) : View(context) {
     private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
             if (zoomLocked) return false
+            stopFlingLoop()
             if (lastTouchPointerCount <= 1) {
                 if (model.selectedObjectId != null || model.selectionBounds() != null) {
                     return false
@@ -491,6 +519,7 @@ class InkView(context: Context) : View(context) {
         if (width == 0) 0 else model.pageAtCenter((width * 0.5f - viewport.panX) / viewport.zoom, (height * 0.5f - viewport.panY) / viewport.zoom)
 
     fun scrollToPage(index: Int) {
+        stopFlingLoop()
         val pages = model.pages()
         if (index !in pages.indices || width == 0) return
         if (model.doc.kind == NoteKind.WHITEBOARD) { resetView(); return }
@@ -509,6 +538,7 @@ class InkView(context: Context) : View(context) {
 
     /** Jumps directly to an exact `(pageX, pageY)` coordinate on [pageIdx] and centers it on screen. */
     fun scrollToPoint(pageIdx: Int, pageX: Float, pageY: Float, selectObjectId: String? = null) {
+        stopFlingLoop()
         val pages = model.pages()
         if (pageIdx !in pages.indices || width == 0 || height == 0) return
         val worldX: Float
@@ -535,7 +565,7 @@ class InkView(context: Context) : View(context) {
         invalidate()
     }
 
-    fun resetView() { fitInitialView(); invalidate() }
+    fun resetView() { stopFlingLoop(); fitInitialView(); invalidate() }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
@@ -563,6 +593,9 @@ class InkView(context: Context) : View(context) {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            stopFlingLoop()
+        }
         if (viewport.rulerVisible && handleRulerTouch(event)) {
             cancelFingerLongPress()
             return true
@@ -750,7 +783,15 @@ class InkView(context: Context) : View(context) {
                 }
             }
         }
-        if (viewport.handlePan(event) {
+        if (viewport.handlePan(
+                event = event,
+                context = context,
+                model = model,
+                viewWidth = width,
+                viewHeight = height,
+                allowFling = true,
+                onFlingStarted = { startFlingLoop() }
+            ) {
                 onActivePageChanged?.invoke(currentPageIndex())
                 onViewportChanged?.invoke()
             }
@@ -930,8 +971,8 @@ class InkView(context: Context) : View(context) {
 
                 when (effTool) {
                     EditorTool.ERASER -> {
-                        val size = if (activeTool == EditorTool.ERASER) currentPreset.width else 24f
-                        eraserRadiusWorld = (size / viewport.zoom.coerceAtLeast(0.45f)).coerceIn(10f, 80f)
+                        val size = currentPreset.width
+                        eraserRadiusWorld = (size * 1.8f).coerceIn(3f, 120f)
                         eraserCursor = pt
                         liveEraseMaskPts.clear()
                         if (currentPreset.eraserPrecision) {
@@ -1594,7 +1635,10 @@ class InkView(context: Context) : View(context) {
             color = currentPreset.color,
             fillColor = currentPreset.shapeFillColor,
             gradientEndColor = currentPreset.shapeGradientEndColor,
-            strokeWidth = currentPreset.width.coerceIn(1f, 36f),
+            fillGradientAngle = currentPreset.shapeFillGradientAngle,
+            borderGradientEndColor = currentPreset.shapeBorderGradientEndColor,
+            borderGradientAngle = currentPreset.shapeBorderGradientAngle,
+            strokeWidth = currentPreset.width.coerceIn(0f, 36f),
             shapeType = currentPreset.shapeType,
             hasShadow = currentPreset.shapeHasShadow,
             layerId = layerId
@@ -1645,7 +1689,7 @@ class InkView(context: Context) : View(context) {
         holdToEraseActive = true
         activeGestureTool = EditorTool.ERASER
 
-        eraserRadiusWorld = (eraserPreset.width / viewport.zoom.coerceAtLeast(0.45f)).coerceIn(10f, 80f)
+        eraserRadiusWorld = (eraserPreset.width * 1.8f).coerceIn(3f, 120f)
         eraserCursor = pt
         liveEraseMaskPts.clear()
         if (eraserPreset.eraserPrecision) {

@@ -16,6 +16,7 @@ import com.zerokun265.znotes.core.DocumentExtractor
 import com.zerokun265.znotes.core.FreenotesImporter
 import com.zerokun265.znotes.core.NoteKind
 import com.zerokun265.znotes.core.NotebookDoc
+import com.zerokun265.znotes.core.OfficeDocumentParser
 import com.zerokun265.znotes.core.OutlineEntry
 import com.zerokun265.znotes.core.Page
 import com.zerokun265.znotes.core.PdfVectorExtractor
@@ -185,6 +186,23 @@ object DocumentImporter {
     private fun importPpt(cr: ContentResolver, uri: Uri, fallbackTitle: String): ImportedNote {
         val bytes = cr.openInputStream(uri)?.use { it.readBytes() }
             ?: throw IllegalStateException("Cannot read PowerPoint file")
+        if (isZip(bytes)) {
+            val rich = runCatching { OfficeDocumentParser.parsePptx(ByteArrayInputStream(bytes)) }.getOrNull()
+            if (rich != null && rich.slides.isNotEmpty()) {
+                val rendered = OfficeDocumentRenderer.renderPptxSlides(rich)
+                val title = rich.title?.takeIf { it.isNotBlank() } ?: fallbackTitle
+                val pages = mutableListOf<Page>()
+                val assets = LinkedHashMap<String, ByteArray>()
+                val outlines = mutableListOf<OutlineEntry>()
+                rendered.forEachIndexed { idx, rp ->
+                    val assetPath = "assets/slide_${idx + 1}.png"
+                    assets[assetPath] = rp.pngBytes
+                    pages.add(Page(width = rp.width, height = rp.height, backgroundAsset = assetPath, extractedText = rp.extractedText))
+                    rp.headingTitle?.takeIf { it.isNotBlank() }?.let { outlines.add(OutlineEntry(it, idx, 0)) }
+                }
+                return ImportedNote(title, NotebookDoc(kind = NoteKind.NOTEBOOK, pages = pages, outlines = outlines, assets = assets))
+            }
+        }
         val extracted = if (isZip(bytes)) {
             DocumentExtractor.extractPptx(ByteArrayInputStream(bytes))
         } else {
@@ -208,6 +226,23 @@ object DocumentImporter {
     private fun importWord(cr: ContentResolver, uri: Uri, fallbackTitle: String): ImportedNote {
         val bytes = cr.openInputStream(uri)?.use { it.readBytes() }
             ?: throw IllegalStateException("Cannot read Word file")
+        if (isZip(bytes)) {
+            val rich = runCatching { OfficeDocumentParser.parseDocx(ByteArrayInputStream(bytes)) }.getOrNull()
+            if (rich != null && rich.blocks.isNotEmpty()) {
+                val rendered = OfficeDocumentRenderer.renderDocxPages(rich)
+                val title = rich.title?.takeIf { it.isNotBlank() } ?: fallbackTitle
+                val pages = mutableListOf<Page>()
+                val assets = LinkedHashMap<String, ByteArray>()
+                val outlines = mutableListOf<OutlineEntry>()
+                rendered.forEachIndexed { idx, rp ->
+                    val assetPath = "assets/doc_${idx + 1}.png"
+                    assets[assetPath] = rp.pngBytes
+                    pages.add(Page(width = rp.width, height = rp.height, backgroundAsset = assetPath, extractedText = rp.extractedText))
+                    rp.headingTitle?.takeIf { it.isNotBlank() }?.let { outlines.add(OutlineEntry(it, idx, 0)) }
+                }
+                return ImportedNote(title, NotebookDoc(kind = NoteKind.NOTEBOOK, pages = pages, outlines = outlines, assets = assets))
+            }
+        }
         val extracted = if (isZip(bytes)) {
             DocumentExtractor.extractDocx(ByteArrayInputStream(bytes))
         } else {

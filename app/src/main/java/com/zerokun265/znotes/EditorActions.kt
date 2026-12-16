@@ -110,56 +110,39 @@ object EditorActions {
     ) {
         if (currentDoc.kind != NoteKind.NOTEBOOK) return
         val hasCover = currentDoc.pages.firstOrNull()?.isCover == true
-        val styles = CoverStyle.entries.filter { it != CoverStyle.NONE }
+        val currentStyle = if (hasCover) currentDoc.pages.first().coverStyle else CoverStyle.NONE
 
-        fun pickStyle(title: String, onPicked: (CoverStyle) -> Unit) {
-            MaterialAlertDialogBuilder(context)
-                .setTitle(title)
-                .setItems(styles.map { it.label }.toTypedArray()) { _, idx -> onPicked(styles[idx]) }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
-
-        if (!hasCover) {
-            pickStyle("Add Cover Page") { chosen ->
-                val coverPage = Page.coverPage(currentDoc.defaultTemplate, chosen)
-                val updated = currentDoc.copy(cover = chosen, pages = listOf(coverPage) + currentDoc.pages)
-                onUpdateDoc(updated, 0, false)
-            }
-            return
-        }
-
-        val options = arrayOf("Change Cover Style (Keep Drawings)", "Remove Cover Page")
-        MaterialAlertDialogBuilder(context)
-            .setTitle("Cover Page")
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> pickStyle("Choose Cover Style") { chosen ->
-                        val p0 = currentDoc.pages.first().copy(
-                            isCover = true,
-                            coverStyle = chosen,
-                            paperColor = runCatching { ColorHex.parse(chosen.colorHex) }.getOrDefault(currentDoc.pages.first().paperColor)
-                        )
-                        val updated = currentDoc.copy(cover = chosen, pages = listOf(p0) + currentDoc.pages.drop(1))
-                        onUpdateDoc(updated, 0, true)
+        CoverPickerDialog.show(
+            context = context,
+            title = if (hasCover) "Change or Remove Cover" else "Add Cover Page",
+            current = currentStyle,
+            includeNone = hasCover
+        ) { chosen ->
+            when {
+                chosen == CoverStyle.NONE && hasCover -> {
+                    val remaining = if (currentDoc.pages.size > 1) {
+                        currentDoc.pages.drop(1)
+                    } else {
+                        listOf(Page.fromTemplate(currentDoc.defaultTemplate))
                     }
-                    1 -> MaterialAlertDialogBuilder(context)
-                        .setTitle("Remove Cover Page?")
-                        .setMessage("Remove the cover page from this notebook?")
-                        .setPositiveButton("Remove") { _, _ ->
-                            val remaining = if (currentDoc.pages.size > 1) {
-                                currentDoc.pages.drop(1)
-                            } else {
-                                listOf(Page.fromTemplate(currentDoc.defaultTemplate))
-                            }
-                            onUpdateDoc(currentDoc.copy(cover = CoverStyle.NONE, pages = remaining), 0, false)
-                        }
-                        .setNegativeButton("Cancel", null)
-                        .show()
+                    onUpdateDoc(currentDoc.copy(cover = CoverStyle.NONE, pages = remaining), 0, false)
+                }
+                chosen != CoverStyle.NONE && hasCover -> {
+                    val p0 = currentDoc.pages.first().copy(
+                        isCover = true,
+                        coverStyle = chosen,
+                        paperColor = runCatching { ColorHex.parse(chosen.colorHex) }.getOrDefault(currentDoc.pages.first().paperColor)
+                    )
+                    val updated = currentDoc.copy(cover = chosen, pages = listOf(p0) + currentDoc.pages.drop(1))
+                    onUpdateDoc(updated, 0, true)
+                }
+                chosen != CoverStyle.NONE && !hasCover -> {
+                    val coverPage = Page.coverPage(currentDoc.defaultTemplate, chosen)
+                    val updated = currentDoc.copy(cover = chosen, pages = listOf(coverPage) + currentDoc.pages)
+                    onUpdateDoc(updated, 0, false)
                 }
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+        }
     }
 
     fun showBasicInfo(context: Context, title: String, doc: NotebookDoc) {

@@ -56,6 +56,23 @@ object BatchActionHelper {
         }
     }
 
+    fun restoreSelected(
+        context: Context,
+        library: Library,
+        store: LibraryStore,
+        selectedFolders: List<Folder>,
+        selectedNotes: List<Note>,
+        onDone: () -> Unit
+    ) {
+        val total = selectedFolders.size + selectedNotes.size
+        if (total == 0) return
+        selectedFolders.forEach { library.restoreFolder(it.id) }
+        selectedNotes.forEach { library.restoreNote(it.id) }
+        onDone()
+        Toast.makeText(context, "Restored $total item(s)", Toast.LENGTH_SHORT).show()
+        Thread { store.save(library) }.start()
+    }
+
     fun tagSelected(
         context: Context,
         library: Library,

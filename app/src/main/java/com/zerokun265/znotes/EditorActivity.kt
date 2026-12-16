@@ -118,7 +118,11 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         if (uri != null) insertImageFromUri(uri)
     }
     private val audioPermLauncher = registerForActivityResult(RequestPermission()) { granted ->
-        if (!granted) Toast.makeText(this, "Microphone permission required for audio notes", Toast.LENGTH_SHORT).show()
+        if (granted) {
+            if (::audioWidget.isInitialized) audioWidget.onPermissionGranted()
+        } else {
+            Toast.makeText(this, "Microphone permission required for audio notes", Toast.LENGTH_SHORT).show()
+        }
     }
     private val settingsLauncher = registerForActivityResult(StartActivityForResult()) {
         val latest = settingsStore.load()
@@ -472,6 +476,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             context = this,
             initialPreset = preset,
             activePaletteName = activePalName,
+            globalPalettes = appSettings.allGlobalPalettes(),
             canDeletePreset = currentList.size > 1,
             hasClipboard = ink.hasLassoClipboard(),
             onPresetChanged = { updated -> saveMutatedPreset(updated) },
@@ -544,7 +549,11 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         lassoRow.addView(pillBtn("Cut") { ink.cutLassoSelection() })
         lassoRow.addView(pillBtn("Paste") { ink.pasteLassoSelection() })
         lassoRow.addView(pillBtn("Dup") { ink.duplicateLassoSelection() })
-        lassoRow.addView(pillBtn("Color") { ColorPickerDialog.show(this, "Recolor Selection", ink.activePreset().color) { ink.recolorLassoSelection(it) } })
+        lassoRow.addView(pillBtn("Color") {
+            ColorPickerDialog.showWithPalettes(this, "Recolor Selection", ink.activePreset().color, appSettings.allGlobalPalettes()) {
+                ink.recolorLassoSelection(it)
+            }
+        })
         lassoRow.addView(pillBtn("Delete") { ink.deleteLassoSelection() })
         lassoRow.addView(pillBtn("Done") { ink.clearLassoSelection() })
 
@@ -593,7 +602,8 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             return
         }
         lassoPillContainer.visibility = View.GONE
-        objEditBtn.visibility = if (obj.kind == PageItemKind.TEXT || obj.kind == PageItemKind.STICKY_NOTE || obj.kind == PageItemKind.LINK) View.VISIBLE else View.GONE
+        objEditBtn.visibility = if (obj.kind == PageItemKind.TEXT || obj.kind == PageItemKind.STICKY_NOTE || obj.kind == PageItemKind.LINK || obj.kind == PageItemKind.SHAPE) View.VISIBLE else View.GONE
+        objEditBtn.text = if (obj.kind == PageItemKind.SHAPE) "Style" else "Edit"
         objOpenLinkBtn.visibility = if (obj.kind == PageItemKind.LINK) View.VISIBLE else View.GONE
         val isSticky = obj.kind == PageItemKind.STICKY_NOTE
         objCollapseBtn.visibility = if (isSticky) View.VISIBLE else View.GONE
@@ -614,6 +624,9 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
                 inlineTextOverlay.startEditing(pIdx, obj, isNew = false)
             }
             PageItemKind.LINK -> StudyToolsHelper.showLinkDialog(this, obj.x, obj.y, doc.pages.size.coerceAtLeast(1), obj) { ink.updateObjectOnPage(pIdx, it) }
+            PageItemKind.SHAPE -> BrushConfigPopover.showShapeObjectEditor(this, obj, appSettings.allGlobalPalettes()) { updated ->
+                ink.updateObjectOnPage(pIdx, updated)
+            }
             else -> Unit
         }
     }

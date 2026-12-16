@@ -57,6 +57,7 @@ class HomeLayoutHelper(
     lateinit var emptyView: TextView
     lateinit var fab: FloatingActionButton
     lateinit var batchBar: LinearLayout
+    lateinit var restoreBtn: ImageButton
     lateinit var duplicateBtn: ImageButton
     lateinit var moveBtn: ImageButton
     lateinit var tagBtn: ImageButton
@@ -65,6 +66,7 @@ class HomeLayoutHelper(
 
     fun buildRoot(
         onBatchDelete: () -> Unit,
+        onBatchRestore: () -> Unit,
         onBatchDuplicate: () -> Unit,
         onBatchMove: () -> Unit,
         onBatchTag: () -> Unit,
@@ -91,7 +93,7 @@ class HomeLayoutHelper(
         inner.addView(toolbar)
 
         // Icon-only batch action bar placed at the top directly beneath the toolbar.
-        batchBar = buildBatchBar(onBatchDelete, onBatchDuplicate, onBatchMove, onBatchTag, onBatchExport, onBatchMerge)
+        batchBar = buildBatchBar(onBatchDelete, onBatchRestore, onBatchDuplicate, onBatchMove, onBatchTag, onBatchExport, onBatchMerge)
         inner.addView(batchBar)
 
         controlStrip = buildControlStrip()
@@ -195,6 +197,7 @@ class HomeLayoutHelper(
 
     private fun buildBatchBar(
         onDelete: () -> Unit,
+        onRestore: () -> Unit,
         onDuplicate: () -> Unit,
         onMove: () -> Unit,
         onTag: () -> Unit,
@@ -208,8 +211,10 @@ class HomeLayoutHelper(
             visibility = View.GONE
             setPadding(UiUtils.dp(context, 8), UiUtils.dp(context, 4), UiUtils.dp(context, 8), UiUtils.dp(context, 4))
         }
+        val iconTint = UiUtils.themeColor(context, MaterialR.attr.colorOnSurface, Color.BLACK)
         fun batchIcon(res: Int, tooltip: String, onClick: () -> Unit) = ImageButton(context).apply {
             setImageDrawable(ContextCompat.getDrawable(context, res))
+            imageTintList = ColorStateList.valueOf(iconTint)
             contentDescription = tooltip
             TooltipCompat.setTooltipText(this, tooltip)
             val selectable = android.util.TypedValue()
@@ -218,6 +223,8 @@ class HomeLayoutHelper(
             layoutParams = LinearLayout.LayoutParams(0, UiUtils.dp(context, 42), 1f)
             setOnClickListener { onClick() }
         }
+        restoreBtn = batchIcon(R.drawable.ic_restore, "Restore selected", onRestore)
+        bar.addView(restoreBtn)
         bar.addView(batchIcon(R.drawable.ic_delete, "Delete", onDelete))
         duplicateBtn = batchIcon(R.drawable.ic_copy, "Duplicate", onDuplicate)
         moveBtn = batchIcon(R.drawable.ic_move, "Move", onMove)

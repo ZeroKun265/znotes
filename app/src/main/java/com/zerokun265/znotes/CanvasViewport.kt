@@ -8,6 +8,9 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.view.MotionEvent
+import android.view.VelocityTracker
+import android.view.ViewConfiguration
+import android.widget.OverScroller
 import com.zerokun265.znotes.core.HighlighterBlendMode
 import com.zerokun265.znotes.core.NoteKind
 import com.zerokun265.znotes.core.PageObject
@@ -49,6 +52,10 @@ class CanvasViewport {
     private var isPanning = false
     private var lastFocusX = 0f
     private var lastFocusY = 0f
+    private var velocityTracker: VelocityTracker? = null
+    private var scroller: OverScroller? = null
+    private var minFlingVel = 180f
+    private var maxFlingVel = 12000f
 
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val patternPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -127,16 +134,53 @@ class CanvasViewport {
 
     fun resetPan() {
         isPanning = false
+        velocityTracker?.recycle()
+        velocityTracker = null
     }
 
-    fun handlePan(event: MotionEvent, onViewportChanged: () -> Unit): Boolean {
+    fun stopFling() {
+        scroller?.forceFinished(true)
+    }
+
+    fun isFlinging(): Boolean = scroller?.isFinished == false
+
+    fun computeFlingStep(): Boolean {
+        val sc = scroller ?: return false
+        if (!sc.computeScrollOffset()) return false
+        panX = sc.currX.toFloat()
+        panY = sc.currY.toFloat()
+        return true
+    }
+
+    fun handlePan(
+        event: MotionEvent,
+        context: Context? = null,
+        model: CanvasDocumentModel? = null,
+        viewWidth: Int = 0,
+        viewHeight: Int = 0,
+        allowFling: Boolean = false,
+        onFlingStarted: (() -> Unit)? = null,
+        onViewportChanged: () -> Unit
+    ): Boolean {
         val fx = focus(event, true)
         val fy = focus(event, false)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                stopFling()
                 isPanning = true; lastFocusX = fx; lastFocusY = fy
+                if (allowFling && context != null) {
+                    if (scroller == null) {
+                        scroller = OverScroller(context)
+                        val vc = ViewConfiguration.get(context)
+                        minFlingVel = vc.scaledMinimumFlingVelocity.toFloat().coerceAtLeast(150f)
+                        maxFlingVel = vc.scaledMaximumFlingVelocity.toFloat().coerceAtLeast(8000f)
+                    }
+                    velocityTracker?.recycle()
+                    velocityTracker = VelocityTracker.obtain().also { it.addMovement(event) }
+                }
             }
             MotionEvent.ACTION_MOVE -> if (isPanning) {
+                if (allowFling) velocityTracker?.addMovement(event)
                 val dx = fx - lastFocusX
                 val dy = fy - lastFocusY
                 lastFocusX = fx; lastFocusY = fy
@@ -148,12 +192,64 @@ class CanvasViewport {
             }
             MotionEvent.ACTION_POINTER_UP -> {
                 lastFocusX = fx; lastFocusY = fy
+                velocityTracker?.clear()
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+            MotionEvent.ACTION_UP -> {
+                val vt = velocityTracker
+                velocityTracker = null
+                val wasPanning = isPanning
                 isPanning = false
+                if (wasPanning && allowFling && vt != null && scroller != null) {
+                    vt.addMovement(event)
+                    vt.computeCurrentVelocity(1000, maxFlingVel)
+                    val vx = vt.xVelocity
+                    val vy = vt.yVelocity
+                    if (hypot(vx.toDouble(), vy.toDouble()) >= minFlingVel) {
+                        val (minX, maxX, minY, maxY) = computePanBounds(model, viewWidth, viewHeight)
+                        scroller?.fling(
+                            panX.roundToInt(), panY.roundToInt(),
+                            vx.roundToInt(), vy.roundToInt(),
+                            minX, maxX, minY, maxY
+                        )
+                        onFlingStarted?.invoke()
+                    }
+                }
+                vt?.recycle()
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                isPanning = false
+                velocityTracker?.recycle()
+                velocityTracker = null
             }
         }
         return false
+    }
+
+    private fun computePanBounds(model: CanvasDocumentModel?, viewW: Int, viewH: Int): IntArray {
+        val curX = panX.roundToInt()
+        val curY = panY.roundToInt()
+        if (model == null || model.doc.kind == NoteKind.WHITEBOARD || viewW <= 0 || viewH <= 0) {
+            return intArrayOf(curX - 250_000, curX + 250_000, curY - 250_000, curY + 250_000)
+        }
+        val rects = model.pageLayoutRects()
+        if (rects.isEmpty()) return intArrayOf(curX - 5000, curX + 5000, curY - 5000, curY + 5000)
+        var wl = Float.MAX_VALUE; var wt = Float.MAX_VALUE
+        var wr = -Float.MAX_VALUE; var wb = -Float.MAX_VALUE
+        for (r in rects) {
+            if (r.left < wl) wl = r.left
+            if (r.top < wt) wt = r.top
+            if (r.right > wr) wr = r.right
+            if (r.bottom > wb) wb = r.bottom
+        }
+        val rawMinX = (viewW * 0.25f - wr * zoom).roundToInt()
+        val rawMaxX = (viewW * 0.75f - wl * zoom).roundToInt()
+        val rawMinY = (viewH * 0.25f - wb * zoom).roundToInt()
+        val rawMaxY = (viewH * 0.75f - wt * zoom).roundToInt()
+        val minX = minOf(rawMinX, rawMaxX, curX)
+        val maxX = maxOf(rawMinX, rawMaxX, curX)
+        val minY = minOf(rawMinY, rawMaxY, curY)
+        val maxY = maxOf(rawMinY, rawMaxY, curY)
+        return intArrayOf(minX, maxX, minY, maxY)
     }
 
     /** Maps a page-local rectangle (e.g. a Text Box or Sticky Note) into View screen coordinates. */
