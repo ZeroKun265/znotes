@@ -12,11 +12,14 @@ import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
+import android.graphics.RenderNode
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.os.Build
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.LruCache
+import java.lang.ref.WeakReference
 import com.zerokun265.znotes.core.ColorHex
 import com.zerokun265.znotes.core.CoverStyle
 import com.zerokun265.znotes.core.EraserMask
@@ -61,6 +64,21 @@ object PageRenderer {
     private val pencilStampCache = object : LruCache<Long, Array<Bitmap>>(32) {}
     private val tapeShaderCache = object : LruCache<Long, BitmapShader>(48) {}
     private val tapeOutlineCache = object : LruCache<Int, Path>(64) {}
+    private val smoothPathCache = object : LruCache<Int, Pair<WeakReference<List<Point>>, Path>>(256) {}
+
+    private data class PageNodeKey(
+        val pageIdentity: Int,
+        val smartDark: Boolean,
+        val allTapeRevealed: Boolean,
+        val blendOrdinal: Int,
+        val hiddenObjectId: String?
+    )
+    private data class PageNodeEntry(
+        val pageRef: WeakReference<Page>,
+        val node: Any // android.graphics.RenderNode on API 29+
+    )
+    private val pageRenderNodeCache = object : LruCache<PageNodeKey, PageNodeEntry>(16) {}
+
     private val tapeShaderMatrix = Matrix()
     private val multiplyXfermode = PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)
     private val screenXfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
@@ -116,6 +134,90 @@ object PageRenderer {
             )
         }
 
+        if (page.objects.isEmpty() && page.strokes.isEmpty() && liveEraseMask == null) return
+
+        // Hardware GPU RenderNode cache (API 29+): records committed objects & strokes ONCE per
+        // immutable Page revision so active 60-120Hz writing replays the page in a single GPU call!
+        val canUseRenderNode = Build.VERSION.SDK_INT >= 29 &&
+            canvas.isHardwareAccelerated &&
+            liveEraseMask == null &&
+            audioReplayClipId == null
+
+        if (canUseRenderNode) {
+            val key = PageNodeKey(
+                pageIdentity = System.identityHashCode(page),
+                smartDark = smartDarkInversion,
+                allTapeRevealed = allTapeRevealed,
+                blendOrdinal = highlighterBlendMode.ordinal,
+                hiddenObjectId = hiddenObjectId
+            )
+            val cached = pageRenderNodeCache.get(key)
+            val existingNode = if (cached != null && cached.pageRef.get() === page) cached.node as RenderNode else null
+            val node = if (existingNode != null && existingNode.hasDisplayList()) {
+                existingNode
+            } else {
+                val rn = RenderNode("znotes_page_content")
+                rn.setPosition(0, 0, page.width.roundToInt().coerceAtLeast(1), page.height.roundToInt().coerceAtLeast(1))
+                rn.clipToBounds = false
+                val rec = rn.beginRecording()
+                try {
+                    drawPageContentDirect(
+                        canvas = rec,
+                        page = page,
+                        visibleLayers = visibleLayers,
+                        assetLookup = assetLookup,
+                        strokePaint = strokePaint,
+                        bitmapPaint = bitmapPaint,
+                        smartDarkInversion = smartDarkInversion,
+                        allTapeRevealed = allTapeRevealed,
+                        highlighterBlendMode = highlighterBlendMode,
+                        hiddenObjectId = hiddenObjectId,
+                        liveEraseMask = null,
+                        audioReplayClipId = null,
+                        audioReplayPosMs = null
+                    )
+                } finally {
+                    rn.endRecording()
+                }
+                pageRenderNodeCache.put(key, PageNodeEntry(WeakReference(page), rn))
+                rn
+            }
+            canvas.drawRenderNode(node)
+            return
+        }
+
+        drawPageContentDirect(
+            canvas = canvas,
+            page = page,
+            visibleLayers = visibleLayers,
+            assetLookup = assetLookup,
+            strokePaint = strokePaint,
+            bitmapPaint = bitmapPaint,
+            smartDarkInversion = smartDarkInversion,
+            allTapeRevealed = allTapeRevealed,
+            highlighterBlendMode = highlighterBlendMode,
+            hiddenObjectId = hiddenObjectId,
+            liveEraseMask = liveEraseMask,
+            audioReplayClipId = audioReplayClipId,
+            audioReplayPosMs = audioReplayPosMs
+        )
+    }
+
+    private fun drawPageContentDirect(
+        canvas: Canvas,
+        page: Page,
+        visibleLayers: Set<String>,
+        assetLookup: (String) -> Bitmap?,
+        strokePaint: Paint,
+        bitmapPaint: Paint,
+        smartDarkInversion: Boolean,
+        allTapeRevealed: Boolean,
+        highlighterBlendMode: HighlighterBlendMode,
+        hiddenObjectId: String?,
+        liveEraseMask: Stroke?,
+        audioReplayClipId: String?,
+        audioReplayPosMs: Long?
+    ) {
         page.objects.forEach { obj ->
             if (obj.layerId in visibleLayers && obj.id != hiddenObjectId) {
                 drawObject(canvas, obj, assetLookup, strokePaint, bitmapPaint, smartDarkInversion)
@@ -258,7 +360,7 @@ object PageRenderer {
         if (mask.points.size == 1) {
             canvas.drawPoint(mask.points[0].x, mask.points[0].y, maskCutPaint)
         } else {
-            canvas.drawPath(buildSmoothPath(mask.points), maskCutPaint)
+            canvas.drawPath(buildSmoothPath(mask.points, cacheable = true), maskCutPaint)
         }
     }
 
@@ -741,7 +843,8 @@ object PageRenderer {
             feather = stroke.feather,
             tapePattern = stroke.tapePattern,
             isRectTape = stroke.isRectTape,
-            highlighterBlendMode = highlighterBlendMode
+            highlighterBlendMode = highlighterBlendMode,
+            cacheablePoints = true
         )
     }
 
@@ -759,7 +862,8 @@ object PageRenderer {
         feather: Float = 0.5f,
         tapePattern: TapePattern = TapePattern.STRIPED,
         isRectTape: Boolean = false,
-        highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL
+        highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL,
+        cacheablePoints: Boolean = false
     ) {
         if (points.isEmpty()) return
         paint.pathEffect = null
@@ -840,29 +944,44 @@ object PageRenderer {
         }
 
         if (isHighlighter || tool == Tool.BALLPOINT || isLaser || isPencil || style != StrokeStyle.SOLID || points.size == 2) {
-            val path = buildSmoothPath(points)
+            val path = buildSmoothPath(points, cacheable = cacheablePoints)
             paint.strokeWidth = if (isLaser) width * 1.4f else width
             canvas.drawPath(path, paint)
             clearPaintEffects(paint)
             return
         }
 
-        // Fountain pen: pressure-sensitive smooth segments.
+        // Fountain pen: pressure-sensitive smooth segments batched into quantized width runs
+        // (cuts drawPath calls by ~4x while preserving smooth pressure tapering).
         var prevMidX = points[0].x
         var prevMidY = points[0].y
-        val seg = Path()
+        val batch = Path()
+        var currentBucket = -1
+        var currentWidth = width
         for (i in 1 until points.size) {
             val a = points[i - 1]
             val b = points[i]
             val midX = (a.x + b.x) * 0.5f
             val midY = (a.y + b.y) * 0.5f
-            seg.reset()
-            seg.moveTo(prevMidX, prevMidY)
-            seg.quadTo(a.x, a.y, midX, midY)
-            paint.strokeWidth = width * (0.48f + b.pressure * 0.82f)
-            canvas.drawPath(seg, paint)
+            val segW = width * (0.48f + b.pressure * 0.82f)
+            val bucket = (segW * 2f).roundToInt() // 0.5px width quantization
+            if (bucket != currentBucket) {
+                if (currentBucket >= 0) {
+                    paint.strokeWidth = currentWidth
+                    canvas.drawPath(batch, paint)
+                    batch.reset()
+                }
+                batch.moveTo(prevMidX, prevMidY)
+                currentBucket = bucket
+                currentWidth = bucket * 0.5f
+            }
+            batch.quadTo(a.x, a.y, midX, midY)
             prevMidX = midX
             prevMidY = midY
+        }
+        if (currentBucket >= 0) {
+            paint.strokeWidth = currentWidth
+            canvas.drawPath(batch, paint)
         }
         paint.strokeWidth = width * (0.48f + points.last().pressure * 0.82f)
         canvas.drawLine(prevMidX, prevMidY, points.last().x, points.last().y, paint)
@@ -1393,7 +1512,19 @@ object PageRenderer {
         }
     }
 
-    private fun buildSmoothPath(points: List<Point>): Path = Path().apply {
+    private fun buildSmoothPath(points: List<Point>, cacheable: Boolean = false): Path {
+        if (cacheable) {
+            val key = System.identityHashCode(points)
+            val hit = smoothPathCache.get(key)
+            if (hit != null && hit.first.get() === points) return hit.second
+            val built = buildSmoothPathUncached(points)
+            smoothPathCache.put(key, WeakReference(points) to built)
+            return built
+        }
+        return buildSmoothPathUncached(points)
+    }
+
+    private fun buildSmoothPathUncached(points: List<Point>): Path = Path().apply {
         moveTo(points[0].x, points[0].y)
         for (i in 1 until points.size) {
             val prev = points[i - 1]

@@ -7,8 +7,8 @@ android {
         applicationId = "com.zerokun265.znotes"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3-rc1"
+        versionCode = 4
+        versionName = "0.3-rc2"
     }
     buildTypes {
         release {

@@ -49,6 +49,7 @@ import com.zerokun265.znotes.core.ToolPreset
 import com.zerokun265.znotes.core.ToolPresetSwitcher
 import java.io.ByteArrayOutputStream
 import java.util.UUID
+import java.util.concurrent.Executors
 
 /**
  * Full-screen FreeNotes-parity notebook & whiteboard editor with:
@@ -118,6 +119,17 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     private var activePane: Int = 0 // 0 = primary, 1 = secondary
     private var splitVertical: Boolean = false
     private var splitRatio: Float = 0.5f
+
+    // Single-worker debounced persistence so rapid writing never spawns dozens of ZIP/PNG threads!
+    private val saveExecutor = Executors.newSingleThreadExecutor()
+    private val saveHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var primaryThumbDirty = false
+    private var secondaryThumbDirty = false
+    private val autosaveRunnable = Runnable { flushAutosave(updateThumbnails = false) }
+    private val settingsSaveRunnable = Runnable {
+        val snap = appSettings
+        saveExecutor.execute { settingsStore.save(snap) }
+    }
 
     private fun isSplitActive(): Boolean = ::paneSecondaryFrame.isInitialized && paneSecondaryFrame.visibility == View.VISIBLE && splitNoteId != null
     private fun activeInk(): InkView = if (activePane == 1 && isSplitActive()) splitInk else ink
@@ -481,11 +493,17 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         applySettings(appSettings)
         onDocChanged = {
             val updated = getDocument()
+            val touchedFirstPage = currentPageIndex() == 0 || updated.pages.size <= 1
             if (paneIdx == 0) {
-                doc = updated; dirty = true; saveAsync(noteId, updated)
+                doc = updated
+                dirty = true
+                if (touchedFirstPage) primaryThumbDirty = true
             } else {
-                splitDoc = updated; splitDirty = true; saveAsync(splitNoteId, updated)
+                splitDoc = updated
+                splitDirty = true
+                if (touchedFirstPage) secondaryThumbDirty = true
             }
+            scheduleAutosave()
         }
         onHistoryChanged = { if (activePane == paneIdx) refreshTopActions() }
         onActivePageChanged = { if (activePane == paneIdx) updatePageHud(it) }
@@ -1246,19 +1264,20 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
 
     private fun applyUpdatedDoc(updated: NotebookDoc, scrollTo: Int?, preserveViewport: Boolean) {
         val cur = activeInk()
-        val id = activeNoteId()
         if (activePane == 1 && isSplitActive()) {
             splitDoc = updated
             splitDirty = true
+            secondaryThumbDirty = true
         } else {
             doc = updated
             dirty = true
+            primaryThumbDirty = true
         }
         cur.setDocument(updated, preserveViewport = preserveViewport)
         if (scrollTo != null) cur.scrollToPage(scrollTo)
         updatePageHud(cur.currentPageIndex())
         refreshTopActions()
-        saveAsync(id, updated)
+        scheduleAutosave(delayMs = 800L)
     }
 
     private fun updateAppSettings(next: AppSettings, refreshToolbar: Boolean = true) {
@@ -1268,26 +1287,54 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         splitInk.applySettings(next)
         if (refreshToolbar) toolbarHelper.updateSettings(next)
         toolStripView.visibility = if (!readingMode && next.pinEditorToolbar) View.VISIBLE else View.GONE
-        Thread { settingsStore.save(next) }.start()
+        saveHandler.removeCallbacks(settingsSaveRunnable)
+        saveHandler.postDelayed(settingsSaveRunnable, 350L)
+    }
+
+    private fun scheduleAutosave(delayMs: Long = 2500L) {
+        saveHandler.removeCallbacks(autosaveRunnable)
+        saveHandler.postDelayed(autosaveRunnable, delayMs)
+    }
+
+    private fun flushAutosave(updateThumbnails: Boolean) {
+        if (dirty && noteId != null) {
+            val id = noteId
+            val snap = ink.getDocument()
+            val regenThumb = updateThumbnails && primaryThumbDirty
+            dirty = false
+            if (regenThumb) primaryThumbDirty = false
+            saveAsync(id, snap, regenThumb)
+        }
+        if (splitDirty && splitNoteId != null) {
+            val id = splitNoteId
+            val snap = splitInk.getDocument()
+            val regenThumb = updateThumbnails && secondaryThumbDirty
+            splitDirty = false
+            if (regenThumb) secondaryThumbDirty = false
+            saveAsync(id, snap, regenThumb)
+        }
     }
 
     private fun persistIfDirty() {
-        if (dirty && noteId != null) { dirty = false; saveAsync(noteId, ink.getDocument()) }
-        if (splitDirty && splitNoteId != null) { splitDirty = false; saveAsync(splitNoteId, splitInk.getDocument()) }
+        saveHandler.removeCallbacks(autosaveRunnable)
+        saveHandler.removeCallbacks(settingsSaveRunnable)
+        val settingsSnap = appSettings
+        saveExecutor.execute { settingsStore.save(settingsSnap) }
+        flushAutosave(updateThumbnails = true)
     }
 
-    private fun saveAsync(targetId: String?, snapshot: NotebookDoc) {
+    private fun saveAsync(targetId: String?, snapshot: NotebookDoc, updateThumbnail: Boolean = false) {
         val id = targetId ?: return
-        Thread {
+        saveExecutor.execute {
             store.saveDoc(id, snapshot)
-            ThumbnailCache.renderAndSave(this, id, snapshot)
+            if (updateThumbnail) {
+                ThumbnailCache.renderAndSave(this, id, snapshot)
+            }
             if (library.note(id) != null) {
                 library.updateNoteMeta(id, snapshot.pages.size)
                 store.save(library)
             }
-            if (id == noteId) dirty = false
-            if (id == splitNoteId) splitDirty = false
-        }.start()
+        }
     }
 
     private fun runExport(doneMessage: String, action: () -> Unit) {
@@ -1307,8 +1354,11 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     }
 
     override fun onDestroy() {
+        saveHandler.removeCallbacksAndMessages(null)
         if (::audioWidget.isInitialized) audioWidget.release()
         if (::stylusInputHandler.isInitialized) stylusInputHandler.release()
+        PdfPageRenderCache.releaseIdleRenderer()
+        saveExecutor.shutdown()
         super.onDestroy()
     }
 

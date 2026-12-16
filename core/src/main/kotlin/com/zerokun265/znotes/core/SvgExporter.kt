@@ -363,19 +363,48 @@ object SvgExporter {
             }
             PageItemKind.STICKY_NOTE -> {
                 val bg = if (obj.bgColor != 0) obj.bgColor else 0xFFFFF59D.toInt()
+                val x0 = obj.x; val y0 = obj.y; val x1 = x0 + ew; val y1 = y0 + eh
                 if (obj.isBookmark) {
-                    val tip = (eh * 0.42f).coerceAtMost(ew * 0.32f)
-                    val x0 = obj.x; val y0 = obj.y; val x1 = x0 + ew; val y1 = y0 + eh; val midY = (y0 + y1) * 0.5f
-                    val pts = "${fmt(x0)},${fmt(y0)} ${fmt(x1 - tip)},${fmt(y0)} ${fmt(x1)},${fmt(midY)} ${fmt(x1 - tip)},${fmt(y1)} ${fmt(x0)},${fmt(y1)}"
-                    sb.append("""    <polygon points="$pts" fill="${cssHex(bg)}" stroke="#000000" stroke-opacity="0.38" stroke-width="1.6"/>""").append('\n')
+                    val tip = (eh * 0.44f).coerceAtMost(ew * 0.34f)
+                    val midY = (y0 + y1) * 0.5f
+                    fun arrowPts(dx: Float, dy: Float) =
+                        "${fmt(x0 + dx)},${fmt(y0 + dy)} ${fmt(x1 - tip + dx)},${fmt(y0 + dy)} ${fmt(x1 + dx)},${fmt(midY + dy)} ${fmt(x1 - tip + dx)},${fmt(y1 + dy)} ${fmt(x0 + dx)},${fmt(y1 + dy)}"
+                    val leftW = (ew * 0.08f).coerceIn(10f, 18f)
+                    sb.append("""    <g>""").append('\n')
+                    sb.append("""      <polygon points="${arrowPts(3f, 5f)}" fill="#000000" fill-opacity="0.16"/>""").append('\n')
+                    sb.append("""      <polygon points="${arrowPts(0f, 0f)}" fill="${cssHex(bg)}"/>""").append('\n')
+                    sb.append("""      <rect x="${fmt(x0)}" y="${fmt(y0)}" width="${fmt(leftW)}" height="${fmt(eh)}" fill="${cssHex(darkenColor(bg, 0.82f))}"/>""").append('\n')
+                    sb.append("""      <polygon points="${arrowPts(0f, 0f)}" fill="none" stroke="${cssHex(darkenColor(bg, 0.68f))}" stroke-width="2" stroke-linejoin="round"/>""").append('\n')
                     if (!obj.collapsed && obj.text.isNotBlank()) {
-                        appendSvgText(sb, obj.text, x0 + 14f, y0 + obj.fontSize + 8f, obj.fontSize.coerceAtLeast(14f), obj.color, obj.bold, obj.italic, obj.underline, obj.strikethrough)
+                        val fs = obj.fontSize.coerceAtLeast(14f)
+                        val lines = obj.text.split('\n')
+                        val blockH = lines.size * fs * 1.25f
+                        val startY = y0 + ((eh - blockH) * 0.5f).coerceAtLeast(6f) + fs * 0.88f
+                        appendSvgText(sb, obj.text, x0 + leftW + 10f, startY, fs, obj.color, obj.bold, obj.italic, obj.underline, obj.strikethrough)
                     }
+                    sb.append("    </g>\n")
+                } else if (obj.collapsed) {
+                    sb.append("""    <g>""").append('\n')
+                    sb.append("""      <rect x="${fmt(x0 + 3f)}" y="${fmt(y0 + 4f)}" width="${fmt(ew)}" height="${fmt(eh)}" rx="8" fill="#000000" fill-opacity="0.16"/>""").append('\n')
+                    sb.append("""      <rect x="${fmt(x0)}" y="${fmt(y0)}" width="${fmt(ew)}" height="${fmt(eh)}" rx="8" fill="${cssHex(bg)}"/>""").append('\n')
+                    sb.append("""      <rect x="${fmt(x0)}" y="${fmt(y0)}" width="${fmt(ew)}" height="11" rx="8" fill="${cssHex(darkenColor(bg, 0.85f))}"/>""").append('\n')
+                    sb.append("""      <rect x="${fmt(x0)}" y="${fmt(y0)}" width="${fmt(ew)}" height="${fmt(eh)}" rx="8" fill="none" stroke="${cssHex(darkenColor(bg, 0.68f))}" stroke-width="1.8"/>""").append('\n')
+                    sb.append("    </g>\n")
                 } else {
-                    sb.append("""    <rect x="${fmt(obj.x)}" y="${fmt(obj.y)}" width="${fmt(ew)}" height="${fmt(eh)}" rx="12" fill="${cssHex(bg)}" stroke="#000000" stroke-opacity="0.32" stroke-width="1.5"/>""").append('\n')
-                    if (!obj.collapsed && obj.text.isNotBlank()) {
-                        appendSvgText(sb, obj.text, obj.x + 14f, obj.y + 34f + obj.fontSize, obj.fontSize.coerceAtLeast(14f), obj.color, obj.bold, obj.italic, obj.underline, obj.strikethrough)
+                    val hdrH = 26f.coerceAtMost(eh * 0.45f)
+                    val r = 14f.coerceAtMost(hdrH * 0.5f)
+                    val hdrPath = "M ${fmt(x0)} ${fmt(y0 + hdrH)} L ${fmt(x0)} ${fmt(y0 + r)} Q ${fmt(x0)} ${fmt(y0)} ${fmt(x0 + r)} ${fmt(y0)} " +
+                        "L ${fmt(x1 - r)} ${fmt(y0)} Q ${fmt(x1)} ${fmt(y0)} ${fmt(x1)} ${fmt(y0 + r)} L ${fmt(x1)} ${fmt(y0 + hdrH)} Z"
+                    sb.append("""    <g>""").append('\n')
+                    sb.append("""      <rect x="${fmt(x0 + 4f)}" y="${fmt(y0 + 6f)}" width="${fmt(ew)}" height="${fmt(eh)}" rx="14" fill="#000000" fill-opacity="0.16"/>""").append('\n')
+                    sb.append("""      <rect x="${fmt(x0)}" y="${fmt(y0)}" width="${fmt(ew)}" height="${fmt(eh)}" rx="14" fill="${cssHex(bg)}"/>""").append('\n')
+                    sb.append("""      <path d="$hdrPath" fill="${cssHex(darkenColor(bg, 0.88f))}"/>""").append('\n')
+                    sb.append("""      <rect x="${fmt(x0)}" y="${fmt(y0)}" width="${fmt(ew)}" height="${fmt(eh)}" rx="14" fill="none" stroke="${cssHex(darkenColor(bg, 0.72f))}" stroke-width="1.6"/>""").append('\n')
+                    if (obj.text.isNotBlank()) {
+                        val fs = obj.fontSize.coerceAtLeast(14f)
+                        appendSvgText(sb, obj.text, x0 + 14f, y0 + hdrH + 8f + fs * 0.88f, fs, obj.color, obj.bold, obj.italic, obj.underline, obj.strikethrough)
                     }
+                    sb.append("    </g>\n")
                 }
             }
             PageItemKind.LINK -> {
@@ -385,7 +414,7 @@ object SvgExporter {
             }
             PageItemKind.STICKER -> {
                 val c = if (dark) SmartDarkColors.invertInk(obj.color) else obj.color
-                sb.append("""    <rect x="${fmt(obj.x)}" y="${fmt(obj.y)}" width="${fmt(ew)}" height="${fmt(eh)}" rx="16" fill="${cssHex(c)}" fill-opacity="0.18" stroke="${cssHex(c)}" stroke-width="2"/>""").append('\n')
+                appendStickerSvg(sb, obj.stickerId.orEmpty(), obj.x, obj.y, ew, eh, c)
             }
             PageItemKind.SHAPE -> {
                 val fillAttr: String
@@ -427,6 +456,95 @@ object SvgExporter {
             sb.append("    </g>\n")
         }
         return gradCounter
+    }
+
+    private fun darkenColor(color: Int, factor: Float): Int {
+        val a = (color ushr 24) and 0xFF
+        val r = (((color ushr 16) and 0xFF) * factor).toInt().coerceIn(0, 255)
+        val g = (((color ushr 8) and 0xFF) * factor).toInt().coerceIn(0, 255)
+        val b = ((color and 0xFF) * factor).toInt().coerceIn(0, 255)
+        return (a shl 24) or (r shl 16) or (g shl 8) or b
+    }
+
+    /** Exports all 12 FOSS procedural vector stickers faithfully matching StickerRenderer. */
+    private fun appendStickerSvg(sb: StringBuilder, stickerId: String, x: Float, y: Float, w: Float, h: Float, color: Int) {
+        val cx = x + w * 0.5f
+        val cy = y + h * 0.5f
+        val r = minOf(w, h) * 0.42f
+        val hex = cssHex(color)
+        sb.append("    <g>\n")
+        when (stickerId) {
+            "check_badge" -> {
+                val sw = fmt(r * 0.16f)
+                sb.append("""      <circle cx="${fmt(cx)}" cy="${fmt(cy)}" r="${fmt(r)}" fill="$hex" fill-opacity="0.16" stroke="$hex" stroke-width="$sw"/>""").append('\n')
+                val d = "M ${fmt(cx - r * 0.42f)} ${fmt(cy + r * 0.02f)} L ${fmt(cx - r * 0.10f)} ${fmt(cy + r * 0.36f)} L ${fmt(cx + r * 0.48f)} ${fmt(cy - r * 0.34f)}"
+                sb.append("""      <path d="$d" fill="none" stroke="$hex" stroke-width="$sw" stroke-linecap="round" stroke-linejoin="round"/>""").append('\n')
+            }
+            "star" -> {
+                val pts = StringBuilder()
+                for (i in 0 until 10) {
+                    val rad = if (i % 2 == 0) r else r * 0.44f
+                    val a = -PI / 2.0 + i * PI / 5.0
+                    if (i > 0) pts.append(' ')
+                    pts.append(fmt(cx + (rad * cos(a)).toFloat())).append(',').append(fmt(cy + (rad * sin(a)).toFloat()))
+                }
+                sb.append("""      <polygon points="$pts" fill="$hex" stroke="$hex" stroke-width="${fmt(r * 0.08f)}" stroke-linejoin="round"/>""").append('\n')
+            }
+            "important", "question" -> {
+                val rr = fmt(r * 0.4f)
+                val sw = fmt(r * 0.14f)
+                val sym = if (stickerId == "important") "!" else "?"
+                sb.append("""      <rect x="${fmt(x)}" y="${fmt(y)}" width="${fmt(w)}" height="${fmt(h)}" rx="$rr" fill="$hex" fill-opacity="0.15" stroke="$hex" stroke-width="$sw"/>""").append('\n')
+                sb.append("""      <text x="${fmt(cx)}" y="${fmt(cy + r * 0.42f)}" fill="$hex" font-family="sans-serif" font-size="${fmt(r * 1.25f)}" font-weight="bold" text-anchor="middle">$sym</text>""").append('\n')
+            }
+            "lightbulb" -> {
+                val sw = fmt(r * 0.14f)
+                sb.append("""      <circle cx="${fmt(cx)}" cy="${fmt(cy - r * 0.15f)}" r="${fmt(r * 0.55f)}" fill="none" stroke="$hex" stroke-width="$sw"/>""").append('\n')
+                sb.append("""      <line x1="${fmt(cx - r * 0.28f)}" y1="${fmt(cy + r * 0.55f)}" x2="${fmt(cx + r * 0.28f)}" y2="${fmt(cy + r * 0.55f)}" stroke="$hex" stroke-width="$sw" stroke-linecap="round"/>""").append('\n')
+                sb.append("""      <line x1="${fmt(cx - r * 0.20f)}" y1="${fmt(cy + r * 0.78f)}" x2="${fmt(cx + r * 0.20f)}" y2="${fmt(cy + r * 0.78f)}" stroke="$hex" stroke-width="$sw" stroke-linecap="round"/>""").append('\n')
+            }
+            "bookmark" -> {
+                val pts = "${fmt(cx - r * 0.6f)},${fmt(cy - r * 0.85f)} ${fmt(cx + r * 0.6f)},${fmt(cy - r * 0.85f)} " +
+                    "${fmt(cx + r * 0.6f)},${fmt(cy + r * 0.85f)} ${fmt(cx)},${fmt(cy + r * 0.35f)} ${fmt(cx - r * 0.6f)},${fmt(cy + r * 0.85f)}"
+                sb.append("""      <polygon points="$pts" fill="$hex"/>""").append('\n')
+            }
+            "arrow_right" -> {
+                val sw = fmt(r * 0.18f)
+                val d = "M ${fmt(x + w * 0.12f)} ${fmt(cy)} L ${fmt(x + w - w * 0.16f)} ${fmt(cy)} " +
+                    "M ${fmt(x + w - w * 0.34f)} ${fmt(cy - r * 0.45f)} L ${fmt(x + w - w * 0.14f)} ${fmt(cy)} L ${fmt(x + w - w * 0.34f)} ${fmt(cy + r * 0.45f)}"
+                sb.append("""      <path d="$d" fill="none" stroke="$hex" stroke-width="$sw" stroke-linecap="round" stroke-linejoin="round"/>""").append('\n')
+            }
+            "arrow_down" -> {
+                val sw = fmt(r * 0.18f)
+                val d = "M ${fmt(cx)} ${fmt(y + h * 0.12f)} L ${fmt(cx)} ${fmt(y + h - h * 0.16f)} " +
+                    "M ${fmt(cx - r * 0.45f)} ${fmt(y + h - h * 0.34f)} L ${fmt(cx)} ${fmt(y + h - h * 0.14f)} L ${fmt(cx + r * 0.45f)} ${fmt(y + h - h * 0.34f)}"
+                sb.append("""      <path d="$d" fill="none" stroke="$hex" stroke-width="$sw" stroke-linecap="round" stroke-linejoin="round"/>""").append('\n')
+            }
+            "bracket" -> {
+                val rr = fmt(r * 0.25f)
+                val sw = fmt(r * 0.12f)
+                sb.append("""      <rect x="${fmt(x)}" y="${fmt(y)}" width="${fmt(w)}" height="${fmt(h)}" rx="$rr" fill="$hex" fill-opacity="0.10" stroke="$hex" stroke-width="$sw"/>""").append('\n')
+            }
+            "axes" -> {
+                val sw = fmt(r * 0.12f)
+                val ox = x + w * 0.2f
+                val oy = y + h - h * 0.2f
+                val d = "M ${fmt(ox)} ${fmt(y + h - h * 0.08f)} L ${fmt(ox)} ${fmt(y + h * 0.1f)} M ${fmt(x + w * 0.08f)} ${fmt(oy)} L ${fmt(x + w - w * 0.1f)} ${fmt(oy)}"
+                sb.append("""      <path d="$d" fill="none" stroke="$hex" stroke-width="$sw" stroke-linecap="round"/>""").append('\n')
+            }
+            "heart" -> {
+                val d = "M ${fmt(cx)} ${fmt(cy + r * 0.72f)} " +
+                    "C ${fmt(cx - r * 1.15f)} ${fmt(cy + r * 0.05f)} ${fmt(cx - r * 0.85f)} ${fmt(cy - r * 0.9f)} ${fmt(cx)} ${fmt(cy - r * 0.25f)} " +
+                    "C ${fmt(cx + r * 0.85f)} ${fmt(cy - r * 0.9f)} ${fmt(cx + r * 1.15f)} ${fmt(cy + r * 0.05f)} ${fmt(cx)} ${fmt(cy + r * 0.72f)} Z"
+                sb.append("""      <path d="$d" fill="$hex"/>""").append('\n')
+            }
+            else -> {
+                val sw = fmt(r * 0.16f)
+                sb.append("""      <circle cx="${fmt(cx)}" cy="${fmt(cy - r * 0.25f)}" r="${fmt(r * 0.45f)}" fill="$hex"/>""").append('\n')
+                sb.append("""      <line x1="${fmt(cx)}" y1="${fmt(cy + r * 0.2f)}" x2="${fmt(cx)}" y2="${fmt(cy + r * 0.85f)}" stroke="$hex" stroke-width="$sw" stroke-linecap="round"/>""").append('\n')
+            }
+        }
+        sb.append("    </g>\n")
     }
 
     private fun appendLinearGradDef(defs: StringBuilder, id: String, angleDeg: Float, startColor: Int, endColor: Int) {

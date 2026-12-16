@@ -95,7 +95,7 @@ object PdfPageRenderCache {
     private const val DETAIL_TRIGGER_WIDTH = 1580f
     private const val THUMB_WIDTH = 220
     private const val MAX_TILE_SIDE = 1360
-    private const val TILE_COALESCE_MS = 45L
+    private const val TILE_COALESCE_MS = 95L
 
     /** Resolves either a zero-copy sidecar `file:<name>` or an embedded asset key. */
     fun resolveKey(context: Context, assetPath: String, assets: Map<String, ByteArray>): String? {
@@ -392,5 +392,20 @@ object PdfPageRenderCache {
         openPfd = pfd
         openRenderer = renderer
         return renderer
+    }
+
+    /** Releases native PdfRenderer & file descriptor when the editor closes to save RAM & battery. */
+    fun releaseIdleRenderer() {
+        pendingTileRef.set(null)
+        mainHandler.removeCallbacks(tileDispatchRunnable)
+        pageExecutor.execute {
+            synchronized(fileLock) {
+                runCatching { openRenderer?.close() }
+                runCatching { openPfd?.close() }
+                openRenderer = null
+                openPfd = null
+                openFileKey = null
+            }
+        }
     }
 }

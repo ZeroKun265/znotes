@@ -98,4 +98,29 @@ class SvgExporterTest {
         assertTrue(svg.contains("data:image/png;base64,"))
         assertTrue(svg.contains("Page 2 Note"))
     }
+
+    @Test
+    fun exportsHeartStickerAndRegularAndBookmarkStickyNotesFaithfully() {
+        val heart = PageObject(
+            id = "h1", kind = PageItemKind.STICKER, x = 200f, y = 200f, width = 160f, height = 160f,
+            color = 0xFFE11D48.toInt(), stickerId = "heart"
+        )
+        val sticky = PageObject(
+            id = "s1", kind = PageItemKind.STICKY_NOTE, x = 50f, y = 50f, width = 300f, height = 220f,
+            text = "Hello Sticky", bgColor = 0xFFFFF59D.toInt(), isBookmark = false
+        )
+        val bookmark = PageObject(
+            id = "s2", kind = PageItemKind.STICKY_NOTE, x = 50f, y = 320f, width = 260f, height = 90f,
+            text = "Bookmark Note", bgColor = 0xFFFFF59D.toInt(), isBookmark = true
+        )
+        val doc = NotebookDoc(pages = listOf(Page(objects = listOf(heart, sticky, bookmark))))
+        val svg = SvgExporter.exportPage(doc, 0)
+        assertValidXml(svg)
+        // Heart must export as cubic bezier <path>, NOT placeholder <rect>
+        assertTrue(svg.contains("C ") && svg.contains("""fill="#E11D48""""))
+        // Regular sticky note has top header <path> + text
+        assertTrue(svg.contains("Hello Sticky"))
+        // Bookmark sticky note has arrow <polygon> + left strip + text
+        assertTrue(svg.contains("<polygon ") && svg.contains("Bookmark Note"))
+    }
 }
