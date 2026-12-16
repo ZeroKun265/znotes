@@ -11,6 +11,7 @@ import com.zerokun265.znotes.core.LassoSelector
 import com.zerokun265.znotes.core.NoteKind
 import com.zerokun265.znotes.core.NotebookDoc
 import com.zerokun265.znotes.core.Page
+import com.zerokun265.znotes.core.PageItemKind
 import com.zerokun265.znotes.core.PageObject
 import com.zerokun265.znotes.core.Point
 import com.zerokun265.znotes.core.Stroke
@@ -193,11 +194,25 @@ class CanvasDocumentModel {
         radius: Float,
         precision: Boolean,
         highlightOnly: Boolean,
-        tapeOnly: Boolean
+        tapeOnly: Boolean,
+        shapesOnly: Boolean = false
     ): Boolean {
         if (pageIdx != liveErasePageIdx || eraserPts.isEmpty()) return false
         val page = currentPages.getOrNull(pageIdx) ?: return false
         val layerId = page.activeLayerId
+
+        if (shapesOnly) {
+            val remaining = page.objects.filterNot { obj ->
+                obj.kind == PageItemKind.SHAPE && obj.layerId == layerId && eraserHitsShape(obj, eraserPts, radius)
+            }
+            if (remaining.size == page.objects.size) return false
+            if (selectedObjectPageIdx == pageIdx && remaining.none { it.id == selectedObjectId }) {
+                clearObjectSelection()
+            }
+            currentPages[pageIdx] = page.copy(objects = remaining)
+            liveEraseMutated = true
+            return true
+        }
 
         val eligible: (Stroke) -> Boolean = { s ->
             s.layerId == layerId && s.tool != Tool.ERASER && when {
@@ -232,6 +247,28 @@ class CanvasDocumentModel {
         currentPages[pageIdx] = page.copy(strokes = updatedStrokes)
         liveEraseMutated = true
         return true
+    }
+
+    private fun eraserHitsShape(obj: PageObject, eraserPts: List<Point>, radius: Float): Boolean {
+        val cx = obj.x + obj.width * 0.5f
+        val cy = obj.y + obj.height * 0.5f
+        val l = obj.x - radius
+        val t = obj.y - radius
+        val r = obj.x + obj.width + radius
+        val b = obj.y + obj.height + radius
+        val rot = obj.rotation
+        fun testPt(p: Point): Boolean {
+            val lp = if (kotlin.math.abs(rot) > 0.05f) LassoSelector.rotatePoint(p, cx, cy, -rot) else p
+            return lp.x in l..r && lp.y in t..b
+        }
+        for (i in eraserPts.indices) {
+            if (testPt(eraserPts[i])) return true
+            if (i + 1 < eraserPts.size) {
+                val a = eraserPts[i]; val bPt = eraserPts[i + 1]
+                if (testPt(Point((a.x + bPt.x) * 0.5f, (a.y + bPt.y) * 0.5f))) return true
+            }
+        }
+        return false
     }
 
     /**

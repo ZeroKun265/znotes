@@ -90,6 +90,7 @@ data class ToolPreset(
     val eraserPrecision: Boolean = false,
     val eraserHighlightOnly: Boolean = false,
     val eraserTapeOnly: Boolean = false,
+    val eraserShapesOnly: Boolean = false,
     val eraserAutoDeselect: Boolean = false,
     val laserDurationMs: Long = 2200L,
     val laserTail: Boolean = true,

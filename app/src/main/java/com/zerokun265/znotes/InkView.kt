@@ -975,7 +975,7 @@ class InkView(context: Context) : View(context) {
                         eraserRadiusWorld = (size * 1.8f).coerceIn(3f, 120f)
                         eraserCursor = pt
                         liveEraseMaskPts.clear()
-                        if (currentPreset.eraserPrecision) {
+                        if (currentPreset.eraserPrecision && !currentPreset.eraserShapesOnly) {
                             liveEraseMaskPts.add(pt)
                         } else {
                             model.beginLiveErase(activePageIdx)
@@ -983,7 +983,8 @@ class InkView(context: Context) : View(context) {
                                 activePageIdx, listOf(pt), eraserRadiusWorld,
                                 precision = false,
                                 highlightOnly = currentPreset.eraserHighlightOnly,
-                                tapeOnly = currentPreset.eraserTapeOnly
+                                tapeOnly = currentPreset.eraserTapeOnly,
+                                shapesOnly = currentPreset.eraserShapesOnly
                             )
                         }
                     }
@@ -1028,7 +1029,7 @@ class InkView(context: Context) : View(context) {
                         val prevCursor = eraserCursor
                         val pt = toPagePoint((rawSx - viewport.panX) / viewport.zoom, (rawSy - viewport.panY) / viewport.zoom, 1f, activePageIdx)
                         eraserCursor = pt
-                        if (currentPreset.eraserPrecision) {
+                        if (currentPreset.eraserPrecision && !currentPreset.eraserShapesOnly) {
                             for (i in 0 until event.historySize) {
                                 val hwx = (event.getHistoricalX(pIdx, i) - viewport.panX) / viewport.zoom
                                 val hwy = (event.getHistoricalY(pIdx, i) - viewport.panY) / viewport.zoom
@@ -1036,7 +1037,7 @@ class InkView(context: Context) : View(context) {
                             }
                             liveEraseMaskPts.add(pt)
                         } else {
-                            // Fast lag-free full-stroke erase: test only the clean segment [prevCursor -> pt]
+                            // Fast lag-free full-stroke / shape erase: test only the clean segment [prevCursor -> pt]
                             val seg = if (prevCursor != null && hypot(pt.x - prevCursor.x, pt.y - prevCursor.y) > 0.5f) {
                                 listOf(prevCursor, pt)
                             } else {
@@ -1046,7 +1047,8 @@ class InkView(context: Context) : View(context) {
                                 activePageIdx, seg, eraserRadiusWorld,
                                 precision = false,
                                 highlightOnly = currentPreset.eraserHighlightOnly,
-                                tapeOnly = currentPreset.eraserTapeOnly
+                                tapeOnly = currentPreset.eraserTapeOnly,
+                                shapesOnly = currentPreset.eraserShapesOnly
                             )
                         }
                     }
@@ -1487,7 +1489,7 @@ class InkView(context: Context) : View(context) {
     private fun finishGesture(pageIdx: Int, tool: EditorTool, upScreenX: Float, upScreenY: Float) {
         if (tool == EditorTool.ERASER) {
             eraserCursor = null
-            val changed = if (currentPreset.eraserPrecision) {
+            val changed = if (currentPreset.eraserPrecision && !currentPreset.eraserShapesOnly) {
                 val pts = liveEraseMaskPts.toList()
                 liveEraseMaskPts.clear()
                 model.commitPrecisionEraseMask(
@@ -1692,7 +1694,7 @@ class InkView(context: Context) : View(context) {
         eraserRadiusWorld = (eraserPreset.width * 1.8f).coerceIn(3f, 120f)
         eraserCursor = pt
         liveEraseMaskPts.clear()
-        if (eraserPreset.eraserPrecision) {
+        if (eraserPreset.eraserPrecision && !eraserPreset.eraserShapesOnly) {
             liveEraseMaskPts.add(pt)
         } else {
             model.beginLiveErase(activePageIdx)
@@ -1700,7 +1702,8 @@ class InkView(context: Context) : View(context) {
                 activePageIdx, listOf(pt), eraserRadiusWorld,
                 precision = false,
                 highlightOnly = eraserPreset.eraserHighlightOnly,
-                tapeOnly = eraserPreset.eraserTapeOnly
+                tapeOnly = eraserPreset.eraserTapeOnly,
+                shapesOnly = eraserPreset.eraserShapesOnly
             )
         }
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)

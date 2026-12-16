@@ -236,53 +236,82 @@ object BrushConfigPopover {
                 })
                 lateinit var hlSwitch: MaterialSwitch
                 lateinit var tapeSwitch: MaterialSwitch
+                lateinit var shapeSwitch: MaterialSwitch
                 var suppressToggle = false
 
-                val hlRow = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                    setPadding(0, UiUtils.dp(context, 4), 0, UiUtils.dp(context, 4))
-                }
-                hlRow.addView(TextView(context).apply {
-                    text = "Erase Highlighter Only"; textSize = 14f
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                })
-                hlSwitch = MaterialSwitch(context).apply {
-                    isChecked = preset.eraserHighlightOnly
-                    setOnCheckedChangeListener { _, checked ->
-                        if (suppressToggle) return@setOnCheckedChangeListener
-                        if (checked && tapeSwitch.isChecked) {
-                            suppressToggle = true
-                            tapeSwitch.isChecked = false
-                            suppressToggle = false
-                        }
-                        emit(preset.copy(eraserHighlightOnly = checked, eraserTapeOnly = if (checked) false else preset.eraserTapeOnly))
+                fun makeExclusiveEraserRow(
+                    title: String,
+                    initialChecked: Boolean,
+                    onAssign: (MaterialSwitch) -> Unit,
+                    onToggle: (Boolean) -> Unit
+                ) {
+                    val row = LinearLayout(context).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                        setPadding(0, UiUtils.dp(context, 4), 0, UiUtils.dp(context, 4))
                     }
+                    row.addView(TextView(context).apply {
+                        text = title; textSize = 14f
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    val sw = MaterialSwitch(context).apply {
+                        isChecked = initialChecked
+                        setOnCheckedChangeListener { _, checked ->
+                            if (suppressToggle) return@setOnCheckedChangeListener
+                            onToggle(checked)
+                        }
+                    }
+                    onAssign(sw)
+                    row.addView(sw)
+                    col.addView(row)
                 }
-                hlRow.addView(hlSwitch)
-                col.addView(hlRow)
 
-                val tapeRow = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                    setPadding(0, UiUtils.dp(context, 4), 0, UiUtils.dp(context, 4))
-                }
-                tapeRow.addView(TextView(context).apply {
-                    text = "Erase Study Tape Only"; textSize = 14f
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                })
-                tapeSwitch = MaterialSwitch(context).apply {
-                    isChecked = preset.eraserTapeOnly
-                    setOnCheckedChangeListener { _, checked ->
-                        if (suppressToggle) return@setOnCheckedChangeListener
-                        if (checked && hlSwitch.isChecked) {
-                            suppressToggle = true
-                            hlSwitch.isChecked = false
-                            suppressToggle = false
-                        }
-                        emit(preset.copy(eraserTapeOnly = checked, eraserHighlightOnly = if (checked) false else preset.eraserHighlightOnly))
+                makeExclusiveEraserRow("Erase Highlighter Only", preset.eraserHighlightOnly, { hlSwitch = it }) { checked ->
+                    if (checked) {
+                        suppressToggle = true
+                        tapeSwitch.isChecked = false
+                        shapeSwitch.isChecked = false
+                        suppressToggle = false
                     }
+                    emit(
+                        preset.copy(
+                            eraserHighlightOnly = checked,
+                            eraserTapeOnly = if (checked) false else preset.eraserTapeOnly,
+                            eraserShapesOnly = if (checked) false else preset.eraserShapesOnly
+                        )
+                    )
                 }
-                tapeRow.addView(tapeSwitch)
-                col.addView(tapeRow)
+
+                makeExclusiveEraserRow("Erase Study Tape Only", preset.eraserTapeOnly, { tapeSwitch = it }) { checked ->
+                    if (checked) {
+                        suppressToggle = true
+                        hlSwitch.isChecked = false
+                        shapeSwitch.isChecked = false
+                        suppressToggle = false
+                    }
+                    emit(
+                        preset.copy(
+                            eraserTapeOnly = checked,
+                            eraserHighlightOnly = if (checked) false else preset.eraserHighlightOnly,
+                            eraserShapesOnly = if (checked) false else preset.eraserShapesOnly
+                        )
+                    )
+                }
+
+                makeExclusiveEraserRow("Erase Shapes Only", preset.eraserShapesOnly, { shapeSwitch = it }) { checked ->
+                    if (checked) {
+                        suppressToggle = true
+                        hlSwitch.isChecked = false
+                        tapeSwitch.isChecked = false
+                        suppressToggle = false
+                    }
+                    emit(
+                        preset.copy(
+                            eraserShapesOnly = checked,
+                            eraserHighlightOnly = if (checked) false else preset.eraserHighlightOnly,
+                            eraserTapeOnly = if (checked) false else preset.eraserTapeOnly
+                        )
+                    )
+                }
 
                 col.addView(switchRow(context, "Auto-Deselect After Erasing", preset.eraserAutoDeselect) {
                     emit(preset.copy(eraserAutoDeselect = it))

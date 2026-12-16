@@ -481,7 +481,7 @@ class CanvasViewport {
             val clipId = canvas.save()
             canvas.clipRect(0f, 0f, page.width, page.height)
             val bgBmp = p.model.pageBackgroundBitmap(p.context, displayPage, p.onRequestRedraw)
-            val detailTile = if (displayPage.pdfAssetPath != null && page.width * zoom > 1150f) {
+            val detailTile = if (displayPage.pdfAssetPath != null && page.width * zoom > 1580f) {
                 val visPageRect = RectF(
                     (vl - r.left).coerceIn(0f, page.width),
                     (vt - r.top).coerceIn(0f, page.height),

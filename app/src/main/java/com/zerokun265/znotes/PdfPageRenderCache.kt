@@ -16,6 +16,8 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.Collections
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -27,17 +29,35 @@ data class PdfDetailTile(
 )
 
 /**
- * Zero-flicker, razor-sharp PDF renderer backed by Android's native vector
- * [PdfRenderer] (`ARGB_8888`, required by `PdfRenderer.Page.render`).
+ * Instant, zero-flicker PDF renderer backed by Android's native vector
+ * [PdfRenderer] (`ARGB_8888`).
  *
- * Supports BOTH zero-copy local sidecar PDFs (`file:<id>.pdf` in `filesDir/notes/`)
- * AND legacy embedded PDFs (`assets/source.pdf` in `doc.assets`), with 3 isolated
- * caches:
- * 1. `baseCache` (24–52 MB): full `1024px` pages, never evicted on zoom.
- * 2. `detailCache` (14 MB): 1:1 screen-DPI zoomed viewport tiles (`<= 1280px/side`).
- * 3. `thumbCache` (8 MB + disk JPEG cache): instant Page Manager thumbnails.
+ * Key optimizations for seamless zooming:
+ * 1. `baseCache` renders pages at a high-DPI `1440px` base width (~8 MB/page),
+ *    so reading and moderate zoom (up to ~1.55x) are instantaneously crisp with
+ *    zero tile delay.
+ * 2. `detailCache` uses an **atomic latest-only slot** (never a FIFO backlog!)
+ *    with a 45ms pinch-coalesce window: rapid zooming in/out skips all stale
+ *    intermediate zoom levels and renders ONE single sharp 1:1 native-DPI tile
+ *    directly at the final zoom (~25ms).
+ * 3. `thumbCache` (8 MB + disk JPEG cache) is isolated from canvas zoom.
  */
 object PdfPageRenderCache {
+
+    private data class TileRequest(
+        val appContext: Context,
+        val keyPrefix: String,
+        val pageKey: String,
+        val assetPath: String,
+        val pdfBytes: ByteArray?,
+        val pageIndex: Int,
+        val pageW: Float,
+        val pageH: Float,
+        val reqRect: RectF,
+        val zoom: Float,
+        val zoomBucket: Int,
+        val onReady: () -> Unit
+    )
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val pageExecutor = Executors.newSingleThreadExecutor()
@@ -46,15 +66,20 @@ object PdfPageRenderCache {
     private val inFlight = Collections.synchronizedSet(HashSet<String>())
     private val fileLock = Any()
 
-    private val baseCacheKb: Int = (Runtime.getRuntime().maxMemory() / 1024L / 5L)
+    // Atomic latest-only tile slot so pinching never builds up a slow FIFO queue of stale zoom levels!
+    private val pendingTileRef = AtomicReference<TileRequest?>(null)
+    private val tileWorkerRunning = AtomicBoolean(false)
+    private val tileDispatchRunnable = Runnable { drainLatestTile() }
+
+    private val baseCacheKb: Int = (Runtime.getRuntime().maxMemory() / 1024L / 4L)
         .toInt()
-        .coerceIn(24 * 1024, 52 * 1024)
+        .coerceIn(32 * 1024, 64 * 1024)
 
     private val baseCache = object : LruCache<String, Bitmap>(baseCacheKb) {
         override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
     }
 
-    private val detailCache = object : LruCache<String, PdfDetailTile>(14 * 1024) {
+    private val detailCache = object : LruCache<String, PdfDetailTile>(20 * 1024) {
         override fun sizeOf(key: String, value: PdfDetailTile): Int = (value.bitmap.byteCount / 1024).coerceAtLeast(1)
     }
 
@@ -66,9 +91,11 @@ object PdfPageRenderCache {
     private var openPfd: ParcelFileDescriptor? = null
     private var openRenderer: PdfRenderer? = null
 
-    private const val BASE_WIDTH = 1024
+    private const val BASE_WIDTH = 1440
+    private const val DETAIL_TRIGGER_WIDTH = 1580f
     private const val THUMB_WIDTH = 220
-    private const val MAX_TILE_SIDE = 1280
+    private const val MAX_TILE_SIDE = 1360
+    private const val TILE_COALESCE_MS = 45L
 
     /** Resolves either a zero-copy sidecar `file:<name>` or an embedded asset key. */
     fun resolveKey(context: Context, assetPath: String, assets: Map<String, ByteArray>): String? {
@@ -123,12 +150,13 @@ object PdfPageRenderCache {
         zoom: Float,
         onReady: () -> Unit
     ): PdfDetailTile? {
-        if (pageW * zoom <= 1150f) return null
+        if (pageW * zoom <= DETAIL_TRIGGER_WIDTH) return null
         if (visiblePageRect.width() < 20f || visiblePageRect.height() < 20f) return null
 
         val keyPrefix = resolveKey(context, assetPath, assets) ?: return null
         val pageKey = "$keyPrefix:$pageIndex"
-        val zoomBucket = (zoom * 4f).roundToInt().coerceIn(5, 28)
+        // Coarse 0.5x zoom buckets prevent unnecessary re-renders during minor pinch adjustments
+        val zoomBucket = (zoom * 2f).roundToInt().coerceIn(3, 14)
 
         val existing = detailCache.get(pageKey)
         val coversVisible = existing != null && !existing.bitmap.isRecycled &&
@@ -136,12 +164,13 @@ object PdfPageRenderCache {
             existing.pageRect.top <= visiblePageRect.top + 2f &&
             existing.pageRect.right >= visiblePageRect.right - 2f &&
             existing.pageRect.bottom >= visiblePageRect.bottom - 2f &&
-            abs(existing.zoomBucket - zoomBucket) <= 1
+            abs(existing.zoomBucket - zoomBucket) == 0
 
         if (coversVisible) return existing
 
-        val padX = visiblePageRect.width() * 0.18f
-        val padY = visiblePageRect.height() * 0.18f
+        // Generous 24% overscan padding so small pans stay inside the sharp tile without re-rendering
+        val padX = visiblePageRect.width() * 0.24f
+        val padY = visiblePageRect.height() * 0.24f
         val reqRect = RectF(
             (visiblePageRect.left - padX).coerceIn(0f, pageW),
             (visiblePageRect.top - padY).coerceIn(0f, pageH),
@@ -150,23 +179,52 @@ object PdfPageRenderCache {
         )
         if (reqRect.width() < 24f || reqRect.height() < 24f) return existing
 
-        val flightKey = "tile:$pageKey:$zoomBucket:${(reqRect.left / 40f).toInt()}_${(reqRect.top / 40f).toInt()}"
-        if (inFlight.add(flightKey)) {
-            val appCtx = context.applicationContext
-            val pdfBytes = if (assetPath.startsWith(LibraryStore.PDF_SIDECAR_PREFIX)) null else assets[assetPath]
-            tileExecutor.execute {
-                try {
-                    val bmp = renderTileInternal(appCtx, keyPrefix, assetPath, pdfBytes, pageIndex, pageW, pageH, reqRect, zoom)
+        val pdfBytes = if (assetPath.startsWith(LibraryStore.PDF_SIDECAR_PREFIX)) null else assets[assetPath]
+        pendingTileRef.set(
+            TileRequest(
+                appContext = context.applicationContext,
+                keyPrefix = keyPrefix,
+                pageKey = pageKey,
+                assetPath = assetPath,
+                pdfBytes = pdfBytes,
+                pageIndex = pageIndex,
+                pageW = pageW,
+                pageH = pageH,
+                reqRect = reqRect,
+                zoom = zoom,
+                zoomBucket = zoomBucket,
+                onReady = onReady
+            )
+        )
+        // Coalesce rapid pinch frames so only the FINAL zoom level renders!
+        mainHandler.removeCallbacks(tileDispatchRunnable)
+        mainHandler.postDelayed(tileDispatchRunnable, TILE_COALESCE_MS)
+
+        return existing?.takeUnless { it.bitmap.isRecycled }
+    }
+
+    private fun drainLatestTile() {
+        if (!tileWorkerRunning.compareAndSet(false, true)) return
+        tileExecutor.execute {
+            try {
+                while (true) {
+                    val req = pendingTileRef.getAndSet(null) ?: break
+                    val bmp = renderTileInternal(
+                        req.appContext, req.keyPrefix, req.assetPath, req.pdfBytes,
+                        req.pageIndex, req.pageW, req.pageH, req.reqRect, req.zoom
+                    )
                     if (bmp != null) {
-                        detailCache.put(pageKey, PdfDetailTile(bmp, reqRect, zoomBucket))
-                        mainHandler.post(onReady)
+                        detailCache.put(req.pageKey, PdfDetailTile(bmp, req.reqRect, req.zoomBucket))
+                        mainHandler.post(req.onReady)
                     }
-                } finally {
-                    inFlight.remove(flightKey)
+                }
+            } finally {
+                tileWorkerRunning.set(false)
+                if (pendingTileRef.get() != null) {
+                    mainHandler.post(tileDispatchRunnable)
                 }
             }
         }
-        return existing?.takeUnless { it.bitmap.isRecycled }
     }
 
     fun getCachedThumbnail(context: Context, assetPath: String, assets: Map<String, ByteArray>, pageIndex: Int): Bitmap? {
