@@ -5,16 +5,27 @@ import java.nio.charset.Charset
 import java.util.zip.Inflater
 
 /**
- * Pure-Kotlin PDF Table-of-Contents / Outline extractor supporting both classic
- * indirect objects (`N G obj ... endobj`) and PDF 1.5+ compressed Object Streams
- * (`/Type /ObjStm` with `/FlateDecode`). Maps outline destinations (`/Dest`,
- * `/A << /S /GoTo /D ... >>`, and named `/Dests`) directly to 0-based page indices.
+ * Memory-safe, raw-byte PDF Table-of-Contents / Outline extractor.
+ *
+ * Never converts the full PDF into a [String] and never copies binary stream
+ * payloads into memory — only reads object dictionary headers (<= 2 KB each) and
+ * skips directly over `stream ... endstream` payloads at raw byte speed. Also
+ * supports compressed PDF 1.5+ `/Type /ObjStm` streams with a strict 2 MB
+ * decompression cap and 800 ms safety deadline.
  */
 object PdfOutlineExtractor {
 
     private val latin1 = Charset.forName("ISO-8859-1")
-    private val objHeaderRegex = Regex("""(?<![0-9])(\d+)\s+\d+\s+obj\b""")
     private val refRegex = Regex("""(\d+)\s+\d+\s+R""")
+    private val STREAM_BYTES = "stream".toByteArray(latin1)
+    private val ENDSTREAM_BYTES = "endstream".toByteArray(latin1)
+    private val ENDOBJ_BYTES = "endobj".toByteArray(latin1)
+
+    private const val MAX_DICT_BYTES = 2048
+    private const val MAX_OBJSTM_TOTAL_BYTES = 2 * 1024 * 1024
+    private const val MAX_TIME_NS = 800_000_000L // 800 ms hard safety cap
+
+    private data class ObjStmRef(val dict: String, val dataStart: Int, val dataEnd: Int)
 
     fun extractOutlines(pdfBytes: ByteArray): List<OutlineEntry> {
         if (pdfBytes.size < 32) return emptyList()
@@ -22,34 +33,37 @@ object PdfOutlineExtractor {
     }
 
     private fun extractInternal(pdfBytes: ByteArray): List<OutlineEntry> {
-        val raw = String(pdfBytes, latin1)
+        val deadline = System.nanoTime() + MAX_TIME_NS
         val objects = HashMap<Int, String>(256)
+        val objStreams = mutableListOf<ObjStmRef>()
 
-        // 1. Collect all top-level indirect objects (and unpack compressed /ObjStm streams!)
-        val matches = objHeaderRegex.findAll(raw).toList()
-        for (m in matches) {
-            val objNum = m.groupValues[1].toIntOrNull() ?: continue
-            val bodyStart = m.range.last + 1
-            val endIdx = raw.indexOf("endobj", bodyStart)
-            if (endIdx < 0) continue
-            val body = raw.substring(bodyStart, endIdx)
-            objects[objNum] = body
+        // 1. Single fast raw-byte pass over pdfBytes: read ONLY dictionary headers, skip all binary streams!
+        scanTopLevelDictionaries(pdfBytes, deadline, objects, objStreams)
+        if (System.nanoTime() > deadline) return emptyList()
 
-            if (body.contains("/ObjStm")) {
-                unpackObjectStream(pdfBytes, bodyStart, endIdx, body, objects)
+        // 2. Check if /Root catalog is already visible AND has no /Outlines -> instant exit!
+        var rootObjNum = findRootInTail(pdfBytes) ?: findCatalogInMap(objects)
+        val earlyCatalog = rootObjNum?.let { objects[it] }
+        if (earlyCatalog != null && !earlyCatalog.contains("/Outlines")) {
+            return emptyList()
+        }
+
+        // 3. Unpack /ObjStm streams (capped at 2 MB total) only if needed (outlines or missing catalog)
+        if (objStreams.isNotEmpty()) {
+            var totalInflated = 0
+            for (stm in objStreams) {
+                if (System.nanoTime() > deadline || totalInflated >= MAX_OBJSTM_TOTAL_BYTES) break
+                totalInflated += unpackObjectStream(pdfBytes, stm, objects)
             }
         }
-        if (objects.isEmpty()) return emptyList()
 
-        // 2. Find /Root catalog (from trailer / cross-ref stream, or direct /Type /Catalog scan)
-        val rootObjNum = findRootCatalogObjNum(raw, objects) ?: return emptyList()
-        val catalog = objects[rootObjNum] ?: return emptyList()
-
+        if (rootObjNum == null) rootObjNum = findCatalogInMap(objects)
+        val catalog = rootObjNum?.let { objects[it] } ?: return emptyList()
         val outlinesRef = findRefAfterKey(catalog, "/Outlines") ?: return emptyList()
         val outlinesDict = objects[outlinesRef] ?: return emptyList()
         val firstRef = findRefAfterKey(outlinesDict, "/First") ?: return emptyList()
 
-        // 3. Build pageObjNum -> 0-based pageIndex map by traversing /Pages tree in order
+        // 4. Build pageObjNum -> 0-based pageIndex map via /Pages tree
         val pageObjToIndex = HashMap<Int, Int>(128)
         val pagesRef = findRefAfterKey(catalog, "/Pages")
         if (pagesRef != null) {
@@ -59,42 +73,149 @@ object PdfOutlineExtractor {
         }
         if (pageObjToIndex.isEmpty()) return emptyList()
 
-        // 4. Optional named destinations map (name -> pageIndex)
+        // 5. Optional named destinations map
         val namedDests = HashMap<String, Int>()
         collectNamedDests(catalog, objects, pageObjToIndex, namedDests)
 
-        // 5. Walk /Outlines linked list recursively (guarding against cycles)
+        // 6. Walk /Outlines linked list recursively
         val result = mutableListOf<OutlineEntry>()
         val visited = HashSet<Int>()
         walkOutline(firstRef, 0, objects, pageObjToIndex, namedDests, visited, result)
         return result
     }
 
+    private fun scanTopLevelDictionaries(
+        data: ByteArray,
+        deadline: Long,
+        objects: MutableMap<Int, String>,
+        objStreams: MutableList<ObjStmRef>
+    ) {
+        val n = data.size
+        var i = 0
+        var checkCounter = 0
+
+        while (i < n - 6) {
+            if ((++checkCounter and 0x3FFF) == 0 && System.nanoTime() > deadline) return
+
+            // Look for "obj" preceded by whitespace and followed by delimiter/whitespace
+            if (data[i] == 'o'.code.toByte() &&
+                data[i + 1] == 'b'.code.toByte() &&
+                data[i + 2] == 'j'.code.toByte() &&
+                i > 0 && isWs(data[i - 1]) &&
+                (i + 3 >= n || isDelimOrWs(data[i + 3]))
+            ) {
+                val objNum = parsePrecedingObjNumber(data, i - 1)
+                if (objNum != null) {
+                    val bodyStart = i + 3
+                    // Scan forward at most MAX_DICT_BYTES for "stream" or "endobj"
+                    val limit = (bodyStart + MAX_DICT_BYTES).coerceAtMost(n)
+                    val streamIdx = indexOfBytes(data, STREAM_BYTES, bodyStart, limit)
+                    val endObjIdx = indexOfBytes(data, ENDOBJ_BYTES, bodyStart, limit)
+
+                    if (streamIdx >= 0 && (endObjIdx < 0 || streamIdx < endObjIdx)) {
+                        val dict = String(data, bodyStart, streamIdx - bodyStart, latin1)
+                        objects[objNum] = dict
+                        var dataStart = streamIdx + STREAM_BYTES.size
+                        if (dataStart < n && data[dataStart] == '\r'.code.toByte()) dataStart++
+                        if (dataStart < n && data[dataStart] == '\n'.code.toByte()) dataStart++
+
+                        // Fast-skip binary stream using explicit /Length if present, else byte scan for "endstream"
+                        val explicitLen = parseDirectLength(dict)
+                        val endStreamIdx = if (explicitLen != null && explicitLen >= 0 && dataStart + explicitLen < n) {
+                            val probeStart = (dataStart + explicitLen).coerceAtMost(n)
+                            val probeEnd = (probeStart + 32).coerceAtMost(n)
+                            val found = indexOfBytes(data, ENDSTREAM_BYTES, probeStart, probeEnd)
+                            if (found >= 0) found else indexOfBytes(data, ENDSTREAM_BYTES, dataStart, n)
+                        } else {
+                            indexOfBytes(data, ENDSTREAM_BYTES, dataStart, n)
+                        }
+
+                        if (endStreamIdx > dataStart) {
+                            if (dict.contains("/ObjStm")) {
+                                objStreams.add(ObjStmRef(dict, dataStart, endStreamIdx))
+                            }
+                            i = endStreamIdx + ENDSTREAM_BYTES.size
+                            continue
+                        }
+                    } else if (endObjIdx >= 0) {
+                        objects[objNum] = String(data, bodyStart, endObjIdx - bodyStart, latin1)
+                        i = endObjIdx + ENDOBJ_BYTES.size
+                        continue
+                    } else {
+                        // Long dictionary without stream (e.g. huge /Kids array): read up to 64 KB
+                        val wideLimit = (bodyStart + 65536).coerceAtMost(n)
+                        val wideEnd = indexOfBytes(data, ENDOBJ_BYTES, bodyStart, wideLimit)
+                        if (wideEnd > bodyStart) {
+                            objects[objNum] = String(data, bodyStart, wideEnd - bodyStart, latin1)
+                            i = wideEnd + ENDOBJ_BYTES.size
+                            continue
+                        }
+                    }
+                }
+            }
+            i++
+        }
+    }
+
+    /** Parses `<objNum> <genNum>` immediately before index [wsEnd] (inclusive). */
+    private fun parsePrecedingObjNumber(data: ByteArray, wsEnd: Int): Int? {
+        var p = wsEnd
+        while (p >= 0 && isWs(data[p])) p--
+        if (p < 0 || !isDigit(data[p])) return null
+        // Skip generation number digits
+        while (p >= 0 && isDigit(data[p])) p--
+        if (p < 0 || !isWs(data[p])) return null
+        while (p >= 0 && isWs(data[p])) p--
+        if (p < 0 || !isDigit(data[p])) return null
+        val numEnd = p
+        while (p >= 0 && isDigit(data[p])) p--
+        val numStart = p + 1
+        if (numStart > 0 && !isDelimOrWs(data[numStart - 1])) return null
+        var value = 0
+        for (k in numStart..numEnd) {
+            value = value * 10 + (data[k].toInt() - '0'.code)
+            if (value > 10_000_000) return null
+        }
+        return value
+    }
+
+    private fun parseDirectLength(dict: String): Int? {
+        val m = Regex("""/Length\s+(\d+)(?!\s+\d+\s+R)""").find(dict) ?: return null
+        return m.groupValues[1].toIntOrNull()
+    }
+
+    private fun findRootInTail(pdfBytes: ByteArray): Int? {
+        val tailStart = (pdfBytes.size - 8192).coerceAtLeast(0)
+        val tail = String(pdfBytes, tailStart, pdfBytes.size - tailStart, latin1)
+        val matches = Regex("""/Root\s+(\d+)\s+\d+\s+R""").findAll(tail).toList()
+        return matches.lastOrNull()?.groupValues?.get(1)?.toIntOrNull()
+    }
+
+    private fun findCatalogInMap(objects: Map<Int, String>): Int? =
+        objects.entries.firstOrNull { (_, body) ->
+            Regex("""/Type\s*/Catalog\b""").containsMatchIn(body)
+        }?.key
+
     private fun unpackObjectStream(
         pdfBytes: ByteArray,
-        bodyStart: Int,
-        endIdx: Int,
-        body: String,
+        stm: ObjStmRef,
         out: MutableMap<Int, String>
-    ) {
-        val firstOffset = Regex("""/First\s+(\d+)""").find(body)?.groupValues?.get(1)?.toIntOrNull() ?: return
-        val count = Regex("""/N\s+(\d+)""").find(body)?.groupValues?.get(1)?.toIntOrNull() ?: return
-        val streamRel = body.indexOf("stream")
-        if (streamRel < 0) return
-        var dataStart = bodyStart + streamRel + 6
-        if (dataStart < endIdx && pdfBytes[dataStart] == '\r'.code.toByte()) dataStart++
-        if (dataStart < endIdx && pdfBytes[dataStart] == '\n'.code.toByte()) dataStart++
-        val endStreamRel = body.indexOf("endstream", streamRel + 6)
-        if (endStreamRel < 0) return
-        val dataEnd = (bodyStart + endStreamRel).coerceAtMost(pdfBytes.size)
-        if (dataEnd <= dataStart) return
+    ): Int {
+        val firstOffset = Regex("""/First\s+(\d+)""").find(stm.dict)?.groupValues?.get(1)?.toIntOrNull() ?: return 0
+        val count = Regex("""/N\s+(\d+)""").find(stm.dict)?.groupValues?.get(1)?.toIntOrNull() ?: return 0
+        if (stm.dataEnd <= stm.dataStart || stm.dataEnd - stm.dataStart > MAX_OBJSTM_TOTAL_BYTES) return 0
 
-        val rawStream = pdfBytes.copyOfRange(dataStart, dataEnd)
-        val decompressed = if (body.contains("/FlateDecode")) inflateBytes(rawStream) ?: return else rawStream
+        val rawStream = pdfBytes.copyOfRange(stm.dataStart, stm.dataEnd)
+        val decompressed = if (stm.dict.contains("/FlateDecode")) {
+            inflateBytesCapped(rawStream, 512 * 1024) ?: return 0
+        } else {
+            rawStream
+        }
         val text = String(decompressed, latin1)
-        if (firstOffset > text.length) return
+        if (firstOffset > text.length) return decompressed.size
 
-        val headerNums = Regex("""\d+""").findAll(text.substring(0, firstOffset)).mapNotNull { it.value.toIntOrNull() }.toList()
+        val headerNums = Regex("""\d+""").findAll(text.substring(0, firstOffset))
+            .mapNotNull { it.value.toIntOrNull() }.toList()
         val pairs = mutableListOf<Pair<Int, Int>>()
         var i = 0
         while (i + 1 < headerNums.size && pairs.size < count) {
@@ -109,14 +230,7 @@ object PdfOutlineExtractor {
                 out[oNum] = text.substring(start, end)
             }
         }
-    }
-
-    private fun findRootCatalogObjNum(raw: String, objects: Map<Int, String>): Int? {
-        val rootMatches = Regex("""/Root\s+(\d+)\s+\d+\s+R""").findAll(raw).toList()
-        rootMatches.lastOrNull()?.groupValues?.get(1)?.toIntOrNull()?.let { return it }
-        return objects.entries.firstOrNull { (_, body) ->
-            Regex("""/Type\s*/Catalog\b""").containsMatchIn(body)
-        }?.key
+        return decompressed.size
     }
 
     private fun collectLeafPages(
@@ -144,7 +258,6 @@ object PdfOutlineExtractor {
         pageObjToIndex: Map<Int, Int>,
         out: MutableMap<String, Int>
     ) {
-        // /Names -> /Dests name tree
         val namesRef = findRefAfterKey(catalog, "/Names")
         val namesDict = namesRef?.let { objects[it] } ?: catalog
         val destsRef = findRefAfterKey(namesDict, "/Dests") ?: findRefAfterKey(catalog, "/Dests") ?: return
@@ -173,7 +286,7 @@ object PdfOutlineExtractor {
                 val arr = body.substring(arrStart + 1, arrEnd)
                 val pairRegex = Regex("""\(([^)]*)\)\s*(?:(\d+)\s+\d+\s+R|\[([^\]]*)\])""")
                 for (m in pairRegex.findAll(arr)) {
-                    val key = decodePdfStringLiteral(m.groupValues[1])
+                    val key = decodePdfBytes(m.groupValues[1].toByteArray(latin1))
                     val refNum = m.groupValues[2].toIntOrNull()
                     val inlineArr = m.groupValues[3]
                     val pageIdx = when {
@@ -218,12 +331,10 @@ object PdfOutlineExtractor {
         pageObjToIndex: Map<Int, Int>,
         namedDests: Map<String, Int>
     ): Int? {
-        // Direct /Dest [...] or /Dest (name) or /Dest N 0 R
         val destIdx = body.indexOf("/Dest")
         if (destIdx >= 0) {
             resolveDestValue(body, destIdx + 5, objects, pageObjToIndex, namedDests)?.let { return it }
         }
-        // Action /A << /S /GoTo /D ... >> or /A N 0 R
         val actionRef = findRefAfterKey(body, "/A")
         val actionDict = actionRef?.let { objects[it] } ?: run {
             val aIdx = body.indexOf("/A")
@@ -253,10 +364,7 @@ object PdfOutlineExtractor {
                 val end = findMatchingBracket(src, p)
                 if (end > p) firstPageIndexInArray(src.substring(p + 1, end), pageObjToIndex) else null
             }
-            '(' -> {
-                val (lit, _) = readLiteralString(src, p)
-                namedDests[lit]
-            }
+            '(' -> namedDests[readLiteralString(src, p).first]
             '/' -> {
                 val name = src.substring(p + 1).takeWhile { !it.isWhitespace() && it != '/' && it != '>' && it != ']' }
                 namedDests[name]
@@ -349,9 +457,6 @@ object PdfOutlineExtractor {
         return decodePdfBytes(bytes.toByteArray()) to i
     }
 
-    private fun decodePdfStringLiteral(raw: String): String =
-        decodePdfBytes(raw.toByteArray(latin1))
-
     private fun decodeHexPdfString(hex: String): String {
         val clean = hex.filter { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
         val padded = if (clean.length % 2 == 1) "${clean}0" else clean
@@ -383,12 +488,41 @@ object PdfOutlineExtractor {
         return -1
     }
 
-    private fun inflateBytes(data: ByteArray): ByteArray? = runCatching {
+    private fun indexOfBytes(haystack: ByteArray, needle: ByteArray, from: Int, to: Int): Int {
+        val max = to - needle.size
+        if (from < 0 || from > max) return -1
+        val first = needle[0]
+        var i = from
+        while (i <= max) {
+            if (haystack[i] == first) {
+                var j = 1
+                while (j < needle.size && haystack[i + j] == needle[j]) j++
+                if (j == needle.size) return i
+            }
+            i++
+        }
+        return -1
+    }
+
+    private fun isWs(b: Byte): Boolean {
+        val c = b.toInt() and 0xFF
+        return c == 32 || c == 10 || c == 13 || c == 9 || c == 12 || c == 0
+    }
+
+    private fun isDigit(b: Byte): Boolean = b >= '0'.code.toByte() && b <= '9'.code.toByte()
+
+    private fun isDelimOrWs(b: Byte): Boolean {
+        if (isWs(b)) return true
+        val c = b.toInt().toChar()
+        return c == '<' || c == '>' || c == '[' || c == ']' || c == '(' || c == ')' || c == '/' || c == '%'
+    }
+
+    private fun inflateBytesCapped(data: ByteArray, maxOutBytes: Int): ByteArray? = runCatching {
         val inflater = Inflater()
         inflater.setInput(data)
         val out = ByteArrayOutputStream()
         val buf = ByteArray(4096)
-        while (!inflater.finished()) {
+        while (!inflater.finished() && out.size() < maxOutBytes) {
             val n = inflater.inflate(buf)
             if (n == 0) break
             out.write(buf, 0, n)

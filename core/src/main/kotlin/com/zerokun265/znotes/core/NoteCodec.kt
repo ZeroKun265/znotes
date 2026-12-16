@@ -3,6 +3,7 @@ package com.zerokun265.znotes.core
 import kotlinx.serialization.json.Json
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -56,7 +57,19 @@ object NoteCodec {
             doc.assets.forEach { (path, bytes) ->
                 val cleanPath = path.removePrefix("/")
                 if (cleanPath.startsWith("assets/")) {
-                    z.putNextEntry(ZipEntry(cleanPath))
+                    val entry = ZipEntry(cleanPath)
+                    val lower = cleanPath.lowercase()
+                    val alreadyCompressed = lower.endsWith(".pdf") || lower.endsWith(".png") ||
+                        lower.endsWith(".jpg") || lower.endsWith(".jpeg") ||
+                        lower.endsWith(".webp") || lower.endsWith(".m4a")
+                    if (alreadyCompressed) {
+                        val crc = CRC32().apply { update(bytes) }.value
+                        entry.method = ZipEntry.STORED
+                        entry.size = bytes.size.toLong()
+                        entry.compressedSize = bytes.size.toLong()
+                        entry.crc = crc
+                    }
+                    z.putNextEntry(entry)
                     z.write(bytes)
                     z.closeEntry()
                 }

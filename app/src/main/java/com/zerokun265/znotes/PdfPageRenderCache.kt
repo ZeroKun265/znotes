@@ -52,19 +52,19 @@ object PdfPageRenderCache {
     private val inFlight = Collections.synchronizedSet(HashSet<String>())
     private val fileLock = Any()
 
-    private val baseCacheKb: Int = (Runtime.getRuntime().maxMemory() / 1024L / 3L)
+    private val baseCacheKb: Int = (Runtime.getRuntime().maxMemory() / 1024L / 5L)
         .toInt()
-        .coerceIn(48 * 1024, 96 * 1024)
+        .coerceIn(24 * 1024, 52 * 1024)
 
     private val baseCache = object : LruCache<String, Bitmap>(baseCacheKb) {
         override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
     }
 
-    private val detailCache = object : LruCache<String, PdfDetailTile>(24 * 1024) {
+    private val detailCache = object : LruCache<String, PdfDetailTile>(14 * 1024) {
         override fun sizeOf(key: String, value: PdfDetailTile): Int = (value.bitmap.byteCount / 1024).coerceAtLeast(1)
     }
 
-    private val thumbCache = object : LruCache<String, Bitmap>(12 * 1024) {
+    private val thumbCache = object : LruCache<String, Bitmap>(8 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
     }
 
@@ -72,9 +72,9 @@ object PdfPageRenderCache {
     private var openPfd: ParcelFileDescriptor? = null
     private var openRenderer: PdfRenderer? = null
 
-    private const val BASE_WIDTH = 1150
+    private const val BASE_WIDTH = 1024
     private const val THUMB_WIDTH = 220
-    private const val MAX_TILE_SIDE = 1360
+    private const val MAX_TILE_SIDE = 1280
 
     fun pdfKey(assetPath: String, bytes: ByteArray): String =
         "${assetPath.hashCode()}_${bytes.size}_${bytes.firstOrNull()?.toInt() ?: 0}_${bytes.lastOrNull()?.toInt() ?: 0}"
@@ -130,7 +130,7 @@ object PdfPageRenderCache {
         zoom: Float,
         onReady: () -> Unit
     ): PdfDetailTile? {
-        if (pageW * zoom <= 1300f) return null
+        if (pageW * zoom <= 1150f) return null
         if (visiblePageRect.width() < 20f || visiblePageRect.height() < 20f) return null
 
         val keyPrefix = pdfKey(assetPath, pdfBytes)
