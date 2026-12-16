@@ -15,7 +15,8 @@ enum class StylusTrigger(val label: String) {
     LONG_PRESS("Button (Long Press)"),
     MAIN_CLICK("Main Button (Single Click)"),
     SECONDARY_CLICK("Secondary Button (Single Click)"),
-    SWIPE("Up/Down Swipe")
+    SWIPE("Up/Down Swipe"),
+    CUSTOM("Custom Bound Button")
 }
 
 /**
@@ -34,6 +35,8 @@ class StylusInputHandler(
     var settings: AppSettings = AppSettings()
     /** When true (used in Settings live tester), reports every recognized trigger even if mapped to NONE. */
     var captureAllForTesting: Boolean = false
+    /** Optional raw-event observer used by Settings to bind proprietary OEM stylus buttons. */
+    var onRawEventObserved: ((desc: String, keyCode: Int, scanCode: Int) -> Unit)? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private var primaryHeld = false
@@ -68,12 +71,32 @@ class StylusInputHandler(
         val fromStylus = isStylusDevice(event.device)
         val keyName = KeyEvent.keyCodeToString(code)
 
+        if (action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            onRawEventObserved?.invoke(
+                "Key: $keyName (code=$code, scan=$scan, dev=${event.device?.name ?: "unknown"})",
+                code,
+                scan
+            )
+        }
+
+        // 0. User-detected custom stylus button binding (works for any OEM/Bluetooth pen)
+        val customMatch = (settings.customStylusKeyCode != 0 && code == settings.customStylusKeyCode) ||
+            (settings.customStylusScanCode != 0 && scan == settings.customStylusScanCode)
+        if (customMatch) {
+            val handled = captureAllForTesting || settings.customStylusAction != StylusGestureAction.NONE
+            if (action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                dispatch(StylusTrigger.CUSTOM, settings.customStylusAction, "Custom($keyName/$scan)")
+            }
+            return handled
+        }
+
         // 1. Dedicated Android 14+ & OEM double-tap keycodes
         val isDoubleTapKey = code == KEYCODE_STYLUS_TAIL ||
             code == KEYCODE_STYLUS_TERTIARY ||
             code == KeyEvent.KEYCODE_F20 ||
             code == KEYCODE_F22 ||
-            (fromStylus && (code == KeyEvent.KEYCODE_F19 || code == KeyEvent.KEYCODE_F1 || (code == KeyEvent.KEYCODE_UNKNOWN && scan == SCANCODE_BTN_STYLUS3)))
+            (fromStylus && (code == KeyEvent.KEYCODE_F19 || code == KeyEvent.KEYCODE_F1 ||
+                (code == KeyEvent.KEYCODE_UNKNOWN && (scan == SCANCODE_BTN_STYLUS3 || scan == SCANCODE_OPLUS_DOUBLE_TAP))))
 
         if (isDoubleTapKey) {
             if (action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
@@ -140,8 +163,19 @@ class StylusInputHandler(
      */
     fun onGenericMotionEvent(event: MotionEvent): Boolean {
         val action = event.actionMasked
-        val stylusEvent = isStylusMotion(event)
+        val hasStylusButton = (event.buttonState and (PRIMARY_BUTTON_MASK or SECONDARY_BUTTON_MASK)) != 0 ||
+            (action == MotionEvent.ACTION_BUTTON_PRESS || action == MotionEvent.ACTION_BUTTON_RELEASE) &&
+            (event.actionButton == MotionEvent.BUTTON_STYLUS_PRIMARY || event.actionButton == MotionEvent.BUTTON_STYLUS_SECONDARY)
+        val stylusEvent = isStylusMotion(event) || hasStylusButton
         if (!stylusEvent) return false
+
+        if (action == MotionEvent.ACTION_BUTTON_PRESS) {
+            onRawEventObserved?.invoke(
+                "MotionBtn: actionButton=${event.actionButton}, state=${event.buttonState}, dev=${event.device?.name ?: "unknown"}",
+                0,
+                0
+            )
+        }
 
         if (action == MotionEvent.ACTION_SCROLL) {
             val v = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
@@ -190,8 +224,31 @@ class StylusInputHandler(
      * triggers button press / long-press reliably.
      */
     fun onStylusTouchEvent(event: MotionEvent) {
-        if (!isStylusMotion(event)) return
+        val hasStylusBtn = (event.buttonState and (PRIMARY_BUTTON_MASK or SECONDARY_BUTTON_MASK)) != 0
+        if (!isStylusMotion(event) && !hasStylusBtn) return
         val action = event.actionMasked
+        if (action == MotionEvent.ACTION_BUTTON_PRESS) {
+            val btn = event.actionButton
+            if (btn == MotionEvent.BUTTON_STYLUS_PRIMARY || btn == MotionEvent.BUTTON_SECONDARY) {
+                onPrimaryDown("TOUCH_BUTTON_PRESS")
+                return
+            }
+            if (btn == MotionEvent.BUTTON_STYLUS_SECONDARY || btn == MotionEvent.BUTTON_TERTIARY) {
+                secondaryHeld = true
+                dispatch(StylusTrigger.SECONDARY_CLICK, settings.stylusSecondaryClickAction, "TOUCH_BUTTON_PRESS_2")
+                return
+            }
+        } else if (action == MotionEvent.ACTION_BUTTON_RELEASE) {
+            val btn = event.actionButton
+            if (btn == MotionEvent.BUTTON_STYLUS_PRIMARY || btn == MotionEvent.BUTTON_SECONDARY) {
+                onPrimaryUp("TOUCH_BUTTON_RELEASE")
+                return
+            }
+            if (btn == MotionEvent.BUTTON_STYLUS_SECONDARY || btn == MotionEvent.BUTTON_TERTIARY) {
+                secondaryHeld = false
+                return
+            }
+        }
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             if (primaryHeld && (event.buttonState and PRIMARY_BUTTON_MASK) == 0) {
                 onPrimaryUp("STYLUS_TOUCH_BUTTON")
@@ -307,6 +364,7 @@ class StylusInputHandler(
         private const val SCANCODE_BTN_STYLUS = 331
         private const val SCANCODE_BTN_STYLUS2 = 332
         private const val SCANCODE_BTN_STYLUS3 = 329
+        private const val SCANCODE_OPLUS_DOUBLE_TAP = 333
 
         fun isStylusDevice(device: InputDevice?): Boolean {
             if (device == null) return false
@@ -316,11 +374,13 @@ class StylusInputHandler(
                 return true
             }
             val n = device.name?.lowercase().orEmpty()
-            return n.contains("stylus") || n.contains("pencil") || n.contains("s-pen") ||
-                n.contains("s pen") || n.contains("spen") || n.contains("focus pen") ||
-                n.contains("smart pen") || n.contains("xiaomi pen") || n.contains("lenovo pen") ||
-                n.contains("oppo pen") || n.contains("vivo pen") || n.contains("honor pen") ||
-                n.contains("wacom")
+            return n.contains("stylus") || n.contains("stylo") || n.contains("pencil") ||
+                n.contains("oneplus") || n.contains("oplus") || n.contains("heytap") ||
+                n.contains("goodix") || n.contains("s-pen") || n.contains("s pen") ||
+                n.contains("spen") || n.contains("focus pen") || n.contains("smart pen") ||
+                n.contains("xiaomi pen") || n.contains("lenovo pen") || n.contains("oppo pen") ||
+                n.contains("vivo pen") || n.contains("honor pen") || n.contains("wacom") ||
+                n.contains(" pen") || n.endsWith("pen")
         }
     }
 }

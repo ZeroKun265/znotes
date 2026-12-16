@@ -73,6 +73,15 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     private lateinit var toolbarHelper: EditorToolbarHelper
     private lateinit var toolStripView: View
     private lateinit var splitContainer: LinearLayout
+    private lateinit var panePrimaryFrame: FrameLayout
+    private lateinit var panePrimaryBorder: View
+    private lateinit var paneSecondaryFrame: FrameLayout
+    private lateinit var paneSecondaryBorder: View
+    private lateinit var splitDivider: LinearLayout
+    private lateinit var splitRotateBtn: TextView
+    private lateinit var splitSwapBtn: TextView
+    private lateinit var splitPickBtn: TextView
+    private lateinit var splitCloseBtn: TextView
     private lateinit var ink: InkView
     private lateinit var splitInk: InkView
     private lateinit var inlineTextOverlay: InlineTextEditorOverlay
@@ -96,23 +105,40 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
 
     private var library: Library = Library()
     private var noteId: String? = null
-    private var splitNoteId: String? = null
     private var noteTitle = "Untitled"
     private var doc: NotebookDoc = NotebookDoc()
     private var dirty = false
     private var unlocked = false
 
+    // Split-screen secondary pane state & layout controls
+    private var splitNoteId: String? = null
+    private var splitTitle = "Untitled"
+    private var splitDoc: NotebookDoc = NotebookDoc()
+    private var splitDirty = false
+    private var activePane: Int = 0 // 0 = primary, 1 = secondary
+    private var splitVertical: Boolean = false
+    private var splitRatio: Float = 0.5f
+
+    private fun isSplitActive(): Boolean = ::paneSecondaryFrame.isInitialized && paneSecondaryFrame.visibility == View.VISIBLE && splitNoteId != null
+    private fun activeInk(): InkView = if (activePane == 1 && isSplitActive()) splitInk else ink
+    private fun activeNoteId(): String? = if (activePane == 1 && isSplitActive()) splitNoteId else noteId
+    private fun activeDoc(): NotebookDoc = if (activePane == 1 && isSplitActive()) splitDoc else doc
+    private fun activeTitle(): String = if (activePane == 1 && isSplitActive()) splitTitle else noteTitle
+
     private val exportPdfLauncher = registerForActivityResult(CreateDocument("application/pdf")) { uri ->
-        if (uri != null) runExport("Exported PDF") { DocumentExporter.exportPdf(this, uri, ink.getDocument(), appSettings.highlighterBlendMode) }
+        if (uri != null) runExport(getString(R.string.exported_pdf)) { DocumentExporter.exportPdf(this, uri, activeInk().getDocument(), appSettings.highlighterBlendMode) }
     }
     private val exportPngLauncher = registerForActivityResult(CreateDocument("image/png")) { uri ->
-        if (uri != null) runExport("Exported PNG") { DocumentExporter.exportPng(this, uri, ink.getDocument(), ink.currentPageIndex(), appSettings.highlighterBlendMode) }
+        if (uri != null) runExport(getString(R.string.exported_png)) { DocumentExporter.exportPng(this, uri, activeInk().getDocument(), activeInk().currentPageIndex(), appSettings.highlighterBlendMode) }
     }
     private val exportSvgLauncher = registerForActivityResult(CreateDocument("image/svg+xml")) { uri ->
-        if (uri != null) runExport("Exported SVG") { DocumentExporter.exportSvg(this, uri, ink.getDocument(), ink.currentPageIndex(), appSettings.highlighterBlendMode) }
+        if (uri != null) runExport(getString(R.string.exported_svg)) { DocumentExporter.exportSvg(this, uri, activeInk().getDocument(), activeInk().currentPageIndex(), appSettings.highlighterBlendMode) }
+    }
+    private val exportNotebookSvgLauncher = registerForActivityResult(CreateDocument("image/svg+xml")) { uri ->
+        if (uri != null) runExport(getString(R.string.exported_notebook_svg)) { DocumentExporter.exportNotebookSvg(this, uri, activeInk().getDocument(), appSettings.highlighterBlendMode) }
     }
     private val exportOnoteLauncher = registerForActivityResult(CreateDocument("application/zip")) { uri ->
-        if (uri != null) runExport("Exported .onote") { DocumentExporter.exportOnote(this, uri, ink.getDocument()) }
+        if (uri != null) runExport(getString(R.string.exported_onote)) { DocumentExporter.exportOnote(this, uri, activeInk().getDocument()) }
     }
     private val insertImageLauncher = registerForActivityResult(OpenDocument()) { uri ->
         if (uri != null) insertImageFromUri(uri)
@@ -187,13 +213,14 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     private fun handleStylusGestureAction(action: StylusGestureAction) {
         if (action == StylusGestureAction.NONE) return
         inlineTextOverlay.commitAndClose()
+        val cur = activeInk()
         when (action) {
             StylusGestureAction.NONE -> Unit
-            StylusGestureAction.UNDO -> ink.undo()
-            StylusGestureAction.REDO -> ink.redo()
+            StylusGestureAction.UNDO -> cur.undo()
+            StylusGestureAction.REDO -> cur.redo()
             else -> {
                 val presets = appSettings.toolPresets.ifEmpty { DefaultPalettes.defaultToolPresets() }
-                val target = presetSwitcher.resolveTarget(action, presets, ink.activePreset()) ?: return
+                val target = presetSwitcher.resolveTarget(action, presets, cur.activePreset()) ?: return
                 activatePreset(target, persist = true)
             }
         }
@@ -207,23 +234,33 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             context = this,
             settings = appSettings,
             onBack = { inlineTextOverlay.commitAndClose(); finish() },
-            onSwitchTab = { targetId -> inlineTextOverlay.commitAndClose(); persistIfDirty(); noteId = targetId; unlocked = false; loadNoteAsync(targetId) },
+            onSwitchTab = { targetId ->
+                inlineTextOverlay.commitAndClose()
+                persistIfDirty()
+                if (activePane == 1 && isSplitActive()) {
+                    openSplitNote(targetId, makeActive = true)
+                } else {
+                    noteId = targetId
+                    unlocked = false
+                    loadNoteAsync(targetId)
+                }
+            },
             onCloseTab = { closeId -> inlineTextOverlay.commitAndClose(); closeTab(closeId) },
             onAddTab = { inlineTextOverlay.commitAndClose(); pickNoteForTabOrSplit(isSplit = false) },
-            onUndo = { inlineTextOverlay.commitAndClose(); ink.undo() },
-            onRedo = { inlineTextOverlay.commitAndClose(); ink.redo() },
-            onPages = { inlineTextOverlay.commitAndClose(); EditorActions.openPageManager(this, ink, ::applyUpdatedDoc) },
+            onUndo = { inlineTextOverlay.commitAndClose(); activeInk().undo() },
+            onRedo = { inlineTextOverlay.commitAndClose(); activeInk().redo() },
+            onPages = { inlineTextOverlay.commitAndClose(); EditorActions.openPageManager(this, activeInk(), ::applyUpdatedDoc) },
             onLayers = { inlineTextOverlay.commitAndClose(); openLayersSheet() },
-            onSearch = { inlineTextOverlay.commitAndClose(); StudyToolsHelper.showPageSearchDialog(this, ink.getDocument()) { ink.scrollToPage(it) } },
+            onSearch = { inlineTextOverlay.commitAndClose(); StudyToolsHelper.showPageSearchDialog(this, activeInk().getDocument()) { activeInk().scrollToPage(it) } },
             onAudio = { inlineTextOverlay.commitAndClose(); audioWidget.toggleVisibility() },
             onToggleReadingMode = { toggleReadingMode() },
             onSettings = {
                 inlineTextOverlay.commitAndClose()
                 EditorSettingsSheet.show(
                     context = this,
-                    doc = ink.getDocument(),
+                    doc = activeInk().getDocument(),
                     settings = appSettings,
-                    splitActive = splitInk.visibility == View.VISIBLE,
+                    splitActive = isSplitActive(),
                     cb = this,
                     onTabSelected = { idx ->
                         if (appSettings.lastEditorSettingsTab != idx) {
@@ -278,16 +315,19 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
                 splitInk.applyPreset(added)
                 openPresetPopover(added)
             },
-            onToggleRuler = { ink.rulerVisible = !ink.rulerVisible; ink.rulerVisible },
+            onToggleRuler = { val c = activeInk(); c.rulerVisible = !c.rulerVisible; c.rulerVisible },
             onInsertImage = { inlineTextOverlay.commitAndClose(); insertImageLauncher.launch(arrayOf("image/*")) },
             onInsertSticker = { inlineTextOverlay.commitAndClose(); insertStickerPrompt() },
             onInsertStickyNote = {
                 inlineTextOverlay.commitAndClose()
-                val pIdx = ink.currentPageIndex()
+                val (pIdx, cx, cy) = activeInk().viewportCenterOnPage()
+                val sw = 320f; val sh = 220f
                 val sticky = PageObject(
                     id = UUID.randomUUID().toString(),
                     kind = PageItemKind.STICKY_NOTE,
-                    x = 180f, y = 220f, width = 320f, height = 220f,
+                    x = (cx - sw * 0.5f).coerceAtLeast(12f),
+                    y = (cy - sh * 0.5f).coerceAtLeast(12f),
+                    width = sw, height = sh,
                     text = "",
                     color = Color.parseColor("#FF1F2937"),
                     bgColor = Color.parseColor("#FFFFF59D"),
@@ -297,7 +337,10 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             },
             onInsertLink = {
                 inlineTextOverlay.commitAndClose()
-                StudyToolsHelper.showLinkDialog(this, 180f, 220f, doc.pages.size.coerceAtLeast(1), null) { ink.insertObjectOnCurrentPage(it) }
+                val (pIdx, cx, cy) = activeInk().viewportCenterOnPage()
+                StudyToolsHelper.showLinkDialog(this, (cx - 120f).coerceAtLeast(12f), (cy - 30f).coerceAtLeast(12f), activeInk().getDocument().pages.size.coerceAtLeast(1), null) {
+                    activeInk().insertObjectOnPage(pIdx, it)
+                }
             },
             onOpenPalettes = { targetPreset -> openGlobalPaletteDialog(targetPreset) },
             onCustomizeToolbar = {
@@ -319,72 +362,50 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         }
 
-        ink = InkView(this).apply {
-            applySettings(appSettings)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
-            onDocChanged = { doc = getDocument(); dirty = true; saveAsync(noteId, doc) }
-            onHistoryChanged = { refreshTopActions() }
-            onActivePageChanged = { updatePageHud(it) }
-            onZoomChanged = { updateZoomHud(it) }
-            onViewportChanged = { if (::inlineTextOverlay.isInitialized) inlineTextOverlay.reposition() }
-            onPresetAutoChanged = { reverted ->
-                activatePreset(reverted, persist = true)
-            }
-            onLassoStateChanged = { hasSel ->
-                lassoPillContainer.visibility = if (hasSel) View.VISIBLE else View.GONE
-                if (hasSel) objectPillContainer.visibility = View.GONE
-            }
-            onObjectSelectedChanged = { sel -> updateObjectPill(sel) }
-            onRequestInlineText = { pIdx, wx, wy, existing ->
-                val target = existing ?: createNewTextBox(pIdx, wx, wy)
-                inlineTextOverlay.startEditing(pIdx, target, isNew = existing == null)
-            }
-            onFirstStylusDetected = {
-                if (!appSettings.hasStylusEverBeenUsed) {
-                    updateAppSettings(appSettings.copy(hasStylusEverBeenUsed = true), refreshToolbar = false)
-                }
-            }
-            onOpenLink = { linkObj -> openHyperlink(linkObj) }
-            onResolveLatestEraserPreset = {
-                val presets = appSettings.toolPresets.ifEmpty { DefaultPalettes.defaultToolPresets() }
-                presetSwitcher.resolveTarget(StylusGestureAction.SWITCH_ERASER, presets, ink.activePreset())
-                    ?: presets.firstOrNull { it.slot == com.zerokun265.znotes.core.EditorToolSlot.ERASER }
-            }
-            onFingerLongPressCanvas = { pIdx, px, py, sx, sy ->
-                showCanvasLongPressMenu(pIdx, px, py, sx, sy)
-            }
+        ink = buildCanvasPane(paneIdx = 0)
+        splitInk = buildCanvasPane(paneIdx = 1)
+
+        panePrimaryBorder = buildPaneBorderOverlay()
+        panePrimaryFrame = FrameLayout(this).apply {
+            addView(ink, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            addView(panePrimaryBorder, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         }
-        splitInk = InkView(this).apply {
-            applySettings(appSettings)
+        paneSecondaryBorder = buildPaneBorderOverlay()
+        paneSecondaryFrame = FrameLayout(this).apply {
             visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
-            onDocChanged = { val sd = getDocument(); saveAsync(splitNoteId, sd) }
+            addView(splitInk, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            addView(paneSecondaryBorder, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         }
-        splitContainer.addView(ink)
-        splitContainer.addView(splitInk)
+        splitDivider = buildSplitDividerBar()
+
+        splitContainer.addView(panePrimaryFrame)
+        splitContainer.addView(splitDivider)
+        splitContainer.addView(paneSecondaryFrame)
+        applySplitLayout()
         workArea.addView(splitContainer)
 
         addOverlayHuds(workArea)
 
-        // Direct on-canvas inline text & sticky note editor overlay (NO popup dialogs!)
+        // Direct on-canvas inline text & sticky note editor overlay (works in either split pane!)
         inlineTextOverlay = InlineTextEditorOverlay(
             context = this,
-            ink = ink,
+            inkProvider = { activeInk() },
             onCommit = { pIdx, obj, isNew ->
+                val cur = activeInk()
                 if (isNew) {
-                    if (ink.model.addObject(pIdx, obj)) {
-                        ink.model.selectObject(pIdx, obj)
-                        ink.onHistoryChanged?.invoke()
-                        ink.onDocChanged?.invoke()
-                        ink.onObjectSelectedChanged?.invoke(obj)
-                        ink.invalidate()
+                    if (cur.model.addObject(pIdx, obj)) {
+                        cur.model.selectObject(pIdx, obj)
+                        cur.onHistoryChanged?.invoke()
+                        cur.onDocChanged?.invoke()
+                        cur.onObjectSelectedChanged?.invoke(obj)
+                        cur.invalidate()
                     }
                 } else {
-                    ink.updateObjectOnPage(pIdx, obj)
+                    cur.updateObjectOnPage(pIdx, obj)
                 }
             },
             onDelete = { pIdx, objId, isNew ->
-                if (!isNew) ink.deleteObjectById(pIdx, objId)
+                if (!isNew) activeInk().deleteObjectById(pIdx, objId)
             }
         )
         workArea.addView(inlineTextOverlay.container)
@@ -392,15 +413,15 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         // Floating non-blocking Audio Recording & Playback widget (with live waveform + stroke sync)
         audioWidget = AudioOverlayWidget(
             context = this,
-            getDoc = { ink.getDocument() },
+            getDoc = { activeInk().getDocument() },
             onRequestPermission = { audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO) },
             onAddClip = { clip, bytes ->
-                val cur = ink.getDocument()
+                val cur = activeInk().getDocument()
                 val updated = cur.copy(audioClips = cur.audioClips + clip, assets = cur.assets + (clip.assetPath to bytes))
                 applyUpdatedDoc(updated, null, true)
             },
             onDeleteClip = { clipId ->
-                val cur = ink.getDocument()
+                val cur = activeInk().getDocument()
                 val target = cur.audioClips.firstOrNull { it.id == clipId }
                 val updated = cur.copy(
                     audioClips = cur.audioClips.filterNot { it.id == clipId },
@@ -409,16 +430,17 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
                 applyUpdatedDoc(updated, null, true)
             },
             onRecordingStateChanged = { recording, clipId, tagStrokes, startUptimeMs ->
+                val cur = activeInk()
                 if (recording && clipId != null && tagStrokes) {
-                    ink.activeAudioClipId = clipId
-                    ink.activeAudioElapsedMsProvider = { (android.os.SystemClock.uptimeMillis() - startUptimeMs).coerceAtLeast(0L) }
+                    cur.activeAudioClipId = clipId
+                    cur.activeAudioElapsedMsProvider = { (android.os.SystemClock.uptimeMillis() - startUptimeMs).coerceAtLeast(0L) }
                 } else {
-                    ink.activeAudioClipId = null
-                    ink.activeAudioElapsedMsProvider = null
+                    ink.activeAudioClipId = null; ink.activeAudioElapsedMsProvider = null
+                    splitInk.activeAudioClipId = null; splitInk.activeAudioElapsedMsProvider = null
                 }
             },
             onReplayTick = { clipId, posMs ->
-                ink.setAudioReplay(clipId, posMs)
+                activeInk().setAudioReplay(clipId, posMs)
             },
             onActiveIndicatorChanged = { active ->
                 tabsHelper.setAudioActive(active)
@@ -455,6 +477,235 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         return root
     }
 
+    private fun buildCanvasPane(paneIdx: Int): InkView = InkView(this).apply {
+        applySettings(appSettings)
+        onDocChanged = {
+            val updated = getDocument()
+            if (paneIdx == 0) {
+                doc = updated; dirty = true; saveAsync(noteId, updated)
+            } else {
+                splitDoc = updated; splitDirty = true; saveAsync(splitNoteId, updated)
+            }
+        }
+        onHistoryChanged = { if (activePane == paneIdx) refreshTopActions() }
+        onActivePageChanged = { if (activePane == paneIdx) updatePageHud(it) }
+        onZoomChanged = { if (activePane == paneIdx) updateZoomHud(it) }
+        onViewportChanged = { if (activePane == paneIdx && ::inlineTextOverlay.isInitialized) inlineTextOverlay.reposition() }
+        onPresetAutoChanged = { reverted ->
+            if (activePane == paneIdx) activatePreset(reverted, persist = true)
+        }
+        onLassoStateChanged = { hasSel ->
+            if (activePane == paneIdx) {
+                lassoPillContainer.visibility = if (hasSel) View.VISIBLE else View.GONE
+                if (hasSel) objectPillContainer.visibility = View.GONE
+            }
+        }
+        onObjectSelectedChanged = { sel ->
+            if (activePane == paneIdx) updateObjectPill(sel)
+        }
+        onRequestInlineText = { pIdx, wx, wy, existing ->
+            if (activePane != paneIdx) setActivePane(paneIdx)
+            val target = existing ?: createNewTextBox(pIdx, wx, wy)
+            inlineTextOverlay.startEditing(pIdx, target, isNew = existing == null)
+        }
+        onFirstStylusDetected = {
+            if (!appSettings.hasStylusEverBeenUsed) {
+                updateAppSettings(appSettings.copy(hasStylusEverBeenUsed = true), refreshToolbar = false)
+            }
+        }
+        onOpenLink = { linkObj -> openHyperlink(linkObj) }
+        onResolveLatestEraserPreset = {
+            val presets = appSettings.toolPresets.ifEmpty { DefaultPalettes.defaultToolPresets() }
+            presetSwitcher.resolveTarget(StylusGestureAction.SWITCH_ERASER, presets, activePreset())
+                ?: presets.firstOrNull { it.slot == EditorToolSlot.ERASER }
+        }
+        onFingerLongPressCanvas = { pIdx, px, py, sx, sy ->
+            if (activePane == paneIdx) {
+                val loc = IntArray(2); val wLoc = IntArray(2)
+                getLocationInWindow(loc); workAreaView.getLocationInWindow(wLoc)
+                showCanvasLongPressMenu(pIdx, px, py, sx + (loc[0] - wLoc[0]), sy + (loc[1] - wLoc[1]))
+            }
+        }
+        onTapInPanOnlyMode = {
+            setActivePane(paneIdx)
+        }
+    }
+
+    private fun buildPaneBorderOverlay(): View = View(this).apply {
+        isClickable = false
+        isFocusable = false
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(Color.TRANSPARENT)
+            setStroke(UiUtils.dp(this@EditorActivity, 3), UiUtils.colorPrimary(this@EditorActivity))
+        }
+        visibility = View.GONE
+    }
+
+    private fun buildSplitDividerBar(): LinearLayout {
+        val barBg = UiUtils.themeColor(this, MaterialR.attr.colorSurfaceVariant, Color.DKGRAY)
+        val fg = UiUtils.themeColor(this, MaterialR.attr.colorOnSurfaceVariant, Color.WHITE)
+        val accent = UiUtils.colorPrimary(this)
+
+        fun barBtn(symbol: String, descRes: Int, tint: Int = fg, onClick: () -> Unit): TextView = TextView(this).apply {
+            text = symbol
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(tint)
+            contentDescription = getString(descRes)
+            val sz = UiUtils.dp(context, 30)
+            layoutParams = LinearLayout.LayoutParams(sz, sz).apply {
+                setMargins(UiUtils.dp(context, 1), UiUtils.dp(context, 2), UiUtils.dp(context, 1), UiUtils.dp(context, 2))
+            }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.argb(28, Color.red(tint), Color.green(tint), Color.blue(tint)))
+            }
+            setOnClickListener { onClick() }
+        }
+
+        splitRotateBtn = barBtn("⟳", R.string.split_rotate, accent) {
+            splitVertical = !splitVertical
+            applySplitLayout()
+        }
+        splitSwapBtn = barBtn("⇄", R.string.split_swap) {
+            swapSplitPanes()
+        }
+        splitPickBtn = barBtn("📁", R.string.split_pick_note) {
+            pickNoteForTabOrSplit(isSplit = true)
+        }
+        splitCloseBtn = barBtn("✕", R.string.split_close, Color.parseColor("#FFEF4444")) {
+            closeSplitScreen()
+        }
+
+        return LinearLayout(this).apply {
+            visibility = View.GONE
+            gravity = Gravity.CENTER
+            setBackgroundColor(barBg)
+            addView(splitRotateBtn)
+            addView(splitSwapBtn)
+            addView(splitPickBtn)
+            addView(splitCloseBtn)
+
+            // Drag the divider bar to resize the two split views smoothly (20%..80%)
+            setOnTouchListener { _, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                        val loc = IntArray(2)
+                        splitContainer.getLocationOnScreen(loc)
+                        val total = if (splitVertical) splitContainer.height else splitContainer.width
+                        if (total > 0) {
+                            val pos = if (splitVertical) ev.rawY - loc[1] else ev.rawX - loc[0]
+                            splitRatio = (pos / total.toFloat()).coerceIn(0.20f, 0.80f)
+                            applySplitLayout()
+                        }
+                        true
+                    }
+                    else -> true
+                }
+            }
+        }
+    }
+
+    private fun applySplitLayout() {
+        val active = isSplitActive()
+        splitContainer.orientation = if (splitVertical) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        splitDivider.orientation = if (splitVertical) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        splitDivider.visibility = if (active) View.VISIBLE else View.GONE
+
+        if (!active) {
+            panePrimaryFrame.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.MATCH_PARENT
+            )
+            paneSecondaryFrame.visibility = View.GONE
+            panePrimaryBorder.visibility = View.GONE
+            paneSecondaryBorder.visibility = View.GONE
+            ink.panOnlyMode = false
+            splitInk.panOnlyMode = true
+            return
+        }
+
+        val barSize = UiUtils.dp(this, 34)
+        if (splitVertical) {
+            panePrimaryFrame.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, splitRatio)
+            splitDivider.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, barSize)
+            paneSecondaryFrame.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f - splitRatio)
+        } else {
+            panePrimaryFrame.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, splitRatio)
+            splitDivider.layoutParams = LinearLayout.LayoutParams(barSize, LinearLayout.LayoutParams.MATCH_PARENT)
+            paneSecondaryFrame.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f - splitRatio)
+        }
+        panePrimaryBorder.visibility = if (activePane == 0) View.VISIBLE else View.GONE
+        paneSecondaryBorder.visibility = if (activePane == 1) View.VISIBLE else View.GONE
+        ink.panOnlyMode = activePane != 0
+        splitInk.panOnlyMode = activePane != 1
+        splitContainer.requestLayout()
+    }
+
+    private fun setActivePane(paneIdx: Int) {
+        val target = if (paneIdx == 1 && isSplitActive()) 1 else 0
+        if (activePane == target) {
+            applySplitLayout()
+            return
+        }
+        inlineTextOverlay.commitAndClose()
+        // Clear selection pills from previous pane
+        lassoPillContainer.visibility = View.GONE
+        objectPillContainer.visibility = View.GONE
+        activePane = target
+        applySplitLayout()
+        val cur = activeInk()
+        updatePageHud(cur.currentPageIndex())
+        updateZoomHud(cur.zoomPercent())
+        refreshTopActions()
+        tabsHelper.render(appSettings.openTabNoteIds, activeNoteId(), library)
+        if (::audioWidget.isInitialized) audioWidget.onDocumentSwitched()
+    }
+
+    private fun swapSplitPanes() {
+        if (!isSplitActive()) return
+        inlineTextOverlay.commitAndClose()
+        persistIfDirty()
+        val tmpId = noteId; val tmpDoc = doc; val tmpTitle = noteTitle; val tmpDirty = dirty
+        noteId = splitNoteId; doc = splitDoc; noteTitle = splitTitle; dirty = splitDirty
+        splitNoteId = tmpId; splitDoc = tmpDoc; splitTitle = tmpTitle; splitDirty = tmpDirty
+        ink.setDocument(doc)
+        splitInk.setDocument(splitDoc)
+        splitRatio = (1f - splitRatio).coerceIn(0.20f, 0.80f)
+        activePane = if (activePane == 0) 1 else 0
+        applySplitLayout()
+        val cur = activeInk()
+        updatePageHud(cur.currentPageIndex())
+        updateZoomHud(cur.zoomPercent())
+        refreshTopActions()
+        tabsHelper.render(appSettings.openTabNoteIds, activeNoteId(), library)
+    }
+
+    private fun closeSplitScreen() {
+        if (!isSplitActive()) return
+        inlineTextOverlay.commitAndClose()
+        persistIfDirty()
+        if (activePane == 1 && splitNoteId != null) {
+            // Keep the currently active secondary pane open as the main full-screen note
+            noteId = splitNoteId
+            doc = splitDoc
+            noteTitle = splitTitle
+            dirty = splitDirty
+            ink.setDocument(doc)
+        }
+        splitNoteId = null
+        splitDoc = NotebookDoc()
+        splitDirty = false
+        activePane = 0
+        paneSecondaryFrame.visibility = View.GONE
+        applySplitLayout()
+        updatePageHud(ink.currentPageIndex())
+        updateZoomHud(ink.zoomPercent())
+        refreshTopActions()
+        tabsHelper.render(appSettings.openTabNoteIds, noteId, library)
+    }
+
     private fun openGlobalPaletteDialog(targetPreset: ToolPreset) {
         PaletteDialog.show(
             context = this,
@@ -478,7 +729,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             activePaletteName = activePalName,
             globalPalettes = appSettings.allGlobalPalettes(),
             canDeletePreset = currentList.size > 1,
-            hasClipboard = ink.hasLassoClipboard(),
+            hasClipboard = activeInk().hasLassoClipboard(),
             onPresetChanged = { updated -> saveMutatedPreset(updated) },
             onOpenPalettePicker = { target -> openGlobalPaletteDialog(target) },
             onDuplicatePreset = { src ->
@@ -499,10 +750,10 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
                     splitInk.applyPreset(nextActive)
                 }
             },
-            onShowAllTape = { ink.showAllTape() },
-            onHideAllTape = { ink.hideAllTape() },
+            onShowAllTape = { activeInk().showAllTape() },
+            onHideAllTape = { activeInk().hideAllTape() },
             onClearPage = { confirmClearPage() },
-            onPasteLasso = { ink.pasteLassoSelection() }
+            onPasteLasso = { activeInk().pasteLassoSelection() }
         )
     }
 
@@ -525,8 +776,8 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
                 setMargins(UiUtils.dp(context, 10), UiUtils.dp(context, 8), 0, 0)
             }
-            setOnClickListener { ink.zoomLocked = !ink.zoomLocked; updateZoomHud(ink.zoomPercent()) }
-            setOnLongClickListener { ink.resetView(); true }
+            setOnClickListener { val c = activeInk(); c.zoomLocked = !c.zoomLocked; updateZoomHud(c.zoomPercent()) }
+            setOnLongClickListener { activeInk().resetView(); true }
         }
         pagePill = TextView(this).apply {
             text = "1 / 1"; textSize = 11f; setTextColor(Color.WHITE); background = pillBg()
@@ -535,8 +786,9 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
                 setMargins(0, UiUtils.dp(context, 8), UiUtils.dp(context, 10), 0)
             }
             setOnClickListener {
-                if (doc.kind == NoteKind.NOTEBOOK) {
-                    StudyToolsHelper.showGoToPageDialog(this@EditorActivity, ink.currentPageIndex() + 1, doc.pages.size) { ink.scrollToPage(it) }
+                val curDoc = activeDoc()
+                if (curDoc.kind == NoteKind.NOTEBOOK) {
+                    StudyToolsHelper.showGoToPageDialog(this@EditorActivity, activeInk().currentPageIndex() + 1, curDoc.pages.size) { activeInk().scrollToPage(it) }
                 }
             }
         }
@@ -545,17 +797,17 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             orientation = LinearLayout.HORIZONTAL; background = pillBg()
             setPadding(UiUtils.dp(context, 6), UiUtils.dp(context, 2), UiUtils.dp(context, 6), UiUtils.dp(context, 2))
         }
-        lassoRow.addView(pillBtn("Copy") { if (ink.copyLassoSelection()) Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show() })
-        lassoRow.addView(pillBtn("Cut") { ink.cutLassoSelection() })
-        lassoRow.addView(pillBtn("Paste") { ink.pasteLassoSelection() })
-        lassoRow.addView(pillBtn("Dup") { ink.duplicateLassoSelection() })
-        lassoRow.addView(pillBtn("Color") {
-            ColorPickerDialog.showWithPalettes(this, "Recolor Selection", ink.activePreset().color, appSettings.allGlobalPalettes()) {
-                ink.recolorLassoSelection(it)
+        lassoRow.addView(pillBtn(getString(R.string.action_copy)) { if (activeInk().copyLassoSelection()) Toast.makeText(this, getString(R.string.copied), Toast.LENGTH_SHORT).show() })
+        lassoRow.addView(pillBtn(getString(R.string.action_cut)) { activeInk().cutLassoSelection() })
+        lassoRow.addView(pillBtn(getString(R.string.action_paste)) { activeInk().pasteLassoSelection() })
+        lassoRow.addView(pillBtn(getString(R.string.action_dup)) { activeInk().duplicateLassoSelection() })
+        lassoRow.addView(pillBtn(getString(R.string.action_color)) {
+            ColorPickerDialog.showWithPalettes(this, getString(R.string.recolor_selection), activeInk().activePreset().color, appSettings.allGlobalPalettes()) {
+                activeInk().recolorLassoSelection(it)
             }
         })
-        lassoRow.addView(pillBtn("Delete") { ink.deleteLassoSelection() })
-        lassoRow.addView(pillBtn("Done") { ink.clearLassoSelection() })
+        lassoRow.addView(pillBtn(getString(R.string.action_delete)) { activeInk().deleteLassoSelection() })
+        lassoRow.addView(pillBtn(getString(R.string.action_done)) { activeInk().clearLassoSelection() })
 
         lassoPillContainer = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false; visibility = View.GONE
@@ -569,18 +821,18 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             orientation = LinearLayout.HORIZONTAL; background = pillBg()
             setPadding(UiUtils.dp(context, 6), UiUtils.dp(context, 2), UiUtils.dp(context, 6), UiUtils.dp(context, 2))
         }
-        objEditBtn = pillBtn("Edit") { editSelectedObject() }
-        objOpenLinkBtn = pillBtn("Open Link") { ink.selectedObject()?.let { openHyperlink(it) } }
-        objCollapseBtn = pillBtn("Collapse") { ink.toggleSelectedObjectCollapsed() }
-        objBookmarkBtn = pillBtn("Bookmark") { ink.toggleSelectedObjectBookmark() }
+        objEditBtn = pillBtn(getString(R.string.action_edit)) { editSelectedObject() }
+        objOpenLinkBtn = pillBtn(getString(R.string.action_open_link)) { activeInk().selectedObject()?.let { openHyperlink(it) } }
+        objCollapseBtn = pillBtn(getString(R.string.action_collapse)) { activeInk().toggleSelectedObjectCollapsed() }
+        objBookmarkBtn = pillBtn(getString(R.string.action_bookmark)) { activeInk().toggleSelectedObjectBookmark() }
         objRow.addView(objOpenLinkBtn)
         objRow.addView(objEditBtn)
         objRow.addView(objCollapseBtn)
         objRow.addView(objBookmarkBtn)
-        objRow.addView(pillBtn("Copy") { if (ink.copySelectedObject()) Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show() })
-        objRow.addView(pillBtn("Duplicate") { ink.duplicateSelectedObject() })
-        objRow.addView(pillBtn("Delete") { ink.deleteSelectedObject() })
-        objRow.addView(pillBtn("Done") { ink.clearObjectSelection() })
+        objRow.addView(pillBtn(getString(R.string.action_copy)) { if (activeInk().copySelectedObject()) Toast.makeText(this, getString(R.string.copied), Toast.LENGTH_SHORT).show() })
+        objRow.addView(pillBtn(getString(R.string.action_duplicate)) { activeInk().duplicateSelectedObject() })
+        objRow.addView(pillBtn(getString(R.string.action_delete)) { activeInk().deleteSelectedObject() })
+        objRow.addView(pillBtn(getString(R.string.action_done)) { activeInk().clearObjectSelection() })
 
         objectPillContainer = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false; visibility = View.GONE
@@ -603,39 +855,42 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         }
         lassoPillContainer.visibility = View.GONE
         objEditBtn.visibility = if (obj.kind == PageItemKind.TEXT || obj.kind == PageItemKind.STICKY_NOTE || obj.kind == PageItemKind.LINK || obj.kind == PageItemKind.SHAPE) View.VISIBLE else View.GONE
-        objEditBtn.text = if (obj.kind == PageItemKind.SHAPE) "Style" else "Edit"
+        objEditBtn.text = if (obj.kind == PageItemKind.SHAPE) getString(R.string.action_style) else getString(R.string.action_edit)
         objOpenLinkBtn.visibility = if (obj.kind == PageItemKind.LINK) View.VISIBLE else View.GONE
         val isSticky = obj.kind == PageItemKind.STICKY_NOTE
         objCollapseBtn.visibility = if (isSticky) View.VISIBLE else View.GONE
         objBookmarkBtn.visibility = if (isSticky) View.VISIBLE else View.GONE
         if (isSticky) {
-            objCollapseBtn.text = if (obj.collapsed) "Expand" else "Collapse"
-            objBookmarkBtn.text = if (obj.isBookmark) "Unbookmark" else "Bookmark"
+            objCollapseBtn.text = if (obj.collapsed) getString(R.string.action_expand) else getString(R.string.action_collapse)
+            objBookmarkBtn.text = if (obj.isBookmark) getString(R.string.action_unbookmark) else getString(R.string.action_bookmark)
         }
         objectPillContainer.visibility = View.VISIBLE
     }
 
     private fun editSelectedObject() {
-        val obj = ink.selectedObject() ?: return
-        val pIdx = ink.selectedObjectPageIndex()
+        val cur = activeInk()
+        val obj = cur.selectedObject() ?: return
+        val pIdx = cur.selectedObjectPageIndex()
         when (obj.kind) {
             PageItemKind.TEXT, PageItemKind.STICKY_NOTE -> {
                 objectPillContainer.visibility = View.GONE
                 inlineTextOverlay.startEditing(pIdx, obj, isNew = false)
             }
-            PageItemKind.LINK -> StudyToolsHelper.showLinkDialog(this, obj.x, obj.y, doc.pages.size.coerceAtLeast(1), obj) { ink.updateObjectOnPage(pIdx, it) }
+            PageItemKind.LINK -> StudyToolsHelper.showLinkDialog(this, obj.x, obj.y, activeDoc().pages.size.coerceAtLeast(1), obj) { cur.updateObjectOnPage(pIdx, it) }
             PageItemKind.SHAPE -> BrushConfigPopover.showShapeObjectEditor(this, obj, appSettings.allGlobalPalettes()) { updated ->
-                ink.updateObjectOnPage(pIdx, updated)
+                cur.updateObjectOnPage(pIdx, updated)
             }
             else -> Unit
         }
     }
 
     private fun openHyperlink(obj: PageObject) {
+        val cur = activeInk()
+        val curDoc = activeDoc()
         obj.linkPageIndex?.let { target ->
-            if (target in doc.pages.indices) {
-                ink.clearObjectSelection()
-                ink.scrollToPage(target)
+            if (target in curDoc.pages.indices) {
+                cur.clearObjectSelection()
+                cur.scrollToPage(target)
                 return
             }
         }
@@ -643,7 +898,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         if (raw.isNotEmpty()) {
             val normalized = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://$raw"
             runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(normalized))) }
-                .onFailure { Toast.makeText(this, "Could not open link", Toast.LENGTH_SHORT).show() }
+                .onFailure { Toast.makeText(this, getString(R.string.could_not_open_link), Toast.LENGTH_SHORT).show() }
         }
     }
 
@@ -654,8 +909,9 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     }
 
     private fun openLayersSheet() {
-        val curIdx = ink.currentPageIndex()
-        val curDoc = ink.getDocument()
+        val cur = activeInk()
+        val curIdx = cur.currentPageIndex()
+        val curDoc = cur.getDocument()
         LayerSheet.show(this, curDoc.pages[curIdx]) { updatedPage ->
             val pages = curDoc.pages.mapIndexed { i, p -> if (i == curIdx) updatedPage else p }
             applyUpdatedDoc(curDoc.copy(pages = pages), null, true)
@@ -664,22 +920,23 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
 
     private fun confirmClearPage() {
         MaterialAlertDialogBuilder(this)
-            .setTitle("Clear Page?")
-            .setMessage("Remove all strokes and objects on the current page? (You can Undo this.)")
-            .setPositiveButton("Clear") { _, _ -> ink.clearCurrentPage() }
-            .setNegativeButton("Cancel", null)
+            .setTitle(getString(R.string.clear_page_title))
+            .setMessage(getString(R.string.clear_page_msg))
+            .setPositiveButton(getString(R.string.action_clear)) { _, _ -> activeInk().clearCurrentPage() }
+            .setNegativeButton(getString(R.string.cancel), null)
             .show()
     }
 
     private fun refreshTopActions() {
-        tabsHelper.updateActionState(ink.canUndo(), ink.canRedo(), doc.kind == NoteKind.NOTEBOOK)
+        val cur = activeInk()
+        tabsHelper.updateActionState(cur.canUndo(), cur.canRedo(), activeDoc().kind == NoteKind.NOTEBOOK)
     }
 
     private fun createNewTextBox(pageIdx: Int, wx: Float, wy: Float): PageObject {
-        val textPreset = ink.activePreset().takeIf { it.slot == EditorToolSlot.TEXT }
+        val textPreset = activeInk().activePreset().takeIf { it.slot == EditorToolSlot.TEXT }
             ?: appSettings.toolPresets.firstOrNull { it.slot == EditorToolSlot.TEXT }
             ?: DefaultPalettes.defaultPresetFor(EditorToolSlot.TEXT, "tmp_text")
-        val page = doc.pages.getOrNull(pageIdx)
+        val page = activeDoc().pages.getOrNull(pageIdx)
         val fitWidth = textPreset.textFitToPage && page != null
         val boxX = if (fitWidth) 36f else wx
         val boxW = if (fitWidth) ((page?.width ?: 1000f) - 72f).coerceAtLeast(320f) else 380f
@@ -756,7 +1013,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         if (::audioWidget.isInitialized) audioWidget.onDocumentSwitched()
         updatePageHud(0)
         updateZoomHud(ink.zoomPercent())
-        tabsHelper.render(appSettings.openTabNoteIds, noteId, library)
+        tabsHelper.render(appSettings.openTabNoteIds, activeNoteId(), library)
         refreshTopActions()
     }
 
@@ -770,54 +1027,91 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     private fun closeTab(id: String) {
         val updated = appSettings.openTabNoteIds.filterNot { it == id }
         updateAppSettings(appSettings.copy(openTabNoteIds = updated), refreshToolbar = false)
+        if (isSplitActive() && id == splitNoteId) {
+            if (activePane == 1 && updated.isNotEmpty()) {
+                openSplitNote(updated.last(), makeActive = true)
+            } else {
+                closeSplitScreen()
+            }
+            return
+        }
         if (id == noteId && updated.isNotEmpty()) {
             noteId = updated.last(); unlocked = false; loadNoteAsync(updated.last())
         } else {
-            tabsHelper.render(updated, noteId, library)
+            tabsHelper.render(updated, activeNoteId(), library)
         }
     }
 
     private fun pickNoteForTabOrSplit(isSplit: Boolean) {
-        val notes = library.notes.filter { it.deletedAt == null }.sortedBy { it.title.lowercase() }
-        if (notes.isEmpty()) return
-        MaterialAlertDialogBuilder(this)
-            .setTitle(if (isSplit) "Open in Split Screen" else "Open in New Tab")
-            .setItems(notes.map { it.title }.toTypedArray()) { _, idx ->
-                val chosen = notes[idx]
-                if (isSplit) {
-                    openSplitNote(chosen.id)
+        val activeNotes = library.notes.filter { it.deletedAt == null }
+        if (activeNotes.isEmpty()) return
+        val openSet = listOfNotNull(noteId, splitNoteId).toSet()
+        NoteBrowserPickerDialog.show(
+            context = this,
+            library = library,
+            settings = appSettings,
+            title = if (isSplit) getString(R.string.open_in_split_screen) else getString(R.string.open_in_new_tab),
+            openNoteIds = openSet
+        ) { chosen ->
+            if (isSplit) {
+                openSplitNote(chosen.id, makeActive = true)
+            } else {
+                persistIfDirty()
+                if (activePane == 1 && isSplitActive()) {
+                    openSplitNote(chosen.id, makeActive = true)
                 } else {
-                    persistIfDirty(); noteId = chosen.id; unlocked = false; loadNoteAsync(chosen.id)
+                    noteId = chosen.id; unlocked = false; loadNoteAsync(chosen.id)
                 }
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+        }
     }
 
-    private fun openSplitNote(targetId: String) {
+    private fun openSplitNote(targetId: String, makeActive: Boolean = true) {
         Thread {
-            val n = library.note(targetId)
-            val sd = store.loadDoc(targetId, n?.kind ?: NoteKind.NOTEBOOK)
+            val loadedLib = store.load()
+            val n = loadedLib.note(targetId)
+            val fallback = n?.let {
+                TemplateSpec(
+                    template = it.template, spacing = it.patternSpacing,
+                    patternColor = runCatching { ColorHex.parse(it.patternColor) }.getOrDefault(TemplateSpec.DEFAULT_PATTERN_COLOR),
+                    paperColor = runCatching { ColorHex.parse(it.paperColor) }.getOrDefault(TemplateSpec.DEFAULT_PAPER_COLOR)
+                )
+            } ?: TemplateSpec()
+            val sd = store.loadDoc(targetId, n?.kind ?: NoteKind.NOTEBOOK, fallback)
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                library = loadedLib
                 splitNoteId = targetId
+                splitTitle = n?.title ?: getString(R.string.untitled)
+                splitDoc = sd
+                splitDirty = false
+                ensureTabOpen(targetId)
                 splitInk.setDocument(sd)
-                splitInk.visibility = View.VISIBLE
+                paneSecondaryFrame.visibility = View.VISIBLE
+                if (makeActive) activePane = 1
+                applySplitLayout()
+                val cur = activeInk()
+                updatePageHud(cur.currentPageIndex())
+                updateZoomHud(cur.zoomPercent())
+                refreshTopActions()
+                tabsHelper.render(appSettings.openTabNoteIds, activeNoteId(), library)
             }
         }.start()
     }
 
     private fun updatePageHud(idx: Int) {
-        val page = doc.pages.getOrNull(idx)
+        val curDoc = activeDoc()
+        val page = curDoc.pages.getOrNull(idx)
         val text = when {
-            doc.kind == NoteKind.WHITEBOARD -> "∞ Whiteboard"
-            page?.isCover == true -> "Cover (${idx + 1} / ${doc.pages.size})"
-            else -> "${idx + 1} / ${doc.pages.size}"
+            curDoc.kind == NoteKind.WHITEBOARD -> "∞ ${getString(R.string.kind_whiteboard)}"
+            page?.isCover == true -> "${getString(R.string.cover_label)} (${idx + 1} / ${curDoc.pages.size})"
+            else -> "${idx + 1} / ${curDoc.pages.size}"
         }
         pagePill.text = text
     }
 
     private fun updateZoomHud(pct: Int) {
-        zoomPill.text = if (ink.zoomLocked) "$pct% 🔒" else "$pct% 🔓"
+        zoomPill.text = if (activeInk().zoomLocked) "$pct% 🔒" else "$pct% 🔓"
     }
 
     private fun openAudioDialog() {
@@ -846,9 +1140,9 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         }
         workAreaView.addView(anchor)
         val menu = PopupMenu(this, anchor)
-        menu.menu.add(0, 1, 0, "Insert Text")
-        menu.menu.add(0, 2, 1, "Insert Image")
-        menu.menu.add(0, 3, 2, "Paste")
+        menu.menu.add(0, 1, 0, getString(R.string.insert_text))
+        menu.menu.add(0, 2, 1, getString(R.string.insert_image))
+        menu.menu.add(0, 3, 2, getString(R.string.action_paste))
         menu.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 1 -> {
@@ -883,7 +1177,8 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
                 }
             }
         }
-        if (ink.hasLassoClipboard() && ink.pasteClipboardAt(pageIdx, pageX, pageY)) {
+        val curInk = activeInk()
+        if (curInk.hasLassoClipboard() && curInk.pasteClipboardAt(pageIdx, pageX, pageY)) {
             return
         }
         if (clip != null && clip.itemCount > 0) {
@@ -896,14 +1191,14 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
                     width = maxOf(260f, minOf(540f, txt.length * 16f)),
                     height = 100f,
                     text = txt,
-                    color = ink.activePreset().color,
+                    color = curInk.activePreset().color,
                     fontSize = 28f
                 )
-                ink.insertObjectOnPage(pageIdx, obj)
+                curInk.insertObjectOnPage(pageIdx, obj)
                 return
             }
         }
-        Toast.makeText(this, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, getString(R.string.clipboard_empty), Toast.LENGTH_SHORT).show()
     }
 
     private fun insertImageFromUri(uri: Uri) {
@@ -918,15 +1213,20 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             val h = w * bmp.height / bmp.width.coerceAtLeast(1)
             bmp.recycle()
             runOnUiThread {
-                ink.model.addAsset(assetPath, out)
+                val dstInk = activeInk()
+                dstInk.model.addAsset(assetPath, out)
                 if (target != null) {
                     val (pIdx, px, py) = target
-                    ink.insertObjectOnPage(
+                    dstInk.insertObjectOnPage(
                         pIdx,
                         PageObject(UUID.randomUUID().toString(), PageItemKind.IMAGE, (px - w * 0.5f).coerceAtLeast(0f), (py - h * 0.5f).coerceAtLeast(0f), w, h, assetPath = assetPath)
                     )
                 } else {
-                    ink.insertObjectOnCurrentPage(PageObject(UUID.randomUUID().toString(), PageItemKind.IMAGE, 180f, 220f, w, h, assetPath = assetPath))
+                    val (pIdx, cx, cy) = dstInk.viewportCenterOnPage()
+                    dstInk.insertObjectOnPage(
+                        pIdx,
+                        PageObject(UUID.randomUUID().toString(), PageItemKind.IMAGE, (cx - w * 0.5f).coerceAtLeast(0f), (cy - h * 0.5f).coerceAtLeast(0f), w, h, assetPath = assetPath)
+                    )
                 }
             }
         }.start()
@@ -934,20 +1234,31 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
 
     private fun insertStickerPrompt() {
         StickerPickerDialog.show(this) { def ->
-            ink.insertObjectOnCurrentPage(
-                PageObject(UUID.randomUUID().toString(), PageItemKind.STICKER, 220f, 240f, 160f, 160f, color = def.defaultColor, stickerId = def.id)
+            val dstInk = activeInk()
+            val (pIdx, cx, cy) = dstInk.viewportCenterOnPage()
+            val sz = 160f
+            dstInk.insertObjectOnPage(
+                pIdx,
+                PageObject(UUID.randomUUID().toString(), PageItemKind.STICKER, (cx - sz * 0.5f).coerceAtLeast(0f), (cy - sz * 0.5f).coerceAtLeast(0f), sz, sz, color = def.defaultColor, stickerId = def.id)
             )
         }
     }
 
     private fun applyUpdatedDoc(updated: NotebookDoc, scrollTo: Int?, preserveViewport: Boolean) {
-        doc = updated
-        ink.setDocument(updated, preserveViewport = preserveViewport)
-        if (scrollTo != null) ink.scrollToPage(scrollTo)
-        updatePageHud(ink.currentPageIndex())
-        dirty = true
+        val cur = activeInk()
+        val id = activeNoteId()
+        if (activePane == 1 && isSplitActive()) {
+            splitDoc = updated
+            splitDirty = true
+        } else {
+            doc = updated
+            dirty = true
+        }
+        cur.setDocument(updated, preserveViewport = preserveViewport)
+        if (scrollTo != null) cur.scrollToPage(scrollTo)
+        updatePageHud(cur.currentPageIndex())
         refreshTopActions()
-        saveAsync(noteId, updated)
+        saveAsync(id, updated)
     }
 
     private fun updateAppSettings(next: AppSettings, refreshToolbar: Boolean = true) {
@@ -962,6 +1273,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
 
     private fun persistIfDirty() {
         if (dirty && noteId != null) { dirty = false; saveAsync(noteId, ink.getDocument()) }
+        if (splitDirty && splitNoteId != null) { splitDirty = false; saveAsync(splitNoteId, splitInk.getDocument()) }
     }
 
     private fun saveAsync(targetId: String?, snapshot: NotebookDoc) {
@@ -974,6 +1286,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
                 store.save(library)
             }
             if (id == noteId) dirty = false
+            if (id == splitNoteId) splitDirty = false
         }.start()
     }
 
@@ -982,7 +1295,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             val res = runCatching { action() }
             runOnUiThread {
                 res.onSuccess { Toast.makeText(this, doneMessage, Toast.LENGTH_SHORT).show() }
-                    .onFailure { Toast.makeText(this, it.message ?: "Export failed", Toast.LENGTH_LONG).show() }
+                    .onFailure { Toast.makeText(this, it.message ?: getString(R.string.export_failed), Toast.LENGTH_LONG).show() }
             }
         }.start()
     }
@@ -1000,61 +1313,62 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     }
 
     // ---- EditorSettingsCallbacks ----
-    override fun onExportPdf() = exportPdfLauncher.launch("$noteTitle.pdf")
-    override fun onExportPng() = exportPngLauncher.launch("${noteTitle}_p${ink.currentPageIndex() + 1}.png")
-    override fun onExportSvg() = exportSvgLauncher.launch("${noteTitle}_p${ink.currentPageIndex() + 1}.svg")
-    override fun onExportOnote() = exportOnoteLauncher.launch("$noteTitle.onote")
-    override fun onAddPageToOutline() = EditorActions.promptAddOutline(this, ink.getDocument(), ink.currentPageIndex(), ::applyUpdatedDoc)
-    override fun onChangeTemplate() = EditorActions.editTemplate(this, ink, ::applyUpdatedDoc)
-    override fun onManageCover() = EditorActions.manageCover(this, ink.getDocument(), ::applyUpdatedDoc)
+    override fun onExportPdf() = exportPdfLauncher.launch("${activeTitle()}.pdf")
+    override fun onExportPng() = exportPngLauncher.launch("${activeTitle()}_p${activeInk().currentPageIndex() + 1}.png")
+    override fun onExportSvg() = exportSvgLauncher.launch("${activeTitle()}_p${activeInk().currentPageIndex() + 1}.svg")
+    override fun onExportNotebookSvg() = exportNotebookSvgLauncher.launch("${activeTitle()}.svg")
+    override fun onExportOnote() = exportOnoteLauncher.launch("${activeTitle()}.onote")
+    override fun onAddPageToOutline() = EditorActions.promptAddOutline(this, activeInk().getDocument(), activeInk().currentPageIndex(), ::applyUpdatedDoc)
+    override fun onChangeTemplate() = EditorActions.editTemplate(this, activeInk(), ::applyUpdatedDoc)
+    override fun onManageCover() = EditorActions.manageCover(this, activeInk().getDocument(), ::applyUpdatedDoc)
     override fun onToggleSplitScreen() {
-        if (splitInk.visibility == View.VISIBLE) { splitInk.visibility = View.GONE; splitNoteId = null }
+        if (isSplitActive()) closeSplitScreen()
         else pickNoteForTabOrSplit(isSplit = true)
     }
-    override fun onReadingInDuplicate() { noteId?.let { openSplitNote(it) } }
-    override fun onToggleSmartDark(enabled: Boolean) = applyUpdatedDoc(ink.getDocument().copy(smartDarkInversion = enabled), null, true)
+    override fun onReadingInDuplicate() { activeNoteId()?.let { openSplitNote(it, makeActive = true) } }
+    override fun onToggleSmartDark(enabled: Boolean) = applyUpdatedDoc(activeInk().getDocument().copy(smartDarkInversion = enabled), null, true)
     override fun onTogglePinToolbar(enabled: Boolean) = updateAppSettings(appSettings.copy(pinEditorToolbar = enabled))
     override fun onCustomizeToolbar() = ToolbarCustomizeDialog.show(this, appSettings.toolPresets) { updateAppSettings(appSettings.copy(toolPresets = it)) }
     override fun onOpenAudio() = openAudioDialog()
-    override fun onShowAllTape() = ink.showAllTape()
-    override fun onHideAllTape() = ink.hideAllTape()
+    override fun onShowAllTape() = activeInk().showAllTape()
+    override fun onHideAllTape() = activeInk().hideAllTape()
     override fun onOpenTimer() = StudyToolsHelper.showStudyTimerDialog(this)
     override fun onOpenVideo() {
         videoContainer.removeAllViews()
         videoContainer.addView(VideoStudyDialog.buildPanel(this, appSettings,
-            onSaveFavorite = { url -> updateAppSettings(appSettings.copy(videoFavorites = (appSettings.videoFavorites + url).distinct()), refreshToolbar = false); Toast.makeText(this, "Saved favorite", Toast.LENGTH_SHORT).show() },
+            onSaveFavorite = { url -> updateAppSettings(appSettings.copy(videoFavorites = (appSettings.videoFavorites + url).distinct()), refreshToolbar = false); Toast.makeText(this, getString(R.string.saved_favorite), Toast.LENGTH_SHORT).show() },
             onClose = { videoContainer.visibility = View.GONE; videoContainer.removeAllViews() }
         ))
         videoContainer.visibility = View.VISIBLE
     }
-    override fun onToggleAutoAddPage(enabled: Boolean) = applyUpdatedDoc(ink.getDocument().copy(autoAddPage = enabled), null, true)
-    override fun onToggleTurnHorizontal(horizontal: Boolean) = applyUpdatedDoc(ink.getDocument().copy(turnHorizontal = horizontal), null, false)
-    override fun onToggleTwoPageSpread(enabled: Boolean) = applyUpdatedDoc(ink.getDocument().copy(twoPageSpread = enabled), null, false)
+    override fun onToggleAutoAddPage(enabled: Boolean) = applyUpdatedDoc(activeInk().getDocument().copy(autoAddPage = enabled), null, true)
+    override fun onToggleTurnHorizontal(horizontal: Boolean) = applyUpdatedDoc(activeInk().getDocument().copy(turnHorizontal = horizontal), null, false)
+    override fun onToggleTwoPageSpread(enabled: Boolean) = applyUpdatedDoc(activeInk().getDocument().copy(twoPageSpread = enabled), null, false)
     override fun onPickHighlighterBlendMode() {
         val modes = HighlighterBlendMode.entries
         MaterialAlertDialogBuilder(this)
-            .setTitle("Highlighter Blend Mode")
+            .setTitle(getString(R.string.highlighter_blend_mode))
             .setSingleChoiceItems(modes.map { it.label }.toTypedArray(), modes.indexOf(appSettings.highlighterBlendMode)) { d, idx ->
                 d.dismiss()
                 updateAppSettings(appSettings.copy(highlighterBlendMode = modes[idx]), refreshToolbar = false)
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(getString(R.string.cancel), null)
             .show()
     }
     override fun onCopyCurrentPage() {
-        val cur = ink.getDocument(); val idx = ink.currentPageIndex()
+        val cur = activeInk().getDocument(); val idx = activeInk().currentPageIndex()
         val list = cur.pages.toMutableList(); list.add(idx + 1, cur.pages[idx].copy(isCover = false))
         applyUpdatedDoc(cur.copy(pages = list), idx + 1, false)
     }
     override fun onExpandCurrentPage() {
-        val cur = ink.getDocument(); val idx = ink.currentPageIndex()
+        val cur = activeInk().getDocument(); val idx = activeInk().currentPageIndex()
         StudyToolsHelper.showExpandPageDialog(this) { dw, dh ->
             val pages = cur.pages.mapIndexed { i, p -> if (i == idx) p.expandBy(dw, dh) else p }
             applyUpdatedDoc(cur.copy(pages = pages), null, true)
         }
     }
     override fun onRotateCurrentPage() {
-        val cur = ink.getDocument(); val idx = ink.currentPageIndex()
+        val cur = activeInk().getDocument(); val idx = activeInk().currentPageIndex()
         val pages = cur.pages.mapIndexed { i, p -> if (i == idx) p.rotate90() else p }
         applyUpdatedDoc(cur.copy(pages = pages), null, true)
     }
@@ -1070,20 +1384,20 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         }
     }
     override fun onToggleFingerPan(enabled: Boolean) = updateAppSettings(appSettings.copy(fingerPanWhenStylus = enabled), false)
-    override fun onShowBasicInfo() = EditorActions.showBasicInfo(this, noteTitle, ink.getDocument())
+    override fun onShowBasicInfo() = EditorActions.showBasicInfo(this, activeTitle(), activeInk().getDocument())
     override fun onConfigureLock() {
-        val cur = ink.getDocument()
+        val cur = activeInk().getDocument()
         NoteSecurityHelper.configureLockDialog(this, cur.lockPinHash != null) { newHash ->
             applyUpdatedDoc(cur.copy(lockPinHash = newHash), null, true)
-            noteId?.let { id -> library.setNoteLocked(id, newHash != null); Thread { store.save(library) }.start() }
+            activeNoteId()?.let { id -> library.setNoteLocked(id, newHash != null); Thread { store.save(library) }.start() }
         }
     }
     override fun onSaveHistoryVersion() {
-        val id = noteId ?: return; val snap = ink.getDocument()
-        Thread { NoteSecurityHelper.saveHistorySnapshot(this, id, snap); runOnUiThread { Toast.makeText(this, "History version saved", Toast.LENGTH_SHORT).show() } }.start()
+        val id = activeNoteId() ?: return; val snap = activeInk().getDocument()
+        Thread { NoteSecurityHelper.saveHistorySnapshot(this, id, snap); runOnUiThread { Toast.makeText(this, getString(R.string.history_version_saved), Toast.LENGTH_SHORT).show() } }.start()
     }
     override fun onRestoreHistoryVersion() {
-        val id = noteId ?: return
+        val id = activeNoteId() ?: return
         NoteSecurityHelper.showRestoreHistoryDialog(this, id) { restored -> applyUpdatedDoc(restored, 0, false) }
     }
     override fun onOpenAppSettings() = settingsLauncher.launch(Intent(this, SettingsActivity::class.java))

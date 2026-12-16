@@ -57,6 +57,7 @@ library.json
                   "stylusDoubleTapAction":"NONE|SWITCH_BRUSH|SWITCH_LAST_TOOL|SWITCH_LASSO|SWITCH_ERASER|UNDO|REDO",
                   "stylusLongPressAction":"...","stylusMainClickAction":"...",
                   "stylusSecondaryClickAction":"...","stylusSwipeAction":"...",
+                  "customStylusKeyCode":0,"customStylusScanCode":0,"customStylusAction":"SWITCH_ERASER",
                   "palmRejection":"STRICT|BALANCED|OFF","fingerPanWhenStylus":true,
                   "rejectTouchDuringHover":true,"language":"SYSTEM|ENGLISH|ITALIAN",
                   "libraryViewStyle":"GRID|LIST","sortMode":"NAME|MODIFIED|CREATED|CUSTOM",

@@ -3,40 +3,139 @@ package com.zerokun265.znotes.core
 import java.util.Base64
 import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
- * Pure-Kotlin SVG exporter. Unifies the entire page background (paper fill,
- * cover art, background image, and template pattern via `<pattern>` or single
- * combined `<path>`) into ONE `<g id="background">` layer so vector editors
- * can toggle, lock, or replace the background cleanly in one click.
+ * Pure-Kotlin SVG exporter supporting BOTH single-page SVG and full multi-page
+ * notebook SVG (compatible with Inkscape `<inkscape:page>` multi-page documents,
+ * Illustrator, Figma, and web browsers).
+ *
+ * Unifies each page's background (paper fill, cover art, PDF/PNG image, and
+ * template pattern) into ONE `<g id="background">` layer, exports all 10 Shape
+ * geometries with angled fill/border gradients, and preserves non-destructive
+ * `<mask>` eraser cutouts.
  */
 object SvgExporter {
+
+    private const val PAGE_GAP = 40f
 
     fun exportPage(
         doc: NotebookDoc,
         pageIndex: Int,
-        highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL
+        highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL,
+        pdfPagePngLookup: (Int) -> ByteArray? = { null }
     ): String {
-        val page = doc.pages.getOrElse(pageIndex) { doc.pages.first() }
-        val dark = doc.smartDarkInversion
-        val sb = StringBuilder(8192)
+        val safeIdx = pageIndex.coerceIn(0, (doc.pages.size - 1).coerceAtLeast(0))
+        val page = doc.pages.getOrElse(safeIdx) { Page() }
         val defs = StringBuilder()
-
+        val body = StringBuilder(8192)
+        renderPageContent(
+            doc = doc,
+            page = page,
+            pageIndex = safeIdx,
+            idPrefix = "",
+            highlighterBlendMode = highlighterBlendMode,
+            pdfBgBytes = pdfPagePngLookup(safeIdx),
+            defs = defs,
+            body = body
+        )
         val w = fmt(page.width)
         val h = fmt(page.height)
+        val sb = StringBuilder(defs.length + body.length + 512)
+        sb.append("""<?xml version="1.0" encoding="UTF-8"?>""").append('\n')
+        sb.append("""<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 $w $h" width="$w" height="$h">""").append('\n')
+        if (defs.isNotEmpty()) {
+            sb.append("  <defs>\n").append(defs).append("  </defs>\n")
+        }
+        sb.append(body)
+        sb.append("</svg>\n")
+        return sb.toString()
+    }
 
-        // Build reusable <pattern> for standard dot/grid/rule backgrounds
+    /**
+     * Exports ALL pages of [doc] into a single multi-page SVG document.
+     * Emits `<inkscape:page>` metadata so Inkscape opens each page natively,
+     * and stacks `<g id="page-N">` groups vertically so browsers & other editors
+     * render every page cleanly from top to bottom.
+     */
+    fun exportDocument(
+        doc: NotebookDoc,
+        highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL,
+        pdfPagePngLookup: (Int) -> ByteArray? = { null }
+    ): String {
+        val pages = doc.pages.ifEmpty { listOf(Page()) }
+        val maxW = pages.maxOf { it.width }.coerceAtLeast(100f)
+        val defs = StringBuilder()
+        val namedView = StringBuilder()
+        val body = StringBuilder(pages.size * 6144)
+
+        var yCursor = 0f
+        pages.forEachIndexed { idx, page ->
+            val xOff = (maxW - page.width) * 0.5f
+            namedView.append(
+                """    <inkscape:page x="${fmt(xOff)}" y="${fmt(yCursor)}" width="${fmt(page.width)}" height="${fmt(page.height)}" id="inkscape_page_${idx + 1}"/>"""
+            ).append('\n')
+
+            val pageBody = StringBuilder(4096)
+            renderPageContent(
+                doc = doc,
+                page = page,
+                pageIndex = idx,
+                idPrefix = "p${idx}_",
+                highlighterBlendMode = highlighterBlendMode,
+                pdfBgBytes = pdfPagePngLookup(idx),
+                defs = defs,
+                body = pageBody
+            )
+
+            body.append("""  <g id="page-${idx + 1}" transform="translate(${fmt(xOff)}, ${fmt(yCursor)})">""").append('\n')
+            body.append(pageBody)
+            body.append("  </g>\n")
+            yCursor += page.height + PAGE_GAP
+        }
+        val totalH = (yCursor - PAGE_GAP).coerceAtLeast(100f)
+
+        val sb = StringBuilder(defs.length + namedView.length + body.length + 768)
+        sb.append("""<?xml version="1.0" encoding="UTF-8"?>""").append('\n')
+        sb.append(
+            """<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" viewBox="0 0 ${fmt(maxW)} ${fmt(totalH)}" width="${fmt(maxW)}" height="${fmt(totalH)}">"""
+        ).append('\n')
+        sb.append("  <sodipodi:namedview>\n").append(namedView).append("  </sodipodi:namedview>\n")
+        if (defs.isNotEmpty()) {
+            sb.append("  <defs>\n").append(defs).append("  </defs>\n")
+        }
+        sb.append(body)
+        sb.append("</svg>\n")
+        return sb.toString()
+    }
+
+    private fun renderPageContent(
+        doc: NotebookDoc,
+        page: Page,
+        @Suppress("UNUSED_PARAMETER") pageIndex: Int,
+        idPrefix: String,
+        highlighterBlendMode: HighlighterBlendMode,
+        pdfBgBytes: ByteArray?,
+        defs: StringBuilder,
+        body: StringBuilder
+    ) {
+        val dark = doc.smartDarkInversion
+        val w = fmt(page.width)
+        val h = fmt(page.height)
+        val clipId = "${idPrefix}page_clip"
+        defs.append("""    <clipPath id="$clipId"><rect x="0" y="0" width="$w" height="$h"/></clipPath>""").append('\n')
+
         val patColor = if (dark) SmartDarkColors.invertInk(page.patternColor) else page.patternColor
         val patHex = cssHex(patColor)
         val step = page.patternSpacing.coerceAtLeast(8f)
-        val bgPatternId = if (!page.isCover) buildBgPatternDef(defs, page.template, step, patHex) else null
+        val bgPatternId = if (!page.isCover) buildBgPatternDef(defs, "${idPrefix}bg-pattern", page.template, step, patHex) else null
 
-        // Collect unique Study Tape patterns & Eraser <mask> defs used on this page
         val visibleLayers = page.layers.filter { it.visible }
-        val visibleIds = visibleLayers.map { it.id }.toSet()
         val tapePatternIds = LinkedHashMap<Pair<Int, TapePattern>, String>()
         val strokeMaskMap = HashMap<Pair<String, Int>, String>()
         val maskCache = LinkedHashMap<List<EraserMask>, String>()
@@ -47,7 +146,7 @@ object SvgExporter {
                 if (s.tool == Tool.TAPE && !(s.revealed || doc.allTapeRevealed)) {
                     val key = s.color to s.tapePattern
                     if (key !in tapePatternIds) {
-                        val id = "tape_pat_${tapePatternIds.size}"
+                        val id = "${idPrefix}tape_pat_${tapePatternIds.size}"
                         tapePatternIds[key] = id
                         buildTapePatternDef(defs, id, s.color, s.tapePattern)
                     }
@@ -67,12 +166,14 @@ object SvgExporter {
                     }
                     if (combinedMasks.isNotEmpty()) {
                         val maskId = maskCache.getOrPut(combinedMasks) {
-                            val id = "erase_mask_${maskCache.size}"
+                            val id = "${idPrefix}erase_mask_${maskCache.size}"
                             defs.append("""    <mask id="$id" maskUnits="userSpaceOnUse">""").append('\n')
                             defs.append("""      <rect x="0" y="0" width="$w" height="$h" fill="white"/>""").append('\n')
                             combinedMasks.forEach { ms ->
-                                val md = buildSmoothPathData(ms.points)
-                                defs.append("""      <path d="$md" fill="none" stroke="black" stroke-width="${fmt(ms.width)}" stroke-linecap="round" stroke-linejoin="round"/>""").append('\n')
+                                if (ms.points.isNotEmpty()) {
+                                    val md = buildSmoothPathData(ms.points)
+                                    defs.append("""      <path d="$md" fill="none" stroke="black" stroke-width="${fmt(ms.width)}" stroke-linecap="round" stroke-linejoin="round"/>""").append('\n')
+                                }
                             }
                             defs.append("    </mask>\n")
                             id
@@ -83,70 +184,61 @@ object SvgExporter {
             }
         }
 
-        sb.append("""<?xml version="1.0" encoding="UTF-8"?>""").append('\n')
-        sb.append("""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 $w $h" width="$w" height="$h">""").append('\n')
-        if (defs.isNotEmpty()) {
-            sb.append("  <defs>\n").append(defs).append("  </defs>\n")
-        }
-
-        // ---- Unified single Background group ----
-        sb.append("""  <g id="background">""").append('\n')
+        val bgGroupId = if (idPrefix.isEmpty()) "background" else "${idPrefix}background"
+        body.append("""  <g id="$bgGroupId" clip-path="url(#$clipId)">""").append('\n')
         if (page.isCover && page.coverStyle != CoverStyle.NONE) {
-            appendCoverBackground(sb, page)
+            appendCoverBackground(body, page)
         } else {
             val paperColor = if (dark) SmartDarkColors.invertPaper(page.paperColor) else page.paperColor
-            sb.append("""    <rect x="0" y="0" width="$w" height="$h" fill="${cssHex(paperColor)}"/>""").append('\n')
-            page.backgroundAsset?.let { asset ->
-                doc.assets[asset]?.let { bytes ->
-                    val b64 = Base64.getEncoder().encodeToString(bytes)
-                    sb.append("""    <image x="0" y="0" width="$w" height="$h" preserveAspectRatio="none" href="data:image/png;base64,$b64"/>""").append('\n')
-                }
+            body.append("""    <rect x="0" y="0" width="$w" height="$h" fill="${cssHex(paperColor)}"/>""").append('\n')
+            val bgBytes = pdfBgBytes ?: page.backgroundAsset?.let { doc.assets[it] }
+            if (bgBytes != null && bgBytes.isNotEmpty()) {
+                val b64 = Base64.getEncoder().encodeToString(bgBytes)
+                val dataUri = "data:image/png;base64,$b64"
+                body.append("""    <image x="0" y="0" width="$w" height="$h" preserveAspectRatio="none" href="$dataUri" xlink:href="$dataUri"/>""").append('\n')
             }
-            appendTemplateBackground(sb, page, bgPatternId, patHex, step)
+            appendTemplateBackground(body, page, bgPatternId, patHex, step)
         }
-        sb.append("  </g>\n")
+        body.append("  </g>\n")
 
-        // ---- Per-layer content groups ----
+        var gradCounter = 0
         visibleLayers.forEach { layer ->
-            val lid = xmlEscape(layer.id)
-            sb.append("""  <g id="$lid" data-name="${xmlEscape(layer.name)}">""").append('\n')
+            val lid = xmlEscape("$idPrefix${layer.id}")
+            body.append("""  <g id="$lid" data-name="${xmlEscape(layer.name)}" clip-path="url(#$clipId)">""").append('\n')
             page.objects.filter { it.layerId == layer.id }.forEach { obj ->
-                appendObject(sb, doc, obj, dark)
+                gradCounter = appendObject(body, defs, doc, obj, dark, idPrefix, gradCounter)
             }
             val layerStrokes = page.strokes.filter { it.layerId == layer.id }
             layerStrokes.forEachIndexed { idx, stroke ->
                 if (stroke.tool != Tool.ERASER) {
                     val maskId = strokeMaskMap[layer.id to idx]
-                    appendStroke(sb, stroke, dark, doc.allTapeRevealed, highlighterBlendMode, tapePatternIds, maskId)
+                    appendStroke(body, stroke, dark, doc.allTapeRevealed, highlighterBlendMode, tapePatternIds, maskId)
                 }
             }
-            sb.append("  </g>\n")
+            body.append("  </g>\n")
         }
-
-        sb.append("</svg>\n")
-        return sb.toString()
     }
 
-    private fun buildBgPatternDef(defs: StringBuilder, template: PageTemplate, step: Float, patHex: String): String? {
+    private fun buildBgPatternDef(defs: StringBuilder, id: String, template: PageTemplate, step: Float, patHex: String): String? {
         val s = fmt(step)
         return when (template) {
             PageTemplate.DOTS -> {
-                defs.append("""    <pattern id="bg-pattern" width="$s" height="$s" patternUnits="userSpaceOnUse">""").append('\n')
+                defs.append("""    <pattern id="$id" width="$s" height="$s" patternUnits="userSpaceOnUse">""").append('\n')
                 defs.append("""      <circle cx="${fmt(step * 0.5f)}" cy="${fmt(step * 0.5f)}" r="1.6" fill="$patHex"/>""").append('\n')
                 defs.append("    </pattern>\n")
-                "bg-pattern"
+                id
             }
             PageTemplate.GRID, PageTemplate.CORNELL_GRID -> {
-                defs.append("""    <pattern id="bg-pattern" width="$s" height="$s" patternUnits="userSpaceOnUse">""").append('\n')
+                defs.append("""    <pattern id="$id" width="$s" height="$s" patternUnits="userSpaceOnUse">""").append('\n')
                 defs.append("""      <path d="M $s 0 L 0 0 0 $s" fill="none" stroke="$patHex" stroke-width="1.1"/>""").append('\n')
                 defs.append("    </pattern>\n")
-                "bg-pattern"
+                id
             }
             PageTemplate.RULE, PageTemplate.CORNELL_RULE, PageTemplate.WEEKLY -> {
-                defs.append("""    <pattern id="bg-pattern" width="$s" height="$s" patternUnits="userSpaceOnUse">""").append('\n')
+                defs.append("""    <pattern id="$id" width="$s" height="$s" patternUnits="userSpaceOnUse">""").append('\n')
                 defs.append("""      <line x1="0" y1="$s" x2="$s" y2="$s" stroke="$patHex" stroke-width="1.1"/>""").append('\n')
                 defs.append("    </pattern>\n")
-                "bg-pattern"
+                id
             }
             PageTemplate.PLAIN, PageTemplate.STAFF -> null
         }
@@ -228,25 +320,44 @@ object SvgExporter {
         defs.append("    </pattern>\n")
     }
 
-    private fun appendObject(sb: StringBuilder, doc: NotebookDoc, obj: PageObject, dark: Boolean) {
+    private fun appendObject(
+        sb: StringBuilder,
+        defs: StringBuilder,
+        doc: NotebookDoc,
+        obj: PageObject,
+        dark: Boolean,
+        idPrefix: String,
+        gradCounterIn: Int
+    ): Int {
+        var gradCounter = gradCounterIn
+        if (obj.kind == PageItemKind.IMAGE) {
+            val bytes = obj.assetPath?.let { doc.assets[it] } ?: return gradCounter
+            val ew = obj.effectiveWidth(); val eh = obj.effectiveHeight()
+            val rotated = abs(obj.rotation) > 0.05f
+            if (rotated) {
+                sb.append("""    <g transform="rotate(${fmt(obj.rotation)} ${fmt(obj.x + ew * 0.5f)} ${fmt(obj.y + eh * 0.5f)})">""").append('\n')
+            }
+            val b64 = Base64.getEncoder().encodeToString(bytes)
+            val dataUri = "data:image/png;base64,$b64"
+            sb.append("""    <image x="${fmt(obj.x)}" y="${fmt(obj.y)}" width="${fmt(ew)}" height="${fmt(eh)}" preserveAspectRatio="none" href="$dataUri" xlink:href="$dataUri"/>""").append('\n')
+            if (rotated) sb.append("    </g>\n")
+            return gradCounter
+        }
+
         val ew = obj.effectiveWidth()
         val eh = obj.effectiveHeight()
-        val rotated = kotlin.math.abs(obj.rotation) > 0.05f
+        val rotated = abs(obj.rotation) > 0.05f
         if (rotated) {
             val cx = fmt(obj.x + ew * 0.5f)
             val cy = fmt(obj.y + eh * 0.5f)
             sb.append("""    <g transform="rotate(${fmt(obj.rotation)} $cx $cy)">""").append('\n')
         }
         when (obj.kind) {
-            PageItemKind.IMAGE -> {
-                val bytes = obj.assetPath?.let { doc.assets[it] } ?: return
-                val b64 = Base64.getEncoder().encodeToString(bytes)
-                sb.append("""    <image x="${fmt(obj.x)}" y="${fmt(obj.y)}" width="${fmt(ew)}" height="${fmt(eh)}" preserveAspectRatio="none" href="data:image/png;base64,$b64"/>""").append('\n')
-            }
+            PageItemKind.IMAGE -> Unit
             PageItemKind.TEXT -> {
                 val c = if (dark && obj.bgColor == 0) SmartDarkColors.invertInk(obj.color) else obj.color
                 if (obj.bgColor != 0) {
-                    sb.append("""    <rect x="${fmt(obj.x)}" y="${fmt(obj.y)}" width="${fmt(ew)}" height="${fmt(eh)}" rx="10" fill="${cssHex(obj.bgColor)}"/>""").append('\n')
+                    sb.append("""    <rect x="${fmt(obj.x)}" y="${fmt(obj.y)}" width="${fmt(ew)}" height="${fmt(eh)}" rx="10" fill="${cssHex(obj.bgColor)}" fill-opacity="${fmt(alphaFrac(obj.bgColor))}"/>""").append('\n')
                 }
                 appendSvgText(sb, obj.text, obj.x + 4f, obj.y + obj.fontSize, obj.fontSize, c, obj.bold, obj.italic, obj.underline, obj.strikethrough)
             }
@@ -256,12 +367,12 @@ object SvgExporter {
                     val tip = (eh * 0.42f).coerceAtMost(ew * 0.32f)
                     val x0 = obj.x; val y0 = obj.y; val x1 = x0 + ew; val y1 = y0 + eh; val midY = (y0 + y1) * 0.5f
                     val pts = "${fmt(x0)},${fmt(y0)} ${fmt(x1 - tip)},${fmt(y0)} ${fmt(x1)},${fmt(midY)} ${fmt(x1 - tip)},${fmt(y1)} ${fmt(x0)},${fmt(y1)}"
-                    sb.append("""    <polygon points="$pts" fill="${cssHex(bg)}" stroke="#66000000" stroke-width="1.6"/>""").append('\n')
+                    sb.append("""    <polygon points="$pts" fill="${cssHex(bg)}" stroke="#000000" stroke-opacity="0.38" stroke-width="1.6"/>""").append('\n')
                     if (!obj.collapsed && obj.text.isNotBlank()) {
                         appendSvgText(sb, obj.text, x0 + 14f, y0 + obj.fontSize + 8f, obj.fontSize.coerceAtLeast(14f), obj.color, obj.bold, obj.italic, obj.underline, obj.strikethrough)
                     }
                 } else {
-                    sb.append("""    <rect x="${fmt(obj.x)}" y="${fmt(obj.y)}" width="${fmt(ew)}" height="${fmt(eh)}" rx="12" fill="${cssHex(bg)}" stroke="#55000000" stroke-width="1.5"/>""").append('\n')
+                    sb.append("""    <rect x="${fmt(obj.x)}" y="${fmt(obj.y)}" width="${fmt(ew)}" height="${fmt(eh)}" rx="12" fill="${cssHex(bg)}" stroke="#000000" stroke-opacity="0.32" stroke-width="1.5"/>""").append('\n')
                     if (!obj.collapsed && obj.text.isNotBlank()) {
                         appendSvgText(sb, obj.text, obj.x + 14f, obj.y + 34f + obj.fontSize, obj.fontSize.coerceAtLeast(14f), obj.color, obj.bold, obj.italic, obj.underline, obj.strikethrough)
                     }
@@ -277,18 +388,104 @@ object SvgExporter {
                 sb.append("""    <rect x="${fmt(obj.x)}" y="${fmt(obj.y)}" width="${fmt(ew)}" height="${fmt(eh)}" rx="16" fill="${cssHex(c)}" fill-opacity="0.18" stroke="${cssHex(c)}" stroke-width="2"/>""").append('\n')
             }
             PageItemKind.SHAPE -> {
-                val fill = if (obj.fillColor != 0) cssHex(obj.fillColor) else "none"
-                val stroke = if (obj.strokeWidth > 0.2f) cssHex(if (dark) SmartDarkColors.invertInk(obj.color) else obj.color) else "none"
-                val sw = fmt(obj.strokeWidth)
-                when ((obj.shapeType ?: "rectangle").lowercase()) {
-                    "circle", "ellipse" -> sb.append("""    <ellipse cx="${fmt(obj.x + ew * 0.5f)}" cy="${fmt(obj.y + eh * 0.5f)}" rx="${fmt(ew * 0.5f)}" ry="${fmt(eh * 0.5f)}" fill="$fill" stroke="$stroke" stroke-width="$sw"/>""").append('\n')
-                    "rounded_rect" -> sb.append("""    <rect x="${fmt(obj.x)}" y="${fmt(obj.y)}" width="${fmt(ew)}" height="${fmt(eh)}" rx="16" fill="$fill" stroke="$stroke" stroke-width="$sw"/>""").append('\n')
-                    else -> sb.append("""    <rect x="${fmt(obj.x)}" y="${fmt(obj.y)}" width="${fmt(ew)}" height="${fmt(eh)}" fill="$fill" stroke="$stroke" stroke-width="$sw"/>""").append('\n')
+                val fillAttr: String
+                val fillOpacityAttr: String
+                if (obj.gradientEndColor != 0) {
+                    val gid = "${idPrefix}grad_${gradCounter++}"
+                    val startC = if (obj.fillColor != 0) obj.fillColor else obj.color
+                    appendLinearGradDef(defs, gid, obj.fillGradientAngle, startC, obj.gradientEndColor)
+                    fillAttr = "url(#$gid)"
+                    fillOpacityAttr = ""
+                } else if (obj.fillColor != 0) {
+                    fillAttr = cssHex(obj.fillColor)
+                    fillOpacityAttr = """ fill-opacity="${fmt(alphaFrac(obj.fillColor))}""""
+                } else {
+                    fillAttr = "none"
+                    fillOpacityAttr = ""
                 }
+
+                val strokeAttr: String
+                if (obj.strokeWidth > 0.2f) {
+                    val startB = if (dark) SmartDarkColors.invertInk(obj.color) else obj.color
+                    if (obj.borderGradientEndColor != 0) {
+                        val bgid = "${idPrefix}grad_${gradCounter++}"
+                        val endB = if (dark) SmartDarkColors.invertInk(obj.borderGradientEndColor) else obj.borderGradientEndColor
+                        appendLinearGradDef(defs, bgid, obj.borderGradientAngle, startB, endB)
+                        strokeAttr = "url(#$bgid)"
+                    } else {
+                        strokeAttr = cssHex(startB)
+                    }
+                } else {
+                    strokeAttr = "none"
+                }
+
+                val d = buildShapeSvgPath(obj.shapeType ?: "rectangle", obj.x, obj.y, ew, eh)
+                sb.append("""    <path d="$d" fill="$fillAttr"$fillOpacityAttr stroke="$strokeAttr" stroke-width="${fmt(obj.strokeWidth)}" stroke-linejoin="round" stroke-linecap="round"/>""").append('\n')
             }
         }
         if (rotated) {
             sb.append("    </g>\n")
+        }
+        return gradCounter
+    }
+
+    private fun appendLinearGradDef(defs: StringBuilder, id: String, angleDeg: Float, startColor: Int, endColor: Int) {
+        val rad = Math.toRadians(angleDeg.toDouble())
+        val dx = cos(rad).toFloat() * 0.5f
+        val dy = sin(rad).toFloat() * 0.5f
+        val x1 = (0.5f - dx).coerceIn(0f, 1f) * 100f
+        val y1 = (0.5f - dy).coerceIn(0f, 1f) * 100f
+        val x2 = (0.5f + dx).coerceIn(0f, 1f) * 100f
+        val y2 = (0.5f + dy).coerceIn(0f, 1f) * 100f
+        defs.append("""    <linearGradient id="$id" x1="${fmt(x1)}%" y1="${fmt(y1)}%" x2="${fmt(x2)}%" y2="${fmt(y2)}%">""").append('\n')
+        defs.append("""      <stop offset="0%" stop-color="${cssHex(startColor)}" stop-opacity="${fmt(alphaFrac(startColor))}"/>""").append('\n')
+        defs.append("""      <stop offset="100%" stop-color="${cssHex(endColor)}" stop-opacity="${fmt(alphaFrac(endColor))}"/>""").append('\n')
+        defs.append("    </linearGradient>\n")
+    }
+
+    private fun buildShapeSvgPath(type: String, x: Float, y: Float, w: Float, h: Float): String {
+        val cx = x + w * 0.5f; val cy = y + h * 0.5f
+        val rx = w * 0.5f; val ry = h * 0.5f
+        val x2 = x + w; val y2 = y + h
+        return when (type.lowercase()) {
+            "circle" -> {
+                val r = minOf(rx, ry)
+                "M ${fmt(cx - r)} ${fmt(cy)} A ${fmt(r)} ${fmt(r)} 0 1 0 ${fmt(cx + r)} ${fmt(cy)} A ${fmt(r)} ${fmt(r)} 0 1 0 ${fmt(cx - r)} ${fmt(cy)} Z"
+            }
+            "ellipse" -> "M ${fmt(x)} ${fmt(cy)} A ${fmt(rx)} ${fmt(ry)} 0 1 0 ${fmt(x2)} ${fmt(cy)} A ${fmt(rx)} ${fmt(ry)} 0 1 0 ${fmt(x)} ${fmt(cy)} Z"
+            "rounded_rect" -> {
+                val r = (minOf(w, h) * 0.18f).coerceIn(8f, 44f)
+                "M ${fmt(x + r)} ${fmt(y)} H ${fmt(x2 - r)} Q ${fmt(x2)} ${fmt(y)} ${fmt(x2)} ${fmt(y + r)} V ${fmt(y2 - r)} Q ${fmt(x2)} ${fmt(y2)} ${fmt(x2 - r)} ${fmt(y2)} H ${fmt(x + r)} Q ${fmt(x)} ${fmt(y2)} ${fmt(x)} ${fmt(y2 - r)} V ${fmt(y + r)} Q ${fmt(x)} ${fmt(y)} ${fmt(x + r)} ${fmt(y)} Z"
+            }
+            "triangle" -> "M ${fmt(cx)} ${fmt(y)} L ${fmt(x2)} ${fmt(y2)} L ${fmt(x)} ${fmt(y2)} Z"
+            "diamond" -> "M ${fmt(cx)} ${fmt(y)} L ${fmt(x2)} ${fmt(cy)} L ${fmt(cx)} ${fmt(y2)} L ${fmt(x)} ${fmt(cy)} Z"
+            "pentagon", "hexagon" -> {
+                val sides = if (type.lowercase() == "pentagon") 5 else 6
+                buildString {
+                    for (i in 0 until sides) {
+                        val a = -PI / 2.0 + i * (2.0 * PI / sides)
+                        val px = cx + (rx * cos(a)).toFloat()
+                        val py = cy + (ry * sin(a)).toFloat()
+                        append(if (i == 0) "M " else " L ").append(fmt(px)).append(' ').append(fmt(py))
+                    }
+                    append(" Z")
+                }
+            }
+            "star" -> buildString {
+                for (i in 0 until 10) {
+                    val a = -PI / 2.0 + i * (PI / 5.0)
+                    val f = if (i % 2 == 0) 1f else 0.40f
+                    val px = cx + (rx * f * cos(a)).toFloat()
+                    val py = cy + (ry * f * sin(a)).toFloat()
+                    append(if (i == 0) "M " else " L ").append(fmt(px)).append(' ').append(fmt(py))
+                }
+                append(" Z")
+            }
+            "arrow" -> {
+                val st = cy - ry * 0.35f; val sb = cy + ry * 0.35f; val hx = x + w * 0.62f
+                "M ${fmt(x)} ${fmt(st)} L ${fmt(hx)} ${fmt(st)} L ${fmt(hx)} ${fmt(y)} L ${fmt(x2)} ${fmt(cy)} L ${fmt(hx)} ${fmt(y2)} L ${fmt(hx)} ${fmt(sb)} L ${fmt(x)} ${fmt(sb)} Z"
+            }
+            else -> "M ${fmt(x)} ${fmt(y)} H ${fmt(x2)} V ${fmt(y2)} H ${fmt(x)} Z"
         }
     }
 
@@ -376,9 +573,9 @@ object SvgExporter {
             val tl = stroke.points[0]; val tr = stroke.points[1]; val bl = stroke.points[3]
             val rw = hypot(tr.x - tl.x, tr.y - tl.y).coerceAtLeast(12f)
             val rh = hypot(bl.x - tl.x, bl.y - tl.y).coerceAtLeast(12f)
-            val deg = Math.toDegrees(kotlin.math.atan2((tr.y - tl.y).toDouble(), (tr.x - tl.x).toDouble())).toFloat()
+            val deg = Math.toDegrees(atan2((tr.y - tl.y).toDouble(), (tr.x - tl.x).toDouble())).toFloat()
             val rx = if (stroke.roundCap) (minOf(rw, rh) * 0.16f).coerceIn(6f, 18f) else 0f
-            val xform = if (kotlin.math.abs(deg) > 0.05f) """ transform="translate(${fmt(tl.x)} ${fmt(tl.y)}) rotate(${fmt(deg)})"""" else """ transform="translate(${fmt(tl.x)} ${fmt(tl.y)})""""
+            val xform = if (abs(deg) > 0.05f) """ transform="translate(${fmt(tl.x)} ${fmt(tl.y)}) rotate(${fmt(deg)})"""" else """ transform="translate(${fmt(tl.x)} ${fmt(tl.y)})""""
             if (revealed) {
                 sb.append("""    <rect x="0" y="0" width="${fmt(rw)}" height="${fmt(rh)}" rx="${fmt(rx)}" fill="${cssHex(effectiveColor)}" fill-opacity="0.18" stroke="${cssHex(effectiveColor)}" stroke-width="2.4" stroke-dasharray="10 8"$xform$maskAttr/>""").append('\n')
             } else {
@@ -437,6 +634,8 @@ object SvgExporter {
         }
         return sb.toString()
     }
+
+    private fun alphaFrac(argb: Int): Float = (((argb ushr 24) and 0xFF) / 255f).coerceIn(0f, 1f)
 
     private fun cssHex(argb: Int): String = String.format(Locale.US, "#%06X", argb and 0xFFFFFF)
 

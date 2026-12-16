@@ -133,10 +133,36 @@ object DocumentExporter {
         pageIndex: Int,
         highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL
     ) {
-        val svgText = SvgExporter.exportPage(doc, pageIndex, highlighterBlendMode)
+        val svgText = SvgExporter.exportPage(doc, pageIndex, highlighterBlendMode) { idx ->
+            renderPdfPagePngForSvg(context, doc, idx)
+        }
         context.contentResolver.openOutputStream(uri)?.use { out ->
             out.write(svgText.toByteArray(Charsets.UTF_8))
         } ?: throw IllegalStateException("Cannot open output stream")
+    }
+
+    fun exportNotebookSvg(
+        context: Context,
+        uri: Uri,
+        doc: NotebookDoc,
+        highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL
+    ) {
+        val svgText = SvgExporter.exportDocument(doc, highlighterBlendMode) { idx ->
+            renderPdfPagePngForSvg(context, doc, idx)
+        }
+        context.contentResolver.openOutputStream(uri)?.use { out ->
+            out.write(svgText.toByteArray(Charsets.UTF_8))
+        } ?: throw IllegalStateException("Cannot open output stream")
+    }
+
+    private fun renderPdfPagePngForSvg(context: Context, doc: NotebookDoc, pageIndex: Int): ByteArray? {
+        val page = doc.pages.getOrNull(pageIndex) ?: return null
+        val path = page.pdfAssetPath ?: return null
+        val pIdx = page.pdfPageIndex ?: return null
+        val bmp = PdfPageRenderCache.renderSync(context, path, doc.assets, pIdx, 1400) ?: return null
+        val buf = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.PNG, 90, buf)
+        return buf.toByteArray()
     }
 
     fun exportOnote(context: Context, uri: Uri, doc: NotebookDoc) {

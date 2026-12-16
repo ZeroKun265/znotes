@@ -72,7 +72,7 @@ class FolderTreePanel(
             addView(buildFavoritesHeader())
             addView(buildUnfiledHeader())
             addView(TextView(context).apply {
-                text = "Folders"
+                text = context.getString(R.string.folders)
                 textSize = 12f
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
                 setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurfaceVariant, Color.GRAY))
@@ -105,22 +105,25 @@ class FolderTreePanel(
         inFavoritesMode = inFavorites
         library.folderPath(currentFolderId).dropLast(1).forEach { expandedIds.add(it.id) }
         val activeBg = UiUtils.themeColor(context, MaterialR.attr.colorPrimaryContainer, Color.LTGRAY)
+        val favTitle = context.getString(R.string.favorites)
         val favCount = library.favoriteNotes().size
-        favLabel.text = if (favCount > 0) "Favorites ($favCount)" else "Favorites"
+        favLabel.text = if (favCount > 0) "$favTitle ($favCount)" else favTitle
         favRow.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = UiUtils.dpF(context, 10f)
             setColor(if (inFavorites) activeBg else Color.TRANSPARENT)
         }
+        val unfiledTitle = context.getString(R.string.unfiled)
         val unfiledCount = library.notesIn(null).size
-        unfiledLabel.text = if (unfiledCount > 0) "Unfiled ($unfiledCount)" else "Unfiled"
+        unfiledLabel.text = if (unfiledCount > 0) "$unfiledTitle ($unfiledCount)" else unfiledTitle
         unfiledRow.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = UiUtils.dpF(context, 10f)
             setColor(if (inUnfiled) activeBg else Color.TRANSPARENT)
         }
+        val trashTitle = context.getString(R.string.trash)
         val count = library.trashCount()
-        trashLabel.text = if (count > 0) "Trash ($count)" else "Trash"
+        trashLabel.text = if (count > 0) "$trashTitle ($count)" else trashTitle
         trashRow.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = UiUtils.dpF(context, 10f)

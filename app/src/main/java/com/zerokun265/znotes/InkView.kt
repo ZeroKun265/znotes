@@ -67,6 +67,27 @@ class InkView(context: Context) : View(context) {
             }
             invalidate()
         }
+    /**
+     * When true (inactive pane in split-screen), this canvas only allows panning & zooming.
+     * A clean short tap (finger or stylus) fires [onTapInPanOnlyMode] to promote this pane to active.
+     */
+    var panOnlyMode: Boolean = false
+        set(value) {
+            field = value
+            if (value) {
+                clearObjectSelection()
+                clearLassoSelection()
+                cancelStroke()
+                cancelFingerLongPress()
+            }
+            invalidate()
+        }
+    var onTapInPanOnlyMode: (() -> Unit)? = null
+    private var panOnlyDownX = 0f
+    private var panOnlyDownY = 0f
+    private var panOnlyDownMs = 0L
+    private var panOnlyMoved = false
+    private var panOnlyMultiTouch = false
 
     var onDocChanged: (() -> Unit)? = null
     var onHistoryChanged: (() -> Unit)? = null
@@ -298,6 +319,11 @@ class InkView(context: Context) : View(context) {
         }
     })
 
+    init {
+        isFocusable = true
+        isFocusableInTouchMode = true
+    }
+
     fun activePreset(): ToolPreset = currentPreset
 
     fun applyPreset(preset: ToolPreset) {
@@ -518,6 +544,22 @@ class InkView(context: Context) : View(context) {
     fun currentPageIndex(): Int =
         if (width == 0) 0 else model.pageAtCenter((width * 0.5f - viewport.panX) / viewport.zoom, (height * 0.5f - viewport.panY) / viewport.zoom)
 
+    /** Returns `(pageIdx, pageX, pageY)` corresponding to the exact center of the current screen viewport. */
+    fun viewportCenterOnPage(): Triple<Int, Float, Float> {
+        val pages = model.pages()
+        if (pages.isEmpty() || width <= 0 || height <= 0) return Triple(0, 300f, 300f)
+        val wx = (width * 0.5f - viewport.panX) / viewport.zoom
+        val wy = (height * 0.5f - viewport.panY) / viewport.zoom
+        if (model.doc.kind == NoteKind.WHITEBOARD) {
+            return Triple(0, wx, wy)
+        }
+        val idx = model.pageAtCenter(wx, wy).coerceIn(0, pages.lastIndex)
+        val rect = model.pageLayoutRects()[idx]
+        val px = (wx - rect.left).coerceIn(24f, (rect.width() - 24f).coerceAtLeast(24f))
+        val py = (wy - rect.top).coerceIn(24f, (rect.height() - 24f).coerceAtLeast(24f))
+        return Triple(idx, px, py)
+    }
+
     fun scrollToPage(index: Int) {
         stopFlingLoop()
         val pages = model.pages()
@@ -595,6 +637,9 @@ class InkView(context: Context) : View(context) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             stopFlingLoop()
+        }
+        if (panOnlyMode) {
+            return handlePanOnlyTouch(event)
         }
         if (viewport.rulerVisible && handleRulerTouch(event)) {
             cancelFingerLongPress()
@@ -688,6 +733,65 @@ class InkView(context: Context) : View(context) {
         }
 
         handlePointerTouch(event, 0, activeTool, isStylus = false)
+        return true
+    }
+
+    private fun handlePanOnlyTouch(event: MotionEvent): Boolean {
+        lastTouchPointerCount = event.pointerCount
+        scaleDetector.isQuickScaleEnabled = !zoomLocked
+        if (event.pointerCount >= 2) {
+            panOnlyMultiTouch = true
+            panOnlyMoved = true
+            oneFingerQuickScaling = false
+            scaleDetector.onTouchEvent(event)
+            val panned = viewport.handlePan(event) {
+                onActivePageChanged?.invoke(currentPageIndex())
+                onViewportChanged?.invoke()
+            }
+            if (panned) invalidate()
+            return true
+        }
+        scaleDetector.onTouchEvent(event)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                panOnlyDownX = event.x
+                panOnlyDownY = event.y
+                panOnlyDownMs = SystemClock.uptimeMillis()
+                panOnlyMoved = false
+                panOnlyMultiTouch = false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (hypot(event.x - panOnlyDownX, event.y - panOnlyDownY) > UiUtils.dpF(context, 10f)) {
+                    panOnlyMoved = true
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                val dt = SystemClock.uptimeMillis() - panOnlyDownMs
+                val wasTap = !panOnlyMoved && !panOnlyMultiTouch && !oneFingerQuickScaling && !scaleDetector.isInProgress && dt < 360L
+                viewport.handlePan(event) {
+                    onActivePageChanged?.invoke(currentPageIndex())
+                    onViewportChanged?.invoke()
+                }
+                if (wasTap) {
+                    onTapInPanOnlyMode?.invoke()
+                }
+                oneFingerQuickScaling = false
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                oneFingerQuickScaling = false
+                viewport.resetPan()
+                return true
+            }
+        }
+        if (!oneFingerQuickScaling && !scaleDetector.isInProgress) {
+            val panned = viewport.handlePan(event) {
+                onActivePageChanged?.invoke(currentPageIndex())
+                onViewportChanged?.invoke()
+            }
+            if (panned) invalidate()
+        }
         return true
     }
 

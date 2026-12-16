@@ -125,7 +125,7 @@ class CanvasViewport {
     }
 
     fun zoomAround(scaleFactor: Float, focusX: Float, focusY: Float) {
-        val newZoom = (zoom * scaleFactor).coerceIn(0.18f, 6f)
+        val newZoom = (zoom * scaleFactor).coerceIn(0.18f, 9f)
         val f = newZoom / zoom
         panX = focusX - (focusX - panX) * f
         panY = focusY - (focusY - panY) * f
@@ -836,26 +836,48 @@ class CanvasViewport {
         canvas.drawLine(-halfL, -halfH, halfL, -halfH, rulerBorderPaint)
         canvas.drawLine(-halfL, halfH, halfL, halfH, rulerBorderPaint)
 
-        // Symmetrical graduated ticks radiating outward from center (0) along BOTH edges
-        val step = (if (rulerMetric) 24f * zoom else 38f * zoom).coerceIn(12f, 96f)
-        val maxTicks = (halfL / step).toInt()
+        // Physically calibrated page-scale ruler (A4 width = 1000 page units = 21.0 cm = 8.268 in):
+        // Metric: 1 cm = 47.619 page units (1000 / 21), 1 mm = 4.762 page units
+        // Imperial: 1 inch = 120.952 page units (1000 / 8.2677), 1/8" = 15.119 page units
+        val unitPx = if (rulerMetric) (1000f / 21f) * zoom else (1000f / 8.2677f) * zoom
+        val subDivisions = if (rulerMetric) {
+            when {
+                unitPx >= 48f -> 10 // 1 mm minor ticks, 5 mm medium, 1 cm major
+                unitPx >= 24f -> 5  // 2 mm minor ticks, 1 cm major
+                else -> 2           // 5 mm minor ticks, 1 cm major
+            }
+        } else {
+            when {
+                unitPx >= 96f -> 16 // 1/16" minor ticks
+                unitPx >= 48f -> 8  // 1/8" minor ticks
+                else -> 4           // 1/4" minor ticks
+            }
+        }
+        val step = (unitPx / subDivisions).coerceAtLeast(3.5f)
+        val maxTicks = (halfL / step).toInt().coerceAtMost(900)
         for (t in -maxTicks..maxTicks) {
             val x = t * step
-            val major = t % 5 == 0
-            val tickH = if (major) halfH * 0.42f else halfH * 0.22f
+            val isMajor = t % subDivisions == 0
+            val isHalf = !isMajor && subDivisions >= 4 && t % (subDivisions / 2) == 0
+            val tickH = when {
+                isMajor -> halfH * 0.44f
+                isHalf -> halfH * 0.30f
+                else -> halfH * 0.17f
+            }
             canvas.drawLine(x, -halfH, x, -halfH + tickH, rulerTickPaint)
             canvas.drawLine(x, halfH, x, halfH - tickH * 0.8f, rulerTickPaint)
-            if (major && abs(x) > 155f) {
-                val unitNum = abs(t / 5)
-                val label = if (rulerMetric) "$unitNum" else "$unitNum\""
+            if (isMajor && abs(x) > 155f) {
+                val unitNum = abs(t / subDivisions)
+                val label = if (rulerMetric) "${unitNum}cm" else "$unitNum\""
                 rulerTickPaint.textAlign = Paint.Align.CENTER
                 canvas.drawText(label, x, -halfH + tickH + 22f, rulerTickPaint)
             }
         }
 
-        // Center degree pill badge
-        val degText = "${rulerAngleDeg.roundToInt()}°"
-        val badgeRect = RectF(-46f, -20f, 46f, 20f)
+        // Center degree + unit pill badge
+        val unitTag = if (rulerMetric) "cm" else "in"
+        val degText = "${rulerAngleDeg.roundToInt()}° · $unitTag"
+        val badgeRect = RectF(-62f, -20f, 62f, 20f)
         canvas.drawRoundRect(badgeRect, 20f, 20f, rulerAccentPaint)
         rulerTickPaint.textAlign = Paint.Align.CENTER
         canvas.drawText(degText, 0f, 8f, rulerTickPaint)

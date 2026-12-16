@@ -28,10 +28,11 @@ import kotlin.math.roundToInt
  */
 class InlineTextEditorOverlay(
     private val context: Context,
-    private val ink: InkView,
+    private val inkProvider: () -> InkView,
     private val onCommit: (pageIdx: Int, obj: PageObject, isNew: Boolean) -> Unit,
     private val onDelete: (pageIdx: Int, objId: String, isNew: Boolean) -> Unit
 ) {
+    private val ink: InkView get() = inkProvider()
     private var activePageIdx: Int = -1
     private var workingObj: PageObject? = null
     private var isNewObj: Boolean = false
@@ -139,20 +140,27 @@ class InlineTextEditorOverlay(
     fun reposition() {
         val obj = workingObj ?: return
         if (activePageIdx < 0) return
-        val screenRect = ink.pageObjectToScreenRect(activePageIdx, obj)
+        val targetInk = ink
+        val screenRect = targetInk.pageObjectToScreenRect(activePageIdx, obj)
+        val inkLoc = IntArray(2)
+        val contLoc = IntArray(2)
+        targetInk.getLocationInWindow(inkLoc)
+        container.getLocationInWindow(contLoc)
+        val offX = (inkLoc[0] - contLoc[0]).toFloat()
+        val offY = (inkLoc[1] - contLoc[1]).toFloat()
         val minW = UiUtils.dp(context, 120)
         val minH = UiUtils.dp(context, 46)
         val w = screenRect.width().roundToInt().coerceAtLeast(minW)
         val h = screenRect.height().roundToInt().coerceAtLeast(minH)
-        val maxX = (ink.width - w).coerceAtLeast(0)
-        val maxY = (ink.height - h - UiUtils.dp(context, 56)).coerceAtLeast(0)
+        val maxX = (container.width - w).coerceAtLeast(0)
+        val maxY = (container.height - h - UiUtils.dp(context, 56)).coerceAtLeast(0)
         val lp = FrameLayout.LayoutParams(w, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
-            leftMargin = screenRect.left.roundToInt().coerceIn(0, maxX)
-            topMargin = screenRect.top.roundToInt().coerceIn(0, maxY)
+            leftMargin = (screenRect.left + offX).roundToInt().coerceIn(0, maxX)
+            topMargin = (screenRect.top + offY).roundToInt().coerceIn(0, maxY)
         }
         editText.minimumHeight = h
         editText.layoutParams = lp
-        editText.setTextSize(TypedValue.COMPLEX_UNIT_PX, (obj.fontSize * ink.currentZoom()).coerceIn(18f, 180f))
+        editText.setTextSize(TypedValue.COMPLEX_UNIT_PX, (obj.fontSize * targetInk.currentZoom()).coerceIn(18f, 180f))
     }
 
     fun commitAndClose() {

@@ -10,7 +10,7 @@ app/src/main/java/com/zerokun265/znotes/CanvasViewport.kt: simultaneous 2-finger
 app/src/main/java/com/zerokun265/znotes/ColorPickerDialog.kt: global-palette-first + HSV/RGB custom color picker dialog
 app/src/main/java/com/zerokun265/znotes/CoverPickerDialog.kt: visual 3-column miniature book cover selector dialog
 app/src/main/java/com/zerokun265/znotes/DocumentBitmapRenderer.kt: renders extracted PPTX/DOCX/EPUB pages to PNG assets
-app/src/main/java/com/zerokun265/znotes/DocumentExporter.kt: exports notebooks/whiteboards to PDF, PNG, or .onote
+app/src/main/java/com/zerokun265/znotes/DocumentExporter.kt: exports notebooks/whiteboards to PDF, PNG, single-page SVG, multi-page notebook SVG, or .onote
 app/src/main/java/com/zerokun265/znotes/DocumentImporter.kt: streaming sidecar PDF, EPUB, image, SVG, and FreeNotes archive importer
 app/src/main/java/com/zerokun265/znotes/EditorActions.kt: page manager, outlines, bookmarks, templates, and basic info
 app/src/main/java/com/zerokun265/znotes/EditorActivity.kt: compact multi-tab/split-screen editor with object/lasso pills, layers, audio, timer, video
@@ -30,6 +30,7 @@ app/src/main/java/com/zerokun265/znotes/LayerSheet.kt: page layer manager bottom
 app/src/main/java/com/zerokun265/znotes/LibraryStore.kt: synchronized load/save for library.json and .onote via temp+rename
 app/src/main/java/com/zerokun265/znotes/MergeNotesDialog.kt: drag-to-reorder merge dialog with name and destination folder picker
 app/src/main/java/com/zerokun265/znotes/NewMenuBottomSheet.kt: Material 3 bottom sheet for creating and importing items
+app/src/main/java/com/zerokun265/znotes/NoteBrowserPickerDialog.kt: folder-tree & search file browser dialog for split-screen and new tab selection
 app/src/main/java/com/zerokun265/znotes/NoteSecurityHelper.kt: SHA-256 PIN lock and manual history version snapshots
 app/src/main/java/com/zerokun265/znotes/NotebookDialogs.kt: dialogs for creating/editing notebooks, whiteboards, folders, and moves
 app/src/main/java/com/zerokun265/znotes/PageManagerSheet.kt: 4-tab page browser (Thumbnails, Bookmarks, Notes, Outlines)

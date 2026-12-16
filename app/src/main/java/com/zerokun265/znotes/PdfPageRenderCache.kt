@@ -155,8 +155,8 @@ object PdfPageRenderCache {
 
         val keyPrefix = resolveKey(context, assetPath, assets) ?: return null
         val pageKey = "$keyPrefix:$pageIndex"
-        // Coarse 0.5x zoom buckets prevent unnecessary re-renders during minor pinch adjustments
-        val zoomBucket = (zoom * 2f).roundToInt().coerceIn(3, 14)
+        // Coarse 0.5x zoom buckets prevent unnecessary re-renders during minor pinch adjustments (supports up to 900% zoom!)
+        val zoomBucket = (zoom * 2f).roundToInt().coerceIn(3, 20)
 
         val existing = detailCache.get(pageKey)
         val coversVisible = existing != null && !existing.bitmap.isRecycled &&

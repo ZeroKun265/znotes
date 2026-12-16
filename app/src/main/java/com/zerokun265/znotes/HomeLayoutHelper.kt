@@ -136,7 +136,7 @@ class HomeLayoutHelper(
 
         fab = FloatingActionButton(context).apply {
             setImageResource(R.drawable.ic_add)
-            contentDescription = "Create or Import"
+            contentDescription = context.getString(R.string.desc_create_or_import)
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
                 gravity = Gravity.BOTTOM or Gravity.END
                 setMargins(UiUtils.dp(context, 20), 0, UiUtils.dp(context, 20), UiUtils.dp(context, 24))
@@ -160,7 +160,7 @@ class HomeLayoutHelper(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(UiUtils.dp(context, 8), UiUtils.dp(context, 2), UiUtils.dp(context, 8), UiUtils.dp(context, 6))
         }
-        treeToggleBtn = iconButton(R.drawable.ic_sidebar, "Toggle folder tree") { onToggleTree() }
+        treeToggleBtn = iconButton(R.drawable.ic_sidebar, context.getString(R.string.desc_toggle_folder_tree)) { onToggleTree() }
         strip.addView(treeToggleBtn)
 
         breadcrumbRow = LinearLayout(context).apply {
@@ -178,7 +178,7 @@ class HomeLayoutHelper(
         strip.addView(breadcrumbScroll)
 
         tagFilterChip = Chip(context).apply {
-            text = "Tags ▾"
+            text = "${context.getString(R.string.tags)} ▾"
             isClickable = true
             setEnsureMinTouchTargetSize(false)
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
@@ -188,8 +188,8 @@ class HomeLayoutHelper(
         }
         strip.addView(tagFilterChip)
 
-        viewStyleBtn = iconButton(R.drawable.ic_list_view, "Switch Grid/List") { onToggleViewStyle() }
-        sortBtn = iconButton(R.drawable.ic_sort, "Sort options") { onOpenSortMenu(it) }
+        viewStyleBtn = iconButton(R.drawable.ic_list_view, context.getString(R.string.desc_switch_grid_list)) { onToggleViewStyle() }
+        sortBtn = iconButton(R.drawable.ic_sort, context.getString(R.string.desc_sort_options)) { onOpenSortMenu(it) }
         strip.addView(viewStyleBtn)
         strip.addView(sortBtn)
         return strip
@@ -223,14 +223,14 @@ class HomeLayoutHelper(
             layoutParams = LinearLayout.LayoutParams(0, UiUtils.dp(context, 42), 1f)
             setOnClickListener { onClick() }
         }
-        restoreBtn = batchIcon(R.drawable.ic_restore, "Restore selected", onRestore)
+        restoreBtn = batchIcon(R.drawable.ic_restore, context.getString(R.string.desc_restore_selected), onRestore)
         bar.addView(restoreBtn)
-        bar.addView(batchIcon(R.drawable.ic_delete, "Delete", onDelete))
-        duplicateBtn = batchIcon(R.drawable.ic_copy, "Duplicate", onDuplicate)
-        moveBtn = batchIcon(R.drawable.ic_move, "Move", onMove)
-        tagBtn = batchIcon(R.drawable.ic_tag, "Tags", onTag)
-        exportBtn = batchIcon(R.drawable.ic_export, "Export", onExport)
-        mergeBtn = batchIcon(R.drawable.ic_merge, "Merge", onMerge)
+        bar.addView(batchIcon(R.drawable.ic_delete, context.getString(R.string.action_delete), onDelete))
+        duplicateBtn = batchIcon(R.drawable.ic_copy, context.getString(R.string.action_duplicate), onDuplicate)
+        moveBtn = batchIcon(R.drawable.ic_move, context.getString(R.string.action_move), onMove)
+        tagBtn = batchIcon(R.drawable.ic_tag, context.getString(R.string.tags), onTag)
+        exportBtn = batchIcon(R.drawable.ic_export, context.getString(R.string.action_export), onExport)
+        mergeBtn = batchIcon(R.drawable.ic_merge, context.getString(R.string.action_merge), onMerge)
         bar.addView(duplicateBtn)
         bar.addView(moveBtn)
         bar.addView(tagBtn)
@@ -255,7 +255,8 @@ class HomeLayoutHelper(
         viewStyleBtn.setImageDrawable(
             ContextCompat.getDrawable(context, if (style == LibraryViewStyle.GRID) R.drawable.ic_list_view else R.drawable.ic_grid_view)
         )
-        tagFilterChip.text = if (selectedTagCount > 0) "Tags ($selectedTagCount) ▾" else "Tags ▾"
+        val tagsWord = context.getString(R.string.tags)
+        tagFilterChip.text = if (selectedTagCount > 0) "$tagsWord ($selectedTagCount) ▾" else "$tagsWord ▾"
     }
 
     fun renderBreadcrumbs(
@@ -268,15 +269,15 @@ class HomeLayoutHelper(
     ) {
         breadcrumbRow.removeAllViews()
         if (inTrash) {
-            breadcrumbRow.addView(crumbChip("Trash Bin") {})
+            breadcrumbRow.addView(crumbChip(context.getString(R.string.trash_bin)) {})
             return
         }
         if (inFavorites) {
-            breadcrumbRow.addView(crumbChip("★ Favorites") {})
+            breadcrumbRow.addView(crumbChip("★ ${context.getString(R.string.favorites)}") {})
             return
         }
         if (inUnfiled) {
-            breadcrumbRow.addView(crumbChip("Unfiled") {})
+            breadcrumbRow.addView(crumbChip(context.getString(R.string.unfiled)) {})
             return
         }
         breadcrumbRow.addView(crumbChip(context.getString(R.string.all_notes), onJumpRoot))

@@ -265,9 +265,9 @@ class HomeActivity : AppCompatActivity() {
         adapter.tagsById = library.tags.associateBy { it.id }
         adapter.submit(all)
         ui.emptyView.text = when {
-            inTrashMode -> "Trash bin is empty."
-            inFavoritesMode -> "No favorite notes yet. Tap ⋮ on a note to star it."
-            inUnfiledMode -> "No unfiled notes."
+            inTrashMode -> getString(R.string.empty_trash_hint)
+            inFavoritesMode -> getString(R.string.empty_favorites_hint)
+            inUnfiledMode -> getString(R.string.empty_unfiled_hint)
             else -> getString(R.string.empty_folder_hint)
         }
         ui.emptyView.visibility = if (all.isEmpty()) View.VISIBLE else View.GONE
@@ -275,7 +275,7 @@ class HomeActivity : AppCompatActivity() {
         ui.updateToolbarIcons(appSettings.showFolderTree, appSettings.libraryViewStyle, selectedTagIds.size)
 
         if (selectionMode) {
-            supportActionBar?.title = "${selectedKeys.size} selected"
+            supportActionBar?.title = getString(R.string.selected_count, selectedKeys.size)
             ui.toolbar.navigationIcon = upArrow
             supportActionBar?.setDisplayHomeAsUpEnabled(true)
             ui.fab.visibility = View.GONE
@@ -292,9 +292,9 @@ class HomeActivity : AppCompatActivity() {
             } else View.GONE
         } else {
             supportActionBar?.title = when {
-                inTrashMode -> "Trash Bin"
-                inFavoritesMode -> "Favorites"
-                inUnfiledMode -> "Unfiled"
+                inTrashMode -> getString(R.string.trash_bin)
+                inFavoritesMode -> getString(R.string.favorites)
+                inUnfiledMode -> getString(R.string.unfiled)
                 current != null -> library.folder(current)?.name ?: getString(R.string.app_name)
                 else -> getString(R.string.app_name)
             }

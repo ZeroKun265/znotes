@@ -51,27 +51,27 @@ object NewMenuBottomSheet {
         }
         container.addView(handle)
 
-        container.addView(sectionLabel(context, "Create"))
+        container.addView(sectionLabel(context, context.getString(R.string.section_create)))
         container.addView(row(context, dialog, R.drawable.ic_add, 0xFF10B981.toInt(),
-            "Quick Note", "Instant note using your default template (no cover)", NewAction.QUICK_NOTE, onSelect))
+            context.getString(R.string.new_quick_note), context.getString(R.string.new_quick_note_sub), NewAction.QUICK_NOTE, onSelect))
         container.addView(row(context, dialog, R.drawable.ic_notebook, 0xFF2563EB.toInt(),
-            "New Notebook", "Multi-page notebook with custom template", NewAction.NEW_NOTEBOOK, onSelect))
+            context.getString(R.string.new_notebook), context.getString(R.string.new_notebook_sub), NewAction.NEW_NOTEBOOK, onSelect))
         container.addView(row(context, dialog, R.drawable.ic_whiteboard, 0xFF7C3AED.toInt(),
-            "New Whiteboard", "Infinite canvas for freeform notes & diagrams", NewAction.NEW_WHITEBOARD, onSelect))
+            context.getString(R.string.new_whiteboard), context.getString(R.string.new_whiteboard_sub), NewAction.NEW_WHITEBOARD, onSelect))
         container.addView(row(context, dialog, R.drawable.ic_folder, 0xFFF59E0B.toInt(),
-            "New Folder", "Organize notebooks and imported files", NewAction.NEW_FOLDER, onSelect))
+            context.getString(R.string.new_folder), context.getString(R.string.new_folder_sub), NewAction.NEW_FOLDER, onSelect))
 
-        container.addView(sectionLabel(context, "Import"))
+        container.addView(sectionLabel(context, context.getString(R.string.section_import)))
         container.addView(row(context, dialog, R.drawable.ic_document, 0xFFDC2626.toInt(),
-            "Import PDF", "Instant crisp vector PDF rendering with outlines", NewAction.IMPORT_PDF, onSelect))
+            context.getString(R.string.import_pdf), context.getString(R.string.import_pdf_sub), NewAction.IMPORT_PDF, onSelect))
         container.addView(row(context, dialog, R.drawable.ic_notebook, 0xFF059669.toInt(),
-            "Import EPUB", "Read and mark up e-book chapters", NewAction.IMPORT_EPUB, onSelect))
+            context.getString(R.string.import_epub), context.getString(R.string.import_epub_sub), NewAction.IMPORT_EPUB, onSelect))
         container.addView(row(context, dialog, R.drawable.ic_image, 0xFF0891B2.toInt(),
-            "Import Image", "Create a page from a PNG, JPG, or WebP", NewAction.IMPORT_IMAGE, onSelect))
+            context.getString(R.string.import_image), context.getString(R.string.import_image_sub), NewAction.IMPORT_IMAGE, onSelect))
         container.addView(row(context, dialog, R.drawable.ic_document, 0xFF9333EA.toInt(),
-            "Import SVG", "Import editable vector strokes, eraser masks & text", NewAction.IMPORT_SVG, onSelect))
+            context.getString(R.string.import_svg), context.getString(R.string.import_svg_sub), NewAction.IMPORT_SVG, onSelect))
         container.addView(row(context, dialog, R.drawable.ic_notebook, 0xFF0D9488.toInt(),
-            "Import from FreeNotes", "Import .freenotes, SVG/ZIP, JSON, or PDF exports", NewAction.IMPORT_FREENOTES, onSelect))
+            context.getString(R.string.import_freenotes), context.getString(R.string.import_freenotes_sub), NewAction.IMPORT_FREENOTES, onSelect))
 
         val scroll = ScrollView(context).apply { addView(container) }
         dialog.setContentView(scroll)

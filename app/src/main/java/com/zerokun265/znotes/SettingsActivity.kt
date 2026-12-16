@@ -158,7 +158,7 @@ class SettingsActivity : AppCompatActivity() {
         col.addView(ui.sectionHeader(getString(R.string.section_display)))
         col.addView(ui.sectionCard {
             addView(ui.actionRow(
-                "Default Template for New Notebooks",
+                getString(R.string.default_template),
                 "${settings.defaultNotebookTemplate.template.name.lowercase().replaceFirstChar { it.uppercase() }} · ${settings.defaultNotebookTemplate.pageSize.label} · ${settings.defaultNotebookCover.label}"
             ) {
                 NotebookDialogs.showDefaultTemplateDialog(
@@ -196,7 +196,7 @@ class SettingsActivity : AppCompatActivity() {
             addView(ui.actionRow(getString(R.string.app_icon), SettingsDialogs.iconLabel(settings.appIcon)) {
                 SettingsDialogs.pickAppIcon(this@SettingsActivity, settings.appIcon) {
                     AppIconManager.applyIcon(this@SettingsActivity, it)
-                    Toast.makeText(this@SettingsActivity, "App icon updated", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@SettingsActivity, getString(R.string.app_icon_updated), Toast.LENGTH_SHORT).show()
                     updateSettings(settings.copy(appIcon = it), recreateUi = true)
                 }
             })
@@ -221,19 +221,19 @@ class SettingsActivity : AppCompatActivity() {
                     "Nextcloud WebDAV sync is planned for a future FOSS release.")
             })
             addView(ui.divider())
-            addView(ui.actionRow("Export Settings, Templates & Palettes", "Save app settings, palettes, tool presets & defaults (.json)") {
+            addView(ui.actionRow(getString(R.string.export_settings_profile), getString(R.string.export_settings_profile_sub)) {
                 exportSettingsLauncher.launch("znotes-settings.json")
             })
             addView(ui.divider())
-            addView(ui.actionRow("Import Settings, Templates & Palettes", "Restore settings, templates & palettes without touching notebooks") {
+            addView(ui.actionRow(getString(R.string.import_settings_profile), getString(R.string.import_settings_profile_sub)) {
                 importSettingsLauncher.launch(arrayOf("application/json", "application/zip", "*/*"))
             })
             addView(ui.divider())
-            addView(ui.actionRow("Full Device Backup (App State + Notebooks)", "Single ZIP with all settings, templates, palettes & notebooks") {
+            addView(ui.actionRow(getString(R.string.export_backup), getString(R.string.export_backup_sub)) {
                 exportBackupLauncher.launch("znotes-backup.zip")
             })
             addView(ui.divider())
-            addView(ui.actionRow("Restore Full Device Backup (.zip)", "Restore complete app state and all notebooks on a new device") {
+            addView(ui.actionRow(getString(R.string.import_backup), getString(R.string.import_backup_sub)) {
                 importBackupLauncher.launch(arrayOf("application/zip", "*/*"))
             })
             addView(ui.divider())
@@ -264,15 +264,15 @@ class SettingsActivity : AppCompatActivity() {
                 updateSettings(settings.copy(rejectTouchDuringHover = it), recreateUi = false)
             })
             addView(ui.divider())
-            addView(ui.switchRow("2-Finger Tap to Undo", "Quickly tap canvas with two fingers to undo", settings.twoFingerTapUndo) {
+            addView(ui.switchRow(getString(R.string.es_two_finger_undo), getString(R.string.es_two_finger_undo_sub), settings.twoFingerTapUndo) {
                 updateSettings(settings.copy(twoFingerTapUndo = it), recreateUi = false)
             })
             addView(ui.divider())
-            addView(ui.switchRow("3-Finger Tap to Redo", "Quickly tap canvas with three fingers to redo", settings.threeFingerTapRedo) {
+            addView(ui.switchRow(getString(R.string.es_three_finger_redo), getString(R.string.es_three_finger_redo_sub), settings.threeFingerTapRedo) {
                 updateSettings(settings.copy(threeFingerTapRedo = it), recreateUi = false)
             })
             addView(ui.divider())
-            addView(ui.switchRow("Double-Tap to Zoom", "Double-tap canvas in Hand mode to toggle zoom", settings.doubleTapZoom) {
+            addView(ui.switchRow(getString(R.string.es_double_tap_zoom), getString(R.string.es_double_tap_zoom_sub), settings.doubleTapZoom) {
                 updateSettings(settings.copy(doubleTapZoom = it), recreateUi = false)
             })
         })
@@ -280,11 +280,30 @@ class SettingsActivity : AppCompatActivity() {
         // Brand-grouped Stylus Button & Gesture Mapping
         val gestureOptions = StylusGestureAction.entries.map { it to SettingsDialogs.stylusGestureLabel(it) }
 
-        col.addView(brandSubheader("Huawei / Honor / OPPO / vivo / Xiaomi Stylus"))
+        col.addView(brandSubheader("Huawei / Honor / OPPO / OnePlus / vivo / Xiaomi Stylus"))
         col.addView(ui.sectionCard {
             addView(ui.actionRow("Stylus (Double Tap)", SettingsDialogs.stylusGestureLabel(settings.stylusDoubleTapAction)) {
                 SettingsDialogs.pickEnum(this@SettingsActivity, "Stylus (Double Tap)", gestureOptions, settings.stylusDoubleTapAction) {
                     updateSettings(settings.copy(stylusDoubleTapAction = it), recreateUi = true)
+                }
+            })
+        })
+
+        col.addView(brandSubheader(getString(R.string.stylus_custom_header)))
+        col.addView(ui.sectionCard {
+            val boundSub = if (settings.customStylusKeyCode != 0 || settings.customStylusScanCode != 0) {
+                val keyName = if (settings.customStylusKeyCode != 0) KeyEvent.keyCodeToString(settings.customStylusKeyCode) else "NONE"
+                "Bound: $keyName (code=${settings.customStylusKeyCode}, scan=${settings.customStylusScanCode})"
+            } else {
+                getString(R.string.stylus_detect_sub)
+            }
+            addView(ui.actionRow(getString(R.string.stylus_detect_btn), boundSub) {
+                showCustomStylusDetectorDialog()
+            })
+            addView(ui.divider())
+            addView(ui.actionRow(getString(R.string.stylus_custom_action), SettingsDialogs.stylusGestureLabel(settings.customStylusAction)) {
+                SettingsDialogs.pickEnum(this@SettingsActivity, getString(R.string.stylus_custom_action), gestureOptions, settings.customStylusAction) {
+                    updateSettings(settings.copy(customStylusAction = it), recreateUi = true)
                 }
             })
         })
@@ -322,7 +341,7 @@ class SettingsActivity : AppCompatActivity() {
             })
             addView(ui.divider())
             val testText = TextView(this@SettingsActivity).apply {
-                text = "Stylus Test: press, double-tap, long-press, or swipe your stylus here"
+                text = getString(R.string.stylus_test_prompt)
                 textSize = 12f
                 setTextColor(UiUtils.themeColor(context, com.google.android.material.R.attr.colorOnSurfaceVariant, Color.GRAY))
                 setPadding(UiUtils.dp(context, 16), UiUtils.dp(context, 12), UiUtils.dp(context, 16), UiUtils.dp(context, 12))
@@ -337,6 +356,60 @@ class SettingsActivity : AppCompatActivity() {
         textSize = 12f
         setTextColor(UiUtils.themeColor(this@SettingsActivity, com.google.android.material.R.attr.colorOnSurfaceVariant, Color.GRAY))
         setPadding(UiUtils.dp(context, 6), UiUtils.dp(context, 12), UiUtils.dp(context, 6), UiUtils.dp(context, 4))
+    }
+
+    private fun showCustomStylusDetectorDialog() {
+        var detectedKeyCode = settings.customStylusKeyCode
+        var detectedScanCode = settings.customStylusScanCode
+        val status = TextView(this).apply {
+            text = "Press or double-tap your stylus button now...\n\n" +
+                "Note: If your tablet's system stylus shortcut intercepts the button before apps see it, check Tablet Settings → Stylus / Pen shortcuts."
+            textSize = 14f
+            val p = UiUtils.dp(context, 20)
+            setPadding(p, UiUtils.dp(context, 12), p, UiUtils.dp(context, 8))
+        }
+        val dlg = MaterialAlertDialogBuilder(this)
+            .setTitle("Detect Stylus Button")
+            .setView(status)
+            .setPositiveButton("Bind Detected") { _, _ ->
+                if (detectedKeyCode != 0 || detectedScanCode != 0) {
+                    updateSettings(
+                        settings.copy(
+                            customStylusKeyCode = detectedKeyCode,
+                            customStylusScanCode = detectedScanCode
+                        ),
+                        recreateUi = true
+                    )
+                    Toast.makeText(this, "Stylus button bound!", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "No button press detected yet", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNeutralButton("Clear Binding") { _, _ ->
+                updateSettings(settings.copy(customStylusKeyCode = 0, customStylusScanCode = 0), recreateUi = true)
+            }
+            .setNegativeButton(getString(R.string.cancel), null)
+            .create()
+
+        dlg.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == KeyEvent.KEYCODE_BACK) return@setOnKeyListener false
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                detectedKeyCode = keyCode
+                detectedScanCode = event.scanCode
+                val dev = event.device?.name ?: "unknown"
+                status.text = "Detected!\n\nKey: ${KeyEvent.keyCodeToString(keyCode)}\nkeyCode = $keyCode\nscanCode = ${event.scanCode}\nDevice: $dev\n\nTap 'Bind Detected' to save."
+            }
+            true
+        }
+        stylusTester.onRawEventObserved = { desc, keyCode, scanCode ->
+            if (keyCode != 0 || scanCode != 0) {
+                detectedKeyCode = keyCode
+                detectedScanCode = scanCode
+            }
+            status.post { status.text = "Detected!\n\n$desc\n\nTap 'Bind Detected' to save." }
+        }
+        dlg.setOnDismissListener { stylusTester.onRawEventObserved = null }
+        dlg.show()
     }
 
     private fun addLanguageSection(col: LinearLayout, ui: SettingsUiBuilder) {
