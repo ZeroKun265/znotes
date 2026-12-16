@@ -62,7 +62,8 @@ library.json
                   "eraserHighlightOnly":false,"eraserTapeOnly":false,
                   "highlighterBlendMode":"NORMAL|MULTIPLY|SCREEN",
                   "palettes":[{"id":"classic","name":"Classic","colors":[...]}],
-                  "toolPresets":[{"id":"...","slot":"FOUNTAIN","iconColor":0,"paletteId":"classic","color":-15658735,"width":4.5,"roundCap":true,"feather":0.5,"tapePattern":"striped",...}],
+                  "toolPresets":[{"id":"...","slot":"FOUNTAIN","iconColor":0,"paletteId":"classic","color":-15658735,"width":4.5,"quickSizes":[2.5,4.5,8.0],"roundCap":true,"feather":0.5,"tapePattern":"striped",...}],
                   "activeToolPresetId":"preset_fountain",
+                  "defaultNotebookTemplate":{"template":"rule","spacing":40.0,...},"defaultNotebookCover":"none",
                   "trashRetention":"INSTANT|DAYS_7|DAYS_14|DAYS_30|DAYS_60|DAYS_90|NEVER"}
 - Readers ignore unknown keys and reject a newer version.

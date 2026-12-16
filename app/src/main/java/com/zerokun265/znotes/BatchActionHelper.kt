@@ -1,0 +1,236 @@
+package com.zerokun265.znotes
+
+import android.content.Context
+import android.widget.Toast
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.zerokun265.znotes.core.ColorHex
+import com.zerokun265.znotes.core.Folder
+import com.zerokun265.znotes.core.Library
+import com.zerokun265.znotes.core.Note
+import com.zerokun265.znotes.core.NoteKind
+import com.zerokun265.znotes.core.NoteMerger
+import com.zerokun265.znotes.core.TemplateSpec
+import com.zerokun265.znotes.core.TrashRetention
+
+/**
+ * Executes batch selection operations: Delete, Duplicate, Move, Export (deferred stub
+ * with recursive collection + ZIP planning comment), and Merge.
+ */
+object BatchActionHelper {
+
+    fun deleteSelected(
+        context: Context,
+        library: Library,
+        store: LibraryStore,
+        selectedFolders: List<Folder>,
+        selectedNotes: List<Note>,
+        retention: TrashRetention,
+        inTrash: Boolean,
+        onDone: () -> Unit
+    ) {
+        val total = selectedFolders.size + selectedNotes.size
+        if (total == 0) return
+        val permanent = inTrash || retention == TrashRetention.INSTANT
+        val title = if (permanent) "Delete $total item(s) forever?" else "Move $total item(s) to Trash?"
+        val msg = if (permanent) "Selected items will be permanently deleted." else "Items can be restored from the Trash bin."
+        NotebookDialogs.showDeleteConfirm(context, title, msg) {
+            val removedIds = mutableListOf<String>()
+            if (permanent) {
+                selectedNotes.forEach { library.deleteNote(it.id); removedIds.add(it.id) }
+                selectedFolders.forEach {
+                    if (inTrash) removedIds.addAll(library.deleteFolderPermanently(it.id))
+                    else library.deleteFolder(it.id)
+                }
+            } else {
+                selectedNotes.forEach { library.trashNote(it.id) }
+                selectedFolders.forEach { library.trashFolder(it.id) }
+            }
+            onDone()
+            Thread {
+                removedIds.forEach {
+                    store.deleteNoteFile(it)
+                    ThumbnailCache.invalidate(context, it)
+                }
+                store.save(library)
+            }.start()
+        }
+    }
+
+    fun tagSelected(
+        context: Context,
+        library: Library,
+        store: LibraryStore,
+        selectedNotes: List<Note>,
+        onDone: () -> Unit
+    ) {
+        if (selectedNotes.isEmpty()) return
+        TagDialogs.showAssignTagsDialog(context, library, selectedNotes) {
+            onDone()
+            Thread { store.save(library) }.start()
+        }
+    }
+
+    fun duplicateSelected(
+        context: Context,
+        library: Library,
+        store: LibraryStore,
+        selectedFolders: List<Folder>,
+        selectedNotes: List<Note>,
+        onDone: () -> Unit
+    ) {
+        if (selectedFolders.isEmpty() && selectedNotes.isEmpty()) return
+        Thread {
+            val copies = mutableListOf<Pair<Note, Note>>() // original to copy
+            fun copyNote(orig: Note, targetFolderId: String?) {
+                val dup = library.createNote(
+                    title = "${orig.title} (Copy)",
+                    folderId = targetFolderId,
+                    tagIds = orig.tagIds,
+                    kind = orig.kind,
+                    template = orig.template,
+                    patternSpacing = orig.patternSpacing,
+                    patternColor = orig.patternColor,
+                    paperColor = orig.paperColor,
+                    pageCount = orig.pageCount
+                )
+                copies.add(orig to dup)
+            }
+
+            fun copyFolderTree(src: Folder, targetParentId: String?, suffix: String) {
+                val dupFolder = library.createFolder(
+                    name = "${src.name}$suffix",
+                    parentId = targetParentId,
+                    color = src.color,
+                    icon = src.icon,
+                    tagIds = src.tagIds
+                )
+                library.notesIn(src.id).forEach { copyNote(it, dupFolder.id) }
+                library.subFolders(src.id).forEach { copyFolderTree(it, dupFolder.id, "") }
+            }
+
+            selectedNotes.forEach { copyNote(it, it.folderId) }
+            selectedFolders.forEach { copyFolderTree(it, it.parentId, " (Copy)") }
+
+            copies.forEach { (orig, dup) ->
+                val spec = TemplateSpec(
+                    template = orig.template,
+                    spacing = orig.patternSpacing,
+                    patternColor = runCatching { ColorHex.parse(orig.patternColor) }.getOrDefault(TemplateSpec.DEFAULT_PATTERN_COLOR),
+                    paperColor = runCatching { ColorHex.parse(orig.paperColor) }.getOrDefault(TemplateSpec.DEFAULT_PAPER_COLOR)
+                )
+                val doc = store.loadDoc(orig.id, orig.kind, spec)
+                store.saveDoc(dup.id, doc)
+                ThumbnailCache.renderAndSave(context, dup.id, doc)
+            }
+            store.save(library)
+            (context as? android.app.Activity)?.runOnUiThread { onDone() }
+        }.start()
+    }
+
+    fun moveSelected(
+        context: Context,
+        library: Library,
+        store: LibraryStore,
+        selectedFolders: List<Folder>,
+        selectedNotes: List<Note>,
+        onDone: () -> Unit
+    ) {
+        val excluded = selectedFolders.map { it.id }.toSet()
+        val targets = library.validMoveTargets(excluded)
+        val total = selectedFolders.size + selectedNotes.size
+        NotebookDialogs.showMoveDialog(context, "Move $total item(s)", targets) { targetId ->
+            selectedNotes.forEach { library.moveNote(it.id, targetId) }
+            selectedFolders.forEach { runCatching { library.moveFolder(it.id, targetId) } }
+            onDone()
+            Thread { store.save(library) }.start()
+        }
+    }
+
+    fun exportSelected(
+        context: Context,
+        library: Library,
+        selectedFolders: List<Folder>,
+        selectedNotes: List<Note>,
+        onPickSingle: (Note, asPdf: Boolean) -> Unit,
+        onPickZip: (List<Note>, asPdf: Boolean) -> Unit
+    ) {
+        val allNotes = LinkedHashMap<String, Note>()
+        selectedNotes.forEach { allNotes[it.id] = it }
+        selectedFolders.forEach { folder ->
+            library.notesInRecursive(folder.id).forEach { allNotes[it.id] = it }
+        }
+        val list = allNotes.values.toList()
+        if (list.isEmpty()) {
+            Toast.makeText(context, "No notes in selection to export", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (list.size == 1) {
+            val single = list.first()
+            MaterialAlertDialogBuilder(context)
+                .setTitle("Export \"${single.title}\"")
+                .setItems(arrayOf("Export as PDF", "Export as .onote")) { _, which ->
+                    onPickSingle(single, which == 0)
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        } else {
+            MaterialAlertDialogBuilder(context)
+                .setTitle("Export ${list.size} notes (ZIP)")
+                .setItems(arrayOf("ZIP of PDFs", "ZIP of .onote archives")) { _, which ->
+                    onPickZip(list, which == 0)
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+    }
+
+    fun mergeSelected(
+        activity: HomeActivity,
+        library: Library,
+        store: LibraryStore,
+        selectedNotes: List<Note>,
+        currentFolderId: String?,
+        onDone: () -> Unit
+    ) {
+        if (selectedNotes.size < 2) {
+            Toast.makeText(activity, "Select at least 2 notes to merge", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (selectedNotes.any { it.kind == NoteKind.WHITEBOARD }) {
+            Toast.makeText(activity, "Whiteboards cannot be merged", Toast.LENGTH_SHORT).show()
+            return
+        }
+        MergeNotesDialog.show(activity, selectedNotes, library.folders, currentFolderId) { ordered, title, targetFolderId ->
+            Thread {
+                val docs = ordered.map { n ->
+                    val spec = TemplateSpec(
+                        template = n.template,
+                        spacing = n.patternSpacing,
+                        patternColor = runCatching { ColorHex.parse(n.patternColor) }.getOrDefault(TemplateSpec.DEFAULT_PATTERN_COLOR),
+                        paperColor = runCatching { ColorHex.parse(n.paperColor) }.getOrDefault(TemplateSpec.DEFAULT_PAPER_COLOR)
+                    )
+                    store.loadDoc(n.id, n.kind, spec)
+                }
+                val mergedDoc = NoteMerger.merge(docs)
+                val t = mergedDoc.defaultTemplate
+                val newNote = library.createNote(
+                    title = title,
+                    folderId = targetFolderId,
+                    kind = NoteKind.NOTEBOOK,
+                    template = t.template,
+                    patternSpacing = t.spacing,
+                    patternColor = ColorHex.format(t.patternColor),
+                    paperColor = ColorHex.format(t.paperColor),
+                    pageCount = mergedDoc.pages.size
+                )
+                store.saveDoc(newNote.id, mergedDoc)
+                ThumbnailCache.renderAndSave(activity, newNote.id, mergedDoc)
+                store.save(library)
+                activity.runOnUiThread {
+                    Toast.makeText(activity, "Merged into \"$title\"", Toast.LENGTH_SHORT).show()
+                    onDone()
+                }
+            }.start()
+        }
+    }
+}

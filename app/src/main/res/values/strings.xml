@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">OpenNote</string>
+    <string name="app_name">ZNotes</string>
     <string name="all_notes">All Notes</string>
     <string name="empty_folder_hint">This folder is empty.\nTap + to create a notebook, whiteboard, folder, or import a document.</string>
     <string name="settings_title">Settings</string>

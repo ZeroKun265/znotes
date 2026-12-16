@@ -4,7 +4,7 @@
     <application
         android:label="@string/app_name"
         android:icon="@drawable/ic_launcher_blue"
-        android:theme="@style/Theme.OpenNote">
+        android:theme="@style/Theme.ZNotes">
         <activity
             android:name=".HomeActivity"
             android:exported="true"

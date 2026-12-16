@@ -1,67 +1,67 @@
 <resources>
-    <style name="Theme.OpenNote" parent="Theme.Material3.DynamicColors.DayNight.NoActionBar" />
+    <style name="Theme.ZNotes" parent="Theme.Material3.DynamicColors.DayNight.NoActionBar" />
 
-    <style name="Theme.OpenNote.Blue" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.ZNotes.Blue" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">#2563EB</item>
         <item name="colorPrimaryContainer">#DBEAFE</item>
         <item name="colorOnPrimaryContainer">#1E3A8A</item>
     </style>
 
-    <style name="Theme.OpenNote.Purple" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.ZNotes.Purple" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">#7C3AED</item>
         <item name="colorPrimaryContainer">#EDE9FE</item>
         <item name="colorOnPrimaryContainer">#4C1D95</item>
     </style>
 
-    <style name="Theme.OpenNote.Emerald" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.ZNotes.Emerald" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">#059669</item>
         <item name="colorPrimaryContainer">#D1FAE5</item>
         <item name="colorOnPrimaryContainer">#064E3B</item>
     </style>
 
-    <style name="Theme.OpenNote.Amber" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.ZNotes.Amber" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">#D97706</item>
         <item name="colorPrimaryContainer">#FEF3C7</item>
         <item name="colorOnPrimaryContainer">#78350F</item>
     </style>
 
-    <style name="Theme.OpenNote.Rose" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.ZNotes.Rose" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">#E11D48</item>
         <item name="colorPrimaryContainer">#FFE4E6</item>
         <item name="colorOnPrimaryContainer">#881337</item>
     </style>
 
-    <style name="Theme.OpenNote.Teal" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.ZNotes.Teal" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">#0D9488</item>
         <item name="colorPrimaryContainer">#CCFBF1</item>
         <item name="colorOnPrimaryContainer">#134E4A</item>
     </style>
 
-    <style name="Theme.OpenNote.Indigo" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.ZNotes.Indigo" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">#4F46E5</item>
         <item name="colorPrimaryContainer">#E0E7FF</item>
         <item name="colorOnPrimaryContainer">#312E81</item>
     </style>
 
-    <style name="Theme.OpenNote.Orange" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.ZNotes.Orange" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">#EA580C</item>
         <item name="colorPrimaryContainer">#FFEDD5</item>
         <item name="colorOnPrimaryContainer">#7C2D12</item>
     </style>
 
-    <style name="Theme.OpenNote.Slate" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.ZNotes.Slate" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">#475569</item>
         <item name="colorPrimaryContainer">#E2E8F0</item>
         <item name="colorOnPrimaryContainer">#0F172A</item>
     </style>
 
-    <style name="Theme.OpenNote.Mint" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.ZNotes.Mint" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">#10B981</item>
         <item name="colorPrimaryContainer">#D1FAE5</item>
         <item name="colorOnPrimaryContainer">#065F46</item>
     </style>
 
-    <style name="Theme.OpenNote.Pink" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.ZNotes.Pink" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">#DB2777</item>
         <item name="colorPrimaryContainer">#FCE7F3</item>
         <item name="colorOnPrimaryContainer">#831843</item>

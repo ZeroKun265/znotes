@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">OpenNote</string>
+    <string name="app_name">ZNotes</string>
     <string name="all_notes">Tutte le note</string>
     <string name="empty_folder_hint">Questa cartella è vuota.\nTocca + per creare un quaderno, una lavagna, una cartella o importare un documento.</string>
     <string name="settings_title">Impostazioni</string>

@@ -1,10 +1,10 @@
 plugins { id("com.android.application") }
 
 android {
-    namespace = "org.opennote.app"
+    namespace = "com.zerokun265.znotes"
     compileSdk = 36
     defaultConfig {
-        applicationId = "org.opennote.app"
+        applicationId = "com.zerokun265.znotes"
         minSdk = 26
         targetSdk = 36
         versionCode = 1

@@ -1,0 +1,964 @@
+package com.zerokun265.znotes
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.RectF
+import android.util.LruCache
+import com.zerokun265.znotes.core.Eraser
+import com.zerokun265.znotes.core.EraserTarget
+import com.zerokun265.znotes.core.LassoSelector
+import com.zerokun265.znotes.core.NoteKind
+import com.zerokun265.znotes.core.NotebookDoc
+import com.zerokun265.znotes.core.Page
+import com.zerokun265.znotes.core.PageObject
+import com.zerokun265.znotes.core.Point
+import com.zerokun265.znotes.core.Stroke
+import com.zerokun265.znotes.core.StrokeSmoother
+import com.zerokun265.znotes.core.StrokeStyle
+import com.zerokun265.znotes.core.TapeDrawMode
+import com.zerokun265.znotes.core.TapePattern
+import com.zerokun265.znotes.core.Tool
+import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.sqrt
+
+/**
+ * In-memory document state, unified per-page undo/redo (covering strokes,
+ * live eraser drags, objects, 8-handle resizing, lasso moves/scales/duplicates/
+ * pastes, and study tape show/hide), layer lock enforcement, two-page spread
+ * layout, and lazy asset cache.
+ */
+class CanvasDocumentModel {
+
+    private data class PageSnapshot(val strokes: List<Stroke>, val objects: List<PageObject>)
+    private data class PageDelta(val pageIdx: Int, val before: PageSnapshot, val after: PageSnapshot)
+    private data class HistoryEntry(val deltas: List<PageDelta>)
+    private data class ClipboardPayload(val strokes: List<Stroke>, val objects: List<PageObject>)
+
+    var doc: NotebookDoc = NotebookDoc()
+        private set
+
+    private val currentPages = mutableListOf<Page>()
+    private val undoStack = mutableListOf<HistoryEntry>()
+    private val redoStack = mutableListOf<HistoryEntry>()
+    private val assetCache = object : LruCache<String, Bitmap>(16) {}
+
+    // Live erase transaction (records one undo entry for an entire erase drag)
+    private var liveErasePageIdx: Int = -1
+    private var liveEraseBefore: PageSnapshot? = null
+    private var liveEraseMutated: Boolean = false
+
+    // Active Lasso selection state
+    var lassoPageIdx: Int = -1
+    var selectedStrokes: List<Stroke> = emptyList()
+    var selectedObjects: List<PageObject> = emptyList()
+
+    // Direct single-object selection state (text, image, sticker, sticky note, link)
+    var selectedObjectPageIdx: Int = -1
+    var selectedObjectId: String? = null
+
+    init {
+        currentPages.addAll(doc.pages)
+    }
+
+    fun setDocument(newDoc: NotebookDoc) {
+        doc = newDoc
+        currentPages.clear()
+        currentPages.addAll(newDoc.pages)
+        undoStack.clear()
+        redoStack.clear()
+        clearSelection()
+        clearObjectSelection()
+        assetCache.evictAll()
+    }
+
+    fun pages(): List<Page> = currentPages
+
+    fun snapshot(): NotebookDoc = doc.copy(pages = currentPages.toList())
+
+    fun canUndo(): Boolean = undoStack.isNotEmpty()
+    fun canRedo(): Boolean = redoStack.isNotEmpty()
+
+    fun undo(): Boolean {
+        val entry = undoStack.removeLastOrNull() ?: return false
+        if (entry.deltas.any { it.pageIdx !in currentPages.indices }) return false
+        entry.deltas.forEach { d ->
+            currentPages[d.pageIdx] = currentPages[d.pageIdx].copy(
+                strokes = d.before.strokes,
+                objects = d.before.objects
+            )
+        }
+        redoStack.add(entry)
+        clearSelection()
+        clearObjectSelection()
+        return true
+    }
+
+    fun redo(): Boolean {
+        val entry = redoStack.removeLastOrNull() ?: return false
+        if (entry.deltas.any { it.pageIdx !in currentPages.indices }) return false
+        entry.deltas.forEach { d ->
+            currentPages[d.pageIdx] = currentPages[d.pageIdx].copy(
+                strokes = d.after.strokes,
+                objects = d.after.objects
+            )
+        }
+        undoStack.add(entry)
+        clearSelection()
+        clearObjectSelection()
+        return true
+    }
+
+    fun isActiveLayerLocked(pageIdx: Int): Boolean {
+        val p = currentPages.getOrNull(pageIdx) ?: return false
+        return p.layers.firstOrNull { it.id == p.activeLayerId }?.locked == true
+    }
+
+    fun commitGesture(
+        pageIdx: Int,
+        tool: EditorTool,
+        points: List<Point>,
+        penColor: Int,
+        width: Float,
+        strokeStyle: StrokeStyle,
+        opacity: Float,
+        roundCap: Boolean,
+        smoothingLevel: Int,
+        feather: Float = 0.5f,
+        tapeDrawMode: TapeDrawMode = TapeDrawMode.DRAW,
+        tapePattern: TapePattern = TapePattern.STRIPED
+    ): Boolean {
+        val page = currentPages.getOrNull(pageIdx) ?: return false
+        if (isActiveLayerLocked(pageIdx)) return false
+        val layerId = page.activeLayerId
+        val before = PageSnapshot(page.strokes, page.objects)
+        val smoothed = if (smoothingLevel > 0 && points.size > 3) StrokeSmoother.smooth(points, smoothingLevel) else points
+
+        val updatedPage = when (tool) {
+            EditorTool.FOUNTAIN -> page.add(Stroke(smoothed, penColor, width, Tool.PEN, layerId, strokeStyle, opacity, roundCap = true))
+            EditorTool.BALLPOINT -> page.add(Stroke(smoothed, penColor, width, Tool.BALLPOINT, layerId, strokeStyle, opacity, roundCap = true))
+            EditorTool.PENCIL -> page.add(Stroke(smoothed, penColor, width, Tool.PENCIL, layerId, strokeStyle, opacity, roundCap = true, feather = feather))
+            EditorTool.HIGHLIGHTER -> page.add(Stroke(smoothed, penColor, width, Tool.HIGHLIGHTER, layerId, strokeStyle, opacity, roundCap = roundCap))
+            EditorTool.TAPE -> {
+                val stroke = if (tapeDrawMode == TapeDrawMode.RECTANGLE && points.size >= 2) {
+                    val a = points.first(); val b = points.last()
+                    val left = minOf(a.x, b.x); val right = maxOf(a.x, b.x)
+                    val top = minOf(a.y, b.y); val bottom = maxOf(a.y, b.y)
+                    val midY = (top + bottom) * 0.5f
+                    val rectH = abs(bottom - top).coerceAtLeast(22f)
+                    Stroke(
+                        points = listOf(Point(left, midY), Point(right.coerceAtLeast(left + 8f), midY)),
+                        color = penColor,
+                        width = rectH,
+                        tool = Tool.TAPE,
+                        layerId = layerId,
+                        style = StrokeStyle.SOLID,
+                        opacity = 1f,
+                        revealed = false,
+                        roundCap = roundCap,
+                        tapePattern = tapePattern
+                    )
+                } else {
+                    Stroke(smoothed, penColor, width, Tool.TAPE, layerId, StrokeStyle.SOLID, 1f, revealed = false, roundCap = roundCap, tapePattern = tapePattern)
+                }
+                page.add(stroke)
+            }
+            EditorTool.ERASER, EditorTool.LASER, EditorTool.LASSO, EditorTool.TEXT, EditorTool.HAND -> return false
+        }
+
+        currentPages[pageIdx] = updatedPage
+        recordHistory(pageIdx, before, PageSnapshot(updatedPage.strokes, updatedPage.objects))
+        maybeAutoAppendPage(pageIdx)
+        return true
+    }
+
+    // ---- Live Eraser ----
+
+    fun beginLiveErase(pageIdx: Int) {
+        val page = currentPages.getOrNull(pageIdx) ?: return
+        if (isActiveLayerLocked(pageIdx)) return
+        liveErasePageIdx = pageIdx
+        liveEraseBefore = PageSnapshot(page.strokes, page.objects)
+        liveEraseMutated = false
+    }
+
+    fun applyLiveErase(
+        pageIdx: Int,
+        eraserPts: List<Point>,
+        radius: Float,
+        precision: Boolean,
+        highlightOnly: Boolean,
+        tapeOnly: Boolean
+    ): Boolean {
+        if (pageIdx != liveErasePageIdx || eraserPts.isEmpty()) return false
+        val page = currentPages.getOrNull(pageIdx) ?: return false
+        val layerId = page.activeLayerId
+
+        val eligible: (Stroke) -> Boolean = { s ->
+            s.layerId == layerId &&
+                (!highlightOnly || s.tool == Tool.HIGHLIGHTER) &&
+                (!tapeOnly || s.tool == Tool.TAPE)
+        }
+
+        val updatedStrokes = if (precision) {
+            var changed = false
+            val out = mutableListOf<Stroke>()
+            for (s in page.strokes) {
+                if (!eligible(s)) {
+                    out.add(s)
+                    continue
+                }
+                val pieces = StrokeSmoother.erasePartial(listOf(s), eraserPts, radius)
+                if (pieces.size != 1 || pieces[0] !== s) {
+                    changed = true
+                }
+                out.addAll(pieces)
+            }
+            if (!changed) return false
+            out
+        } else {
+            val targets = Eraser.findStrokesToErase(page.strokes.filter(eligible), eraserPts, radius).toSet()
+            if (targets.isEmpty()) return false
+            page.strokes.filterNot { it in targets }
+        }
+
+        currentPages[pageIdx] = page.copy(strokes = updatedStrokes)
+        liveEraseMutated = true
+        return true
+    }
+
+    /**
+     * Attaches a non-destructive precision [com.zerokun265.znotes.core.EraserMask] to every
+     * matching stroke it touches on [pageIdx], and permanently deletes any stroke
+     * whose accumulated masks now cover the entire stroke.
+     */
+    fun commitPrecisionEraseMask(
+        pageIdx: Int,
+        points: List<Point>,
+        diameter: Float,
+        highlightOnly: Boolean,
+        tapeOnly: Boolean
+    ): Boolean {
+        if (points.isEmpty()) return false
+        val page = currentPages.getOrNull(pageIdx) ?: return false
+        if (isActiveLayerLocked(pageIdx)) return false
+        val layerId = page.activeLayerId
+        val target = when {
+            highlightOnly -> EraserTarget.HIGHLIGHTER
+            tapeOnly -> EraserTarget.TAPE
+            else -> EraserTarget.ALL
+        }
+        val nextStrokes = Eraser.applyPrecisionMask(page.strokes, layerId, points, diameter, target) ?: return false
+
+        val before = PageSnapshot(page.strokes, page.objects)
+        val updated = page.copy(strokes = nextStrokes)
+        currentPages[pageIdx] = updated
+        recordHistory(pageIdx, before, PageSnapshot(updated.strokes, updated.objects))
+        return true
+    }
+
+    fun finishLiveErase(): Boolean {
+        val idx = liveErasePageIdx
+        val before = liveEraseBefore
+        val mutated = liveEraseMutated
+        liveErasePageIdx = -1
+        liveEraseBefore = null
+        liveEraseMutated = false
+        if (!mutated || before == null || idx !in currentPages.indices) return false
+        val page = currentPages[idx]
+        recordHistory(idx, before, PageSnapshot(page.strokes, page.objects))
+        return true
+    }
+
+    // ---- Study Tape tap-to-reveal + Show All / Hide All overwrite ----
+
+    fun toggleTapeAt(pageIdx: Int, pt: Point): Boolean {
+        val page = currentPages.getOrNull(pageIdx) ?: return false
+        val visibleLayers = page.layers.filter { it.visible }.map { it.id }.toSet()
+        val hitIdx = page.strokes.indexOfLast { s ->
+            s.tool == Tool.TAPE && s.layerId in visibleLayers && isPointNearStroke(pt, s, (s.width * 0.65f).coerceAtLeast(18f))
+        }
+        if (hitIdx < 0) return false
+        val before = PageSnapshot(page.strokes, page.objects)
+        val updatedStrokes = page.strokes.mapIndexed { i, s ->
+            if (i == hitIdx) s.copy(revealed = !s.revealed) else s
+        }
+        val updated = page.copy(strokes = updatedStrokes)
+        currentPages[pageIdx] = updated
+        recordHistory(pageIdx, before, PageSnapshot(updated.strokes, updated.objects))
+        return true
+    }
+
+    /**
+     * Overwrites the revealed/hidden state of EVERY Study Tape strip across all
+     * pages, clearing any manual per-strip overrides.
+     */
+    fun setAllTapeState(revealed: Boolean): Boolean {
+        doc = doc.copy(allTapeRevealed = false)
+        var anyChanged = false
+        for (i in currentPages.indices) {
+            val page = currentPages[i]
+            val hasTape = page.strokes.any { it.tool == Tool.TAPE && it.revealed != revealed }
+            if (!hasTape) continue
+            val before = PageSnapshot(page.strokes, page.objects)
+            val updated = page.copy(strokes = page.strokes.map { s ->
+                if (s.tool == Tool.TAPE) s.copy(revealed = revealed) else s
+            })
+            currentPages[i] = updated
+            recordHistory(i, before, PageSnapshot(updated.strokes, updated.objects))
+            anyChanged = true
+        }
+        return anyChanged
+    }
+
+    private fun isPointNearStroke(pt: Point, stroke: Stroke, threshold: Float): Boolean {
+        if (stroke.points.size == 1) {
+            val p = stroke.points[0]
+            return hypot((p.x - pt.x).toDouble(), (p.y - pt.y).toDouble()) <= threshold
+        }
+        return Eraser.distanceToPolyline(pt, stroke.points) <= threshold
+    }
+
+    // ---- Direct single-object selection & 8-handle manipulation ----
+
+    fun hitTestObject(pageIdx: Int, pt: Point): PageObject? {
+        val page = currentPages.getOrNull(pageIdx) ?: return null
+        val visibleLayers = page.layers.filter { it.visible }.map { it.id }.toSet()
+        return page.objects.lastOrNull { o ->
+            if (o.layerId !in visibleLayers) return@lastOrNull false
+            val ew = o.effectiveWidth()
+            val eh = o.effectiveHeight()
+            val localPt = if (o.rotation == 0f) pt else LassoSelector.rotatePoint(pt, o.x + ew * 0.5f, o.y + eh * 0.5f, -o.rotation)
+            localPt.x in (o.x - 10f)..(o.x + ew + 10f) &&
+                localPt.y in (o.y - 10f)..(o.y + eh + 10f)
+        }
+    }
+
+    fun selectedObject(): PageObject? {
+        val page = currentPages.getOrNull(selectedObjectPageIdx) ?: return null
+        val id = selectedObjectId ?: return null
+        return page.objects.firstOrNull { it.id == id }
+    }
+
+    fun selectObject(pageIdx: Int, obj: PageObject) {
+        clearSelection()
+        selectedObjectPageIdx = pageIdx
+        selectedObjectId = obj.id
+    }
+
+    fun clearObjectSelection() {
+        selectedObjectPageIdx = -1
+        selectedObjectId = null
+    }
+
+    fun transformSelectedObject(
+        newX: Float,
+        newY: Float,
+        newWidth: Float,
+        newHeight: Float,
+        newRotation: Float? = null
+    ): Boolean {
+        val idx = selectedObjectPageIdx
+        val obj = selectedObject() ?: return false
+        return updateObject(
+            idx,
+            obj.copy(
+                x = newX,
+                y = newY,
+                width = newWidth.coerceAtLeast(48f),
+                height = newHeight.coerceAtLeast(36f),
+                rotation = newRotation ?: obj.rotation
+            )
+        )
+    }
+
+    /** Moves the currently selected object from its current page onto [targetPageIdx] in a single atomic undo step. */
+    fun moveSelectedObjectToPage(
+        targetPageIdx: Int,
+        newX: Float,
+        newY: Float,
+        newWidth: Float,
+        newHeight: Float
+    ): Boolean {
+        val srcIdx = selectedObjectPageIdx
+        val obj = selectedObject() ?: return false
+        if (srcIdx == targetPageIdx) return transformSelectedObject(newX, newY, newWidth, newHeight)
+        val srcPage = currentPages.getOrNull(srcIdx) ?: return false
+        val dstPage = currentPages.getOrNull(targetPageIdx) ?: return false
+        if (isActiveLayerLocked(targetPageIdx)) return false
+
+        val srcBefore = PageSnapshot(srcPage.strokes, srcPage.objects)
+        val dstBefore = PageSnapshot(dstPage.strokes, dstPage.objects)
+        val moved = obj.copy(
+            x = newX,
+            y = newY,
+            width = newWidth.coerceAtLeast(48f),
+            height = newHeight.coerceAtLeast(36f),
+            layerId = dstPage.activeLayerId
+        )
+        val srcAfterPage = srcPage.copy(objects = srcPage.objects.filterNot { it.id == obj.id })
+        val dstAfterPage = dstPage.copy(objects = dstPage.objects + moved)
+        currentPages[srcIdx] = srcAfterPage
+        currentPages[targetPageIdx] = dstAfterPage
+        selectedObjectPageIdx = targetPageIdx
+        selectedObjectId = moved.id
+        recordMultiHistory(
+            listOf(
+                PageDelta(srcIdx, srcBefore, PageSnapshot(srcAfterPage.strokes, srcAfterPage.objects)),
+                PageDelta(targetPageIdx, dstBefore, PageSnapshot(dstAfterPage.strokes, dstAfterPage.objects))
+            )
+        )
+        return true
+    }
+
+    fun copySelectedObject(): Boolean {
+        val obj = selectedObject() ?: return false
+        clipboard = ClipboardPayload(emptyList(), listOf(obj))
+        return true
+    }
+
+    fun toggleSelectedObjectCollapsed(): Boolean {
+        val idx = selectedObjectPageIdx
+        val obj = selectedObject() ?: return false
+        return updateObject(idx, obj.copy(collapsed = !obj.collapsed))
+    }
+
+    fun toggleSelectedObjectBookmark(): Boolean {
+        val idx = selectedObjectPageIdx
+        val obj = selectedObject() ?: return false
+        val nextBookmark = !obj.isBookmark
+        // Give newly converted bookmarks a crisp bookmark-banner aspect if tall
+        val nextH = if (nextBookmark && obj.height > 120f) 76f else obj.height
+        return updateObject(idx, obj.copy(isBookmark = nextBookmark, height = nextH))
+    }
+
+    fun deleteSelectedObject(): Boolean {
+        val idx = selectedObjectPageIdx
+        val id = selectedObjectId ?: return false
+        val page = currentPages.getOrNull(idx) ?: return false
+        val before = PageSnapshot(page.strokes, page.objects)
+        val updated = page.copy(objects = page.objects.filterNot { it.id == id })
+        currentPages[idx] = updated
+        clearObjectSelection()
+        recordHistory(idx, before, PageSnapshot(updated.strokes, updated.objects))
+        return true
+    }
+
+    fun deleteObjectById(pageIdx: Int, objId: String): Boolean {
+        val page = currentPages.getOrNull(pageIdx) ?: return false
+        if (page.objects.none { it.id == objId }) return false
+        val before = PageSnapshot(page.strokes, page.objects)
+        val updated = page.copy(objects = page.objects.filterNot { it.id == objId })
+        currentPages[pageIdx] = updated
+        if (selectedObjectId == objId) clearObjectSelection()
+        recordHistory(pageIdx, before, PageSnapshot(updated.strokes, updated.objects))
+        return true
+    }
+
+    fun duplicateSelectedObject(): Boolean {
+        val idx = selectedObjectPageIdx
+        val obj = selectedObject() ?: return false
+        val copy = obj.copy(id = UUID.randomUUID().toString(), x = obj.x + 28f, y = obj.y + 28f)
+        if (!addObject(idx, copy)) return false
+        selectedObjectPageIdx = idx
+        selectedObjectId = copy.id
+        return true
+    }
+
+    fun bringSelectedObjectToFront(): Boolean {
+        val idx = selectedObjectPageIdx
+        val obj = selectedObject() ?: return false
+        val page = currentPages.getOrNull(idx) ?: return false
+        if (page.objects.lastOrNull()?.id == obj.id) return false
+        val before = PageSnapshot(page.strokes, page.objects)
+        val updated = page.copy(objects = page.objects.filterNot { it.id == obj.id } + obj)
+        currentPages[idx] = updated
+        recordHistory(idx, before, PageSnapshot(updated.strokes, updated.objects))
+        return true
+    }
+
+    // ---- Filtered Lasso Selection ----
+
+    fun selectByLasso(
+        pageIdx: Int,
+        loop: List<Point>,
+        selectInk: Boolean = true,
+        selectHighlighter: Boolean = true,
+        selectTape: Boolean = true,
+        selectObjects: Boolean = true
+    ): Boolean {
+        clearObjectSelection()
+        val page = currentPages.getOrNull(pageIdx) ?: return false
+        val eligibleStrokes = page.strokes.filter { s ->
+            s.tool != Tool.ERASER && when (s.tool) {
+                Tool.HIGHLIGHTER -> selectHighlighter
+                Tool.TAPE -> selectTape
+                else -> selectInk
+            }
+        }
+        val strokes = LassoSelector.selectStrokes(eligibleStrokes, loop, page.activeLayerId)
+        val objs = if (selectObjects) LassoSelector.selectObjects(page.objects, loop, page.activeLayerId) else emptyList()
+        if (strokes.isEmpty() && objs.isEmpty()) {
+            clearSelection()
+            return false
+        }
+        lassoPageIdx = pageIdx
+        selectedStrokes = strokes
+        selectedObjects = objs
+        return true
+    }
+
+    fun selectByBox(
+        pageIdx: Int,
+        rect: RectF,
+        selectInk: Boolean = true,
+        selectHighlighter: Boolean = true,
+        selectTape: Boolean = true,
+        selectObjects: Boolean = true
+    ): Boolean {
+        val loop = listOf(
+            Point(rect.left, rect.top),
+            Point(rect.right, rect.top),
+            Point(rect.right, rect.bottom),
+            Point(rect.left, rect.bottom)
+        )
+        return selectByLasso(pageIdx, loop, selectInk, selectHighlighter, selectTape, selectObjects)
+    }
+
+    fun selectionBounds(): RectF? {
+        if (lassoPageIdx !in currentPages.indices) return null
+        if (selectedStrokes.isEmpty() && selectedObjects.isEmpty()) return null
+        var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE
+        var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+        selectedStrokes.forEach { s ->
+            s.points.forEach { p ->
+                minX = minOf(minX, p.x); minY = minOf(minY, p.y)
+                maxX = maxOf(maxX, p.x); maxY = maxOf(maxY, p.y)
+            }
+        }
+        selectedObjects.forEach { o ->
+            LassoSelector.objectCorners(o).forEach { c ->
+                minX = minOf(minX, c.x); minY = minOf(minY, c.y)
+                maxX = maxOf(maxX, c.x); maxY = maxOf(maxY, c.y)
+            }
+        }
+        return if (minX <= maxX) RectF(minX - 16f, minY - 16f, maxX + 16f, maxY + 16f) else null
+    }
+
+    fun moveSelection(dx: Float, dy: Float): Boolean {
+        val idx = lassoPageIdx
+        val page = currentPages.getOrNull(idx) ?: return false
+        if (selectedStrokes.isEmpty() && selectedObjects.isEmpty()) return false
+        val before = PageSnapshot(page.strokes, page.objects)
+
+        val strokeSet = selectedStrokes.toHashSet()
+        val objIds = selectedObjects.map { it.id }.toHashSet()
+        val newSelectedStrokes = selectedStrokes.map { LassoSelector.translateStroke(it, dx, dy) }
+        val newSelectedObjects = selectedObjects.map { it.copy(x = it.x + dx, y = it.y + dy) }
+
+        val remStrokes = page.strokes.filterNot { it in strokeSet } + newSelectedStrokes
+        val remObjects = page.objects.filterNot { it.id in objIds } + newSelectedObjects
+        val updated = page.copy(strokes = remStrokes, objects = remObjects)
+        currentPages[idx] = updated
+        selectedStrokes = newSelectedStrokes
+        selectedObjects = newSelectedObjects
+        recordHistory(idx, before, PageSnapshot(updated.strokes, updated.objects))
+        return true
+    }
+
+    /** Moves all Lasso-selected strokes (with their masks) and objects onto [targetPageIdx] in a single undo step. */
+    fun moveSelectionToPage(targetPageIdx: Int, dx: Float, dy: Float): Boolean {
+        val srcIdx = lassoPageIdx
+        if (srcIdx == targetPageIdx) return moveSelection(dx, dy)
+        val srcPage = currentPages.getOrNull(srcIdx) ?: return false
+        val dstPage = currentPages.getOrNull(targetPageIdx) ?: return false
+        if (selectedStrokes.isEmpty() && selectedObjects.isEmpty()) return false
+        if (isActiveLayerLocked(targetPageIdx)) return false
+
+        val srcBefore = PageSnapshot(srcPage.strokes, srcPage.objects)
+        val dstBefore = PageSnapshot(dstPage.strokes, dstPage.objects)
+        val strokeSet = selectedStrokes.toHashSet()
+        val objIds = selectedObjects.map { it.id }.toHashSet()
+        val dstLayer = dstPage.activeLayerId
+        val movedStrokes = selectedStrokes.map { LassoSelector.translateStroke(it, dx, dy).copy(layerId = dstLayer) }
+        val movedObjects = selectedObjects.map { it.copy(x = it.x + dx, y = it.y + dy, layerId = dstLayer) }
+
+        val srcAfter = srcPage.copy(
+            strokes = srcPage.strokes.filterNot { it in strokeSet },
+            objects = srcPage.objects.filterNot { it.id in objIds }
+        )
+        val dstAfter = dstPage.copy(
+            strokes = dstPage.strokes + movedStrokes,
+            objects = dstPage.objects + movedObjects
+        )
+        currentPages[srcIdx] = srcAfter
+        currentPages[targetPageIdx] = dstAfter
+        lassoPageIdx = targetPageIdx
+        selectedStrokes = movedStrokes
+        selectedObjects = movedObjects
+        recordMultiHistory(
+            listOf(
+                PageDelta(srcIdx, srcBefore, PageSnapshot(srcAfter.strokes, srcAfter.objects)),
+                PageDelta(targetPageIdx, dstBefore, PageSnapshot(dstAfter.strokes, dstAfter.objects))
+            )
+        )
+        return true
+    }
+
+    /**
+     * Maps all Lasso-selected strokes and objects linearly from [origBounds]
+     * into [targetBounds], supporting both aspect-locked corner resizing and
+     * independent horizontal/vertical side stretching.
+     */
+    fun transformSelection(origBounds: RectF, targetBounds: RectF): Boolean {
+        val idx = lassoPageIdx
+        val page = currentPages.getOrNull(idx) ?: return false
+        if (selectedStrokes.isEmpty() && selectedObjects.isEmpty()) return false
+        val ow = origBounds.width().coerceAtLeast(1f)
+        val oh = origBounds.height().coerceAtLeast(1f)
+        val sx = targetBounds.width().coerceAtLeast(16f) / ow
+        val sy = targetBounds.height().coerceAtLeast(16f) / oh
+
+        val before = PageSnapshot(page.strokes, page.objects)
+        val strokeSet = selectedStrokes.toHashSet()
+        val objIds = selectedObjects.map { it.id }.toHashSet()
+
+        val nextStrokes = selectedStrokes.map { s ->
+            LassoSelector.transformStroke(s, origBounds.left, origBounds.top, targetBounds.left, targetBounds.top, sx, sy)
+        }
+        val nextObjects = selectedObjects.map { o ->
+            val nx = targetBounds.left + (o.x - origBounds.left) * sx
+            val ny = targetBounds.top + (o.y - origBounds.top) * sy
+            o.copy(
+                x = nx,
+                y = ny,
+                width = (o.width * sx).coerceAtLeast(36f),
+                height = (o.height * sy).coerceAtLeast(28f)
+            )
+        }
+        val updated = page.copy(
+            strokes = page.strokes.filterNot { it in strokeSet } + nextStrokes,
+            objects = page.objects.filterNot { it.id in objIds } + nextObjects
+        )
+        currentPages[idx] = updated
+        selectedStrokes = nextStrokes
+        selectedObjects = nextObjects
+        recordHistory(idx, before, PageSnapshot(updated.strokes, updated.objects))
+        return true
+    }
+
+    fun rotateSelection(cx: Float, cy: Float, deltaDeg: Float): Boolean {
+        val idx = lassoPageIdx
+        val page = currentPages.getOrNull(idx) ?: return false
+        if (selectedStrokes.isEmpty() && selectedObjects.isEmpty()) return false
+        if (kotlin.math.abs(deltaDeg) < 0.05f) return false
+
+        val before = PageSnapshot(page.strokes, page.objects)
+        val strokeSet = selectedStrokes.toHashSet()
+        val objIds = selectedObjects.map { it.id }.toHashSet()
+
+        val rotatedStrokes = selectedStrokes.map { LassoSelector.rotateStroke(it, cx, cy, deltaDeg) }
+        val rotatedObjects = selectedObjects.map { o ->
+            val ocx = o.x + o.effectiveWidth() * 0.5f
+            val ocy = o.y + o.effectiveHeight() * 0.5f
+            val newCenter = LassoSelector.rotatePoint(Point(ocx, ocy), cx, cy, deltaDeg)
+            val normRot = (((o.rotation + deltaDeg) % 360f) + 360f) % 360f
+            o.copy(
+                x = newCenter.x - o.effectiveWidth() * 0.5f,
+                y = newCenter.y - o.effectiveHeight() * 0.5f,
+                rotation = if (normRot > 180f) normRot - 360f else normRot
+            )
+        }
+        val updated = page.copy(
+            strokes = page.strokes.filterNot { it in strokeSet } + rotatedStrokes,
+            objects = page.objects.filterNot { it.id in objIds } + rotatedObjects
+        )
+        currentPages[idx] = updated
+        selectedStrokes = rotatedStrokes
+        selectedObjects = rotatedObjects
+        recordHistory(idx, before, PageSnapshot(updated.strokes, updated.objects))
+        return true
+    }
+
+    fun scaleSelection(factor: Float): Boolean {
+        val idx = lassoPageIdx
+        val page = currentPages.getOrNull(idx) ?: return false
+        val bounds = selectionBounds() ?: return false
+        val cx = bounds.centerX(); val cy = bounds.centerY()
+        val before = PageSnapshot(page.strokes, page.objects)
+
+        val strokeSet = selectedStrokes.toHashSet()
+        val objIds = selectedObjects.map { it.id }.toHashSet()
+        val scaledStrokes = selectedStrokes.map { LassoSelector.scaleStroke(it, cx, cy, factor) }
+        val scaledObjects = selectedObjects.map { o ->
+            val nx = cx + (o.x - cx) * factor
+            val ny = cy + (o.y - cy) * factor
+            o.copy(x = nx, y = ny, width = (o.width * factor).coerceAtLeast(36f), height = (o.height * factor).coerceAtLeast(28f))
+        }
+        val updated = page.copy(
+            strokes = page.strokes.filterNot { it in strokeSet } + scaledStrokes,
+            objects = page.objects.filterNot { it.id in objIds } + scaledObjects
+        )
+        currentPages[idx] = updated
+        selectedStrokes = scaledStrokes
+        selectedObjects = scaledObjects
+        recordHistory(idx, before, PageSnapshot(updated.strokes, updated.objects))
+        return true
+    }
+
+    fun copySelection(): Boolean {
+        if (selectedStrokes.isEmpty() && selectedObjects.isEmpty()) return false
+        clipboard = ClipboardPayload(selectedStrokes.toList(), selectedObjects.toList())
+        return true
+    }
+
+    fun cutSelection(): Boolean {
+        if (!copySelection()) return false
+        return deleteSelection()
+    }
+
+    fun hasClipboard(): Boolean = clipboard != null
+
+    fun pasteSelection(targetPageIdx: Int): Boolean {
+        val payload = clipboard ?: return false
+        val page = currentPages.getOrNull(targetPageIdx) ?: return false
+        if (isActiveLayerLocked(targetPageIdx)) return false
+        val before = PageSnapshot(page.strokes, page.objects)
+        val layerId = page.activeLayerId
+        val pastedStrokes = payload.strokes.map { LassoSelector.translateStroke(it, 28f, 28f).copy(layerId = layerId) }
+        val pastedObjects = payload.objects.map {
+            it.copy(id = UUID.randomUUID().toString(), x = it.x + 28f, y = it.y + 28f, layerId = layerId)
+        }
+        val updated = page.copy(strokes = page.strokes + pastedStrokes, objects = page.objects + pastedObjects)
+        currentPages[targetPageIdx] = updated
+        lassoPageIdx = targetPageIdx
+        selectedStrokes = pastedStrokes
+        selectedObjects = pastedObjects
+        recordHistory(targetPageIdx, before, PageSnapshot(updated.strokes, updated.objects))
+        return true
+    }
+
+    /** Pastes clipboard strokes or objects centered at `(pageX, pageY)` on [targetPageIdx]. */
+    fun pasteClipboardAt(targetPageIdx: Int, pageX: Float, pageY: Float): Boolean {
+        val payload = clipboard ?: return false
+        if (payload.strokes.isEmpty() && payload.objects.isEmpty()) return false
+        val page = currentPages.getOrNull(targetPageIdx) ?: return false
+        if (isActiveLayerLocked(targetPageIdx)) return false
+
+        var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE
+        var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+        payload.strokes.forEach { s -> s.points.forEach { p -> minX = minOf(minX, p.x); minY = minOf(minY, p.y); maxX = maxOf(maxX, p.x); maxY = maxOf(maxY, p.y) } }
+        payload.objects.forEach { o -> minX = minOf(minX, o.x); minY = minOf(minY, o.y); maxX = maxOf(maxX, o.x + o.effectiveWidth()); maxY = maxOf(maxY, o.y + o.effectiveHeight()) }
+        val dx = pageX - (minX + maxX) * 0.5f
+        val dy = pageY - (minY + maxY) * 0.5f
+
+        val before = PageSnapshot(page.strokes, page.objects)
+        val layerId = page.activeLayerId
+        val pastedStrokes = payload.strokes.map { LassoSelector.translateStroke(it, dx, dy).copy(layerId = layerId) }
+        val pastedObjects = payload.objects.map {
+            it.copy(id = UUID.randomUUID().toString(), x = it.x + dx, y = it.y + dy, layerId = layerId)
+        }
+        val updated = page.copy(strokes = page.strokes + pastedStrokes, objects = page.objects + pastedObjects)
+        currentPages[targetPageIdx] = updated
+        if (pastedStrokes.isEmpty() && pastedObjects.size == 1) {
+            selectObject(targetPageIdx, pastedObjects.first())
+        } else {
+            clearObjectSelection()
+            lassoPageIdx = targetPageIdx
+            selectedStrokes = pastedStrokes
+            selectedObjects = pastedObjects
+        }
+        recordHistory(targetPageIdx, before, PageSnapshot(updated.strokes, updated.objects))
+        return true
+    }
+
+    fun duplicateSelection(): Boolean {
+        if (!copySelection()) return false
+        return pasteSelection(lassoPageIdx)
+    }
+
+    fun deleteSelection(): Boolean {
+        val idx = lassoPageIdx
+        val page = currentPages.getOrNull(idx) ?: return false
+        if (selectedStrokes.isEmpty() && selectedObjects.isEmpty()) return false
+        val before = PageSnapshot(page.strokes, page.objects)
+        val strokeSet = selectedStrokes.toHashSet()
+        val objIds = selectedObjects.map { it.id }.toHashSet()
+        val updated = page.copy(
+            strokes = page.strokes.filterNot { it in strokeSet },
+            objects = page.objects.filterNot { it.id in objIds }
+        )
+        currentPages[idx] = updated
+        clearSelection()
+        recordHistory(idx, before, PageSnapshot(updated.strokes, updated.objects))
+        return true
+    }
+
+    fun recolorSelection(color: Int): Boolean {
+        val idx = lassoPageIdx
+        val page = currentPages.getOrNull(idx) ?: return false
+        if (selectedStrokes.isEmpty() && selectedObjects.isEmpty()) return false
+        val before = PageSnapshot(page.strokes, page.objects)
+        val strokeSet = selectedStrokes.toHashSet()
+        val objIds = selectedObjects.map { it.id }.toHashSet()
+        val recoloredStrokes = selectedStrokes.map { it.copy(color = color) }
+        val recoloredObjs = selectedObjects.map { it.copy(color = color) }
+        val updated = page.copy(
+            strokes = page.strokes.filterNot { it in strokeSet } + recoloredStrokes,
+            objects = page.objects.filterNot { it.id in objIds } + recoloredObjs
+        )
+        currentPages[idx] = updated
+        selectedStrokes = recoloredStrokes
+        selectedObjects = recoloredObjs
+        recordHistory(idx, before, PageSnapshot(updated.strokes, updated.objects))
+        return true
+    }
+
+    fun clearSelection() {
+        lassoPageIdx = -1
+        selectedStrokes = emptyList()
+        selectedObjects = emptyList()
+    }
+
+    fun addObject(pageIdx: Int, obj: PageObject): Boolean {
+        val page = currentPages.getOrNull(pageIdx) ?: return false
+        if (isActiveLayerLocked(pageIdx)) return false
+        val before = PageSnapshot(page.strokes, page.objects)
+        val updated = page.copy(objects = page.objects + obj.copy(layerId = page.activeLayerId))
+        currentPages[pageIdx] = updated
+        recordHistory(pageIdx, before, PageSnapshot(updated.strokes, updated.objects))
+        return true
+    }
+
+    fun updateObject(pageIdx: Int, obj: PageObject): Boolean {
+        val page = currentPages.getOrNull(pageIdx) ?: return false
+        val before = PageSnapshot(page.strokes, page.objects)
+        val updated = page.copy(objects = page.objects.map { if (it.id == obj.id) obj else it })
+        currentPages[pageIdx] = updated
+        recordHistory(pageIdx, before, PageSnapshot(updated.strokes, updated.objects))
+        return true
+    }
+
+    fun clearPage(pageIdx: Int): Boolean {
+        val page = currentPages.getOrNull(pageIdx) ?: return false
+        if (page.strokes.isEmpty() && page.objects.isEmpty()) return false
+        val before = PageSnapshot(page.strokes, page.objects)
+        val updated = page.copy(strokes = emptyList(), objects = emptyList())
+        currentPages[pageIdx] = updated
+        clearSelection()
+        clearObjectSelection()
+        recordHistory(pageIdx, before, PageSnapshot(emptyList(), emptyList()))
+        return true
+    }
+
+    fun addAsset(path: String, bytes: ByteArray) {
+        doc = doc.copy(assets = doc.assets + (path to bytes))
+        assetCache.remove(path)
+    }
+
+    private fun maybeAutoAppendPage(writtenPageIdx: Int) {
+        if (doc.autoAddPage && doc.kind == NoteKind.NOTEBOOK && writtenPageIdx == currentPages.lastIndex) {
+            currentPages.add(Page.fromTemplate(doc.defaultTemplate))
+        }
+    }
+
+    private fun recordHistory(pageIdx: Int, before: PageSnapshot, after: PageSnapshot) {
+        undoStack.add(HistoryEntry(listOf(PageDelta(pageIdx, before, after))))
+        redoStack.clear()
+    }
+
+    private fun recordMultiHistory(deltas: List<PageDelta>) {
+        undoStack.add(HistoryEntry(deltas))
+        redoStack.clear()
+    }
+
+    fun pageLayoutRects(gap: Float = PAGE_GAP): List<RectF> {
+        val rects = ArrayList<RectF>(currentPages.size)
+        if (doc.twoPageSpread && currentPages.size > 1) {
+            if (doc.turnHorizontal) {
+                var x = 0f
+                var i = 0
+                while (i < currentPages.size) {
+                    val leftP = currentPages[i]
+                    rects.add(RectF(x, 0f, x + leftP.width, leftP.height))
+                    x += leftP.width
+                    if (i + 1 < currentPages.size) {
+                        x += SPREAD_INNER_GAP
+                        val rightP = currentPages[i + 1]
+                        rects.add(RectF(x, 0f, x + rightP.width, rightP.height))
+                        x += rightP.width
+                    }
+                    x += gap * 1.5f
+                    i += 2
+                }
+            } else {
+                var y = 0f
+                var i = 0
+                while (i < currentPages.size) {
+                    val leftP = currentPages[i]
+                    rects.add(RectF(0f, y, leftP.width, y + leftP.height))
+                    var rowH = leftP.height
+                    if (i + 1 < currentPages.size) {
+                        val rightP = currentPages[i + 1]
+                        val rx = leftP.width + SPREAD_INNER_GAP
+                        rects.add(RectF(rx, y, rx + rightP.width, y + rightP.height))
+                        rowH = maxOf(rowH, rightP.height)
+                    }
+                    y += rowH + gap
+                    i += 2
+                }
+            }
+            return rects
+        }
+
+        var pos = 0f
+        for (p in currentPages) {
+            if (doc.turnHorizontal) {
+                rects.add(RectF(pos, 0f, pos + p.width, p.height))
+                pos += p.width + gap
+            } else {
+                rects.add(RectF(0f, pos, p.width, pos + p.height))
+                pos += p.height + gap
+            }
+        }
+        return rects
+    }
+
+    fun hitTestPage(wx: Float, wy: Float, gap: Float = PAGE_GAP): Int {
+        if (doc.kind == NoteKind.WHITEBOARD) return 0
+        val rects = pageLayoutRects(gap)
+        for (i in rects.indices) {
+            val r = rects[i]
+            if (wx in (r.left - 24f)..(r.right + 24f) && wy in (r.top - 24f)..(r.bottom + 24f)) return i
+        }
+        return -1
+    }
+
+    fun pageAtCenter(centerWorldX: Float, centerWorldY: Float, gap: Float = PAGE_GAP): Int {
+        if (doc.kind == NoteKind.WHITEBOARD || currentPages.size <= 1) return 0
+        val rects = pageLayoutRects(gap)
+        var bestIdx = 0
+        var bestDist = Float.MAX_VALUE
+        for (i in rects.indices) {
+            val r = rects[i]
+            if (r.contains(centerWorldX, centerWorldY)) return i
+            val d = hypot((r.centerX() - centerWorldX).toDouble(), (r.centerY() - centerWorldY).toDouble()).toFloat()
+            if (d < bestDist) { bestDist = d; bestIdx = i }
+        }
+        return bestIdx
+    }
+
+    fun assetBitmap(key: String?): Bitmap? {
+        if (key == null) return null
+        assetCache.get(key)?.let { if (!it.isRecycled) return it }
+        val bytes = doc.assets[key] ?: return null
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { assetCache.put(key, it) }
+    }
+
+    companion object {
+        const val PAGE_GAP = 36f
+        const val SPREAD_INNER_GAP = 14f
+        private var clipboard: ClipboardPayload? = null
+    }
+}
