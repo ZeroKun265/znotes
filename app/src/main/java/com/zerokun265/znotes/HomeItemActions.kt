@@ -34,22 +34,6 @@ object HomeItemActions {
                 NewAction.NEW_FOLDER -> onNewFolder()
                 NewAction.IMPORT_PDF -> onImport(ImportType.PDF, arrayOf("application/pdf"))
                 NewAction.IMPORT_IMAGE -> onImport(ImportType.IMAGE, arrayOf("image/*"))
-                NewAction.IMPORT_PPT -> onImport(
-                    ImportType.PPT,
-                    arrayOf(
-                        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                        "application/vnd.ms-powerpoint",
-                        "*/*"
-                    )
-                )
-                NewAction.IMPORT_WORD -> onImport(
-                    ImportType.WORD,
-                    arrayOf(
-                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                        "application/msword",
-                        "*/*"
-                    )
-                )
                 NewAction.IMPORT_EPUB -> onImport(
                     ImportType.EPUB,
                     arrayOf("application/epub+zip", "application/octet-stream", "*/*")
@@ -301,11 +285,26 @@ object HomeItemActions {
                         kind = imported.doc.kind,
                         pageCount = imported.doc.pages.size
                     )
+                    LibraryStore.putPendingOpenDoc(note.id, imported.doc)
                     Thread {
+                        // Tiny JSON write (~10 KB, < 5ms) so library & note exist immediately
                         store.saveDoc(note.id, imported.doc)
-                        ThumbnailCache.renderAndSave(activity, note.id, imported.doc)
                         store.save(library)
                         activity.runOnUiThread { onImported(note) }
+
+                        // Thumbnail + PDF outline extraction run quietly in the background
+                        ThumbnailCache.renderAndSave(activity, note.id, imported.doc)
+                        val pdfFile = imported.sidecarPdfFile
+                        if (pdfFile != null && pdfFile.exists() && pdfFile.length() <= 120L * 1024L * 1024L) {
+                            val outlines = runCatching {
+                                com.zerokun265.znotes.core.PdfOutlineExtractor.extractOutlines(pdfFile.readBytes())
+                                    .filter { it.pageIndex in imported.doc.pages.indices }
+                            }.getOrDefault(emptyList())
+                            if (outlines.isNotEmpty()) {
+                                val latest = store.loadDoc(note.id, imported.doc.kind)
+                                store.saveDoc(note.id, latest.copy(outlines = outlines))
+                            }
+                        }
                     }.start()
                 }.onFailure { err ->
                     MaterialAlertDialogBuilder(activity)

@@ -4,8 +4,6 @@ import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
 import android.media.ExifInterface
@@ -16,23 +14,29 @@ import com.zerokun265.znotes.core.DocumentExtractor
 import com.zerokun265.znotes.core.FreenotesImporter
 import com.zerokun265.znotes.core.NoteKind
 import com.zerokun265.znotes.core.NotebookDoc
-import com.zerokun265.znotes.core.OfficeDocumentParser
 import com.zerokun265.znotes.core.OutlineEntry
 import com.zerokun265.znotes.core.Page
-import com.zerokun265.znotes.core.PdfOutlineExtractor
 import com.zerokun265.znotes.core.SvgImporter
 import com.zerokun265.znotes.core.TemplateSpec
 import java.io.ByteArrayInputStream
 import java.io.File
-import kotlin.math.roundToInt
+import java.io.FileOutputStream
+import java.util.UUID
 
-enum class ImportType { PDF, PPT, WORD, EPUB, IMAGE, SVG, FREENOTES }
+enum class ImportType { PDF, EPUB, IMAGE, SVG, FREENOTES }
 
-data class ImportedNote(val title: String, val doc: NotebookDoc)
+data class ImportedNote(
+    val title: String,
+    val doc: NotebookDoc,
+    val sidecarPdfFile: File? = null
+)
 
 /**
- * Imports PDF, PPT/PPTX, Word DOC/DOCX, EPUB, and images into multi-page
- * annotatable NotebookDoc archives (.onote). Must run off the main thread.
+ * Fast document importer for PDF, EPUB, Images, SVG, and FreeNotes archives.
+ *
+ * PDFs are streamed once directly into a local sidecar (`filesDir/notes/<id>.pdf`)
+ * with zero full-file RAM buffering and zero temp copies, so importing a 70-page
+ * PDF finishes in a fraction of a second and auto-saves write only tiny JSON deltas.
  */
 object DocumentImporter {
 
@@ -42,10 +46,8 @@ object DocumentImporter {
         val fallbackTitle = rawName.substringBeforeLast('.').ifBlank { type.name }
 
         return when (type) {
-            ImportType.PDF -> importPdf(context, cr, uri, fallbackTitle)
+            ImportType.PDF -> importPdfStreaming(context, cr, uri, fallbackTitle)
             ImportType.IMAGE -> importImage(cr, uri, fallbackTitle)
-            ImportType.PPT -> importPpt(cr, uri, fallbackTitle)
-            ImportType.WORD -> importWord(cr, uri, fallbackTitle)
             ImportType.EPUB -> importEpub(cr, uri, fallbackTitle)
             ImportType.SVG -> importSvg(cr, uri, fallbackTitle)
             ImportType.FREENOTES -> importFreenotes(context, cr, uri, fallbackTitle)
@@ -53,60 +55,61 @@ object DocumentImporter {
     }
 
     /**
-     * Instant vector-backed PDF import: embeds the original PDF binary once under
-     * `assets/source.pdf`, extracts native PDF outlines/table-of-contents, and
-     * reads only page dimensions (< 0.3s for 70+ pages) so pages render cleanly
-     * at native screen DPI at any zoom level via [PdfPageRenderCache].
+     * Streams the PDF directly from [uri] into `filesDir/notes/<uuid>.pdf` (one
+     * sequential write, no full-file ByteArray allocation!), reads page dimensions
+     * via `PdfRenderer`, and returns immediately. Outlines are extracted off the
+     * critical path in the background.
      */
-    private fun importPdf(context: Context, cr: ContentResolver, uri: Uri, title: String): ImportedNote {
-        val pdfBytes = cr.openInputStream(uri)?.use { it.readBytes() }
-            ?: throw IllegalStateException("Cannot read PDF file")
-        val (pages, assets) = buildVectorPdfPages(context, pdfBytes)
-        val outlines = PdfOutlineExtractor.extractOutlines(pdfBytes).filter { it.pageIndex in pages.indices }
-        return ImportedNote(
-            title,
-            NotebookDoc(kind = NoteKind.NOTEBOOK, defaultTemplate = TemplateSpec(), pages = pages, outlines = outlines, assets = assets)
-        )
-    }
+    private fun importPdfStreaming(context: Context, cr: ContentResolver, uri: Uri, title: String): ImportedNote {
+        val notesDir = File(context.filesDir, "notes").apply { mkdirs() }
+        val sidecarName = "pdf_${UUID.randomUUID().toString().take(12)}.pdf"
+        val sidecarFile = File(notesDir, sidecarName)
 
-    private fun buildVectorPdfPages(
-        context: Context,
-        pdfBytes: ByteArray
-    ): Pair<MutableList<Page>, LinkedHashMap<String, ByteArray>> {
-        val tmp = File.createTempFile("pdf_meta_", ".pdf", context.cacheDir)
-        val dims = mutableListOf<Pair<Float, Float>>()
         try {
-            tmp.writeBytes(pdfBytes)
-            ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
-                PdfRenderer(fd).use { renderer ->
-                    require(renderer.pageCount > 0) { "PDF has no pages" }
-                    for (i in 0 until renderer.pageCount) {
-                        renderer.openPage(i).use { pdfPage ->
-                            dims.add(pdfPage.width.coerceAtLeast(1).toFloat() to pdfPage.height.coerceAtLeast(1).toFloat())
-                        }
-                    }
+            cr.openInputStream(uri)?.use { input ->
+                FileOutputStream(sidecarFile).use { output ->
+                    input.copyTo(output, bufferSize = 64 * 1024)
                 }
-            }
-        } finally {
-            tmp.delete()
-        }
+            } ?: throw IllegalStateException("Cannot read PDF file")
 
-        val assetPath = "assets/source.pdf"
-        val pages = mutableListOf<Page>()
-        dims.forEachIndexed { i, (pw, ph) ->
-            val pageH = Page.WIDTH * ph / pw
-            pages.add(
+            val dims = readPdfPageDims(sidecarFile)
+            val assetPath = "${LibraryStore.PDF_SIDECAR_PREFIX}$sidecarName"
+            val pages = dims.mapIndexed { i, (pw, ph) ->
                 Page(
                     width = Page.WIDTH,
-                    height = pageH,
+                    height = Page.WIDTH * ph / pw,
                     pdfAssetPath = assetPath,
                     pdfPageIndex = i
                 )
+            }
+            return ImportedNote(
+                title = title,
+                doc = NotebookDoc(
+                    kind = NoteKind.NOTEBOOK,
+                    defaultTemplate = TemplateSpec(),
+                    pages = pages
+                ),
+                sidecarPdfFile = sidecarFile
             )
+        } catch (e: Exception) {
+            runCatching { sidecarFile.delete() }
+            throw e
         }
-        val assets = LinkedHashMap<String, ByteArray>()
-        assets[assetPath] = pdfBytes
-        return pages to assets
+    }
+
+    private fun readPdfPageDims(pdfFile: File): List<Pair<Float, Float>> {
+        val dims = ArrayList<Pair<Float, Float>>(32)
+        ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+            PdfRenderer(fd).use { renderer ->
+                require(renderer.pageCount > 0) { "PDF has no pages" }
+                for (i in 0 until renderer.pageCount) {
+                    renderer.openPage(i).use { pdfPage ->
+                        dims.add(pdfPage.width.coerceAtLeast(1).toFloat() to pdfPage.height.coerceAtLeast(1).toFloat())
+                    }
+                }
+            }
+        }
+        return dims
     }
 
     private fun importSvg(cr: ContentResolver, uri: Uri, title: String): ImportedNote {
@@ -123,8 +126,16 @@ object DocumentImporter {
         res.doc?.let { return ImportedNote(title, it) }
         val pdfBytes = res.embeddedPdfBytes
             ?: throw IllegalArgumentException("No supported pages found in FreeNotes file")
-        val (pages, assets) = buildVectorPdfPages(context, pdfBytes)
-        val outlines = PdfOutlineExtractor.extractOutlines(pdfBytes).filter { it.pageIndex in pages.indices }
+
+        val notesDir = File(context.filesDir, "notes").apply { mkdirs() }
+        val sidecarName = "pdf_${UUID.randomUUID().toString().take(12)}.pdf"
+        val sidecarFile = File(notesDir, sidecarName).apply { writeBytes(pdfBytes) }
+        val dims = readPdfPageDims(sidecarFile)
+        val assetPath = "${LibraryStore.PDF_SIDECAR_PREFIX}$sidecarName"
+        val pages = dims.mapIndexed { i, (pw, ph) ->
+            Page(width = Page.WIDTH, height = Page.WIDTH * ph / pw, pdfAssetPath = assetPath, pdfPageIndex = i)
+        }.toMutableList()
+
         res.overlayPages.forEachIndexed { idx, overlay ->
             if (idx < pages.size) {
                 val base = pages[idx]
@@ -140,8 +151,9 @@ object DocumentImporter {
             }
         }
         return ImportedNote(
-            title,
-            NotebookDoc(kind = NoteKind.NOTEBOOK, defaultTemplate = TemplateSpec(), pages = pages, outlines = outlines, assets = assets)
+            title = title,
+            doc = NotebookDoc(kind = NoteKind.NOTEBOOK, defaultTemplate = TemplateSpec(), pages = pages),
+            sidecarPdfFile = sidecarFile
         )
     }
 
@@ -179,104 +191,6 @@ object DocumentImporter {
         )
     }
 
-    private fun importPpt(cr: ContentResolver, uri: Uri, fallbackTitle: String): ImportedNote {
-        val bytes = cr.openInputStream(uri)?.use { it.readBytes() }
-            ?: throw IllegalStateException("Cannot read PowerPoint file")
-        if (isZip(bytes)) {
-            val rich = runCatching { OfficeDocumentParser.parsePptx(ByteArrayInputStream(bytes)) }.getOrNull()
-            if (rich != null && rich.slides.isNotEmpty()) {
-                val vec = OfficeDocumentRenderer.renderPptxToVectorPdf(rich)
-                val title = rich.title?.takeIf { it.isNotBlank() } ?: fallbackTitle
-                val assetPath = "assets/source.pdf"
-                val pages = mutableListOf<Page>()
-                val outlines = mutableListOf<OutlineEntry>()
-                vec.pagesMeta.forEachIndexed { idx, pm ->
-                    pages.add(
-                        Page(
-                            width = pm.width,
-                            height = pm.height,
-                            pdfAssetPath = assetPath,
-                            pdfPageIndex = idx,
-                            extractedText = pm.extractedText
-                        )
-                    )
-                    pm.headingTitle?.takeIf { it.isNotBlank() }?.let { outlines.add(OutlineEntry(it, idx, 0)) }
-                }
-                return ImportedNote(
-                    title,
-                    NotebookDoc(kind = NoteKind.NOTEBOOK, pages = pages, outlines = outlines, assets = mapOf(assetPath to vec.pdfBytes))
-                )
-            }
-        }
-        val extracted = if (isZip(bytes)) {
-            DocumentExtractor.extractPptx(ByteArrayInputStream(bytes))
-        } else {
-            DocumentExtractor.extractLegacyText(ByteArrayInputStream(bytes), fallbackTitle)
-        }
-        val title = extracted.title?.takeIf { it.isNotBlank() } ?: fallbackTitle
-        val pages = mutableListOf<Page>()
-        val assets = LinkedHashMap<String, ByteArray>()
-        val outlines = mutableListOf<OutlineEntry>()
-        val total = extracted.pages.size
-        extracted.pages.forEachIndexed { idx, ep ->
-            val assetPath = "assets/slide_${idx + 1}.png"
-            assets[assetPath] = DocumentBitmapRenderer.renderSlidePng(ep, idx + 1, total)
-            val txt = (listOfNotNull(ep.title) + ep.blocks.map { it.text }).joinToString("\n")
-            pages.add(Page(width = 1600f, height = 900f, backgroundAsset = assetPath, extractedText = txt))
-            ep.title?.takeIf { it.isNotBlank() }?.let { outlines.add(OutlineEntry(it, idx, 0)) }
-        }
-        return ImportedNote(title, NotebookDoc(kind = NoteKind.NOTEBOOK, pages = pages, outlines = outlines, assets = assets))
-    }
-
-    private fun importWord(cr: ContentResolver, uri: Uri, fallbackTitle: String): ImportedNote {
-        val bytes = cr.openInputStream(uri)?.use { it.readBytes() }
-            ?: throw IllegalStateException("Cannot read Word file")
-        if (isZip(bytes)) {
-            val rich = runCatching { OfficeDocumentParser.parseDocx(ByteArrayInputStream(bytes)) }.getOrNull()
-            if (rich != null && rich.blocks.isNotEmpty()) {
-                val vec = OfficeDocumentRenderer.renderDocxToVectorPdf(rich)
-                val title = rich.title?.takeIf { it.isNotBlank() } ?: fallbackTitle
-                val assetPath = "assets/source.pdf"
-                val pages = mutableListOf<Page>()
-                val outlines = mutableListOf<OutlineEntry>()
-                vec.pagesMeta.forEachIndexed { idx, pm ->
-                    pages.add(
-                        Page(
-                            width = pm.width,
-                            height = pm.height,
-                            pdfAssetPath = assetPath,
-                            pdfPageIndex = idx,
-                            extractedText = pm.extractedText
-                        )
-                    )
-                    pm.headingTitle?.takeIf { it.isNotBlank() }?.let { outlines.add(OutlineEntry(it, idx, 0)) }
-                }
-                return ImportedNote(
-                    title,
-                    NotebookDoc(kind = NoteKind.NOTEBOOK, pages = pages, outlines = outlines, assets = mapOf(assetPath to vec.pdfBytes))
-                )
-            }
-        }
-        val extracted = if (isZip(bytes)) {
-            DocumentExtractor.extractDocx(ByteArrayInputStream(bytes))
-        } else {
-            DocumentExtractor.extractLegacyText(ByteArrayInputStream(bytes), fallbackTitle)
-        }
-        val title = extracted.title?.takeIf { it.isNotBlank() } ?: fallbackTitle
-        val pages = mutableListOf<Page>()
-        val assets = LinkedHashMap<String, ByteArray>()
-        val outlines = mutableListOf<OutlineEntry>()
-        val total = extracted.pages.size
-        extracted.pages.forEachIndexed { idx, ep ->
-            val assetPath = "assets/doc_${idx + 1}.png"
-            assets[assetPath] = DocumentBitmapRenderer.renderDocumentPagePng(ep, idx + 1, total, serif = false)
-            val txt = (listOfNotNull(ep.title) + ep.blocks.map { it.text }).joinToString("\n")
-            pages.add(Page(width = Page.WIDTH, height = Page.HEIGHT, backgroundAsset = assetPath, extractedText = txt))
-            ep.blocks.firstOrNull { it.isHeading }?.let { outlines.add(OutlineEntry(it.text, idx, 0)) }
-        }
-        return ImportedNote(title, NotebookDoc(kind = NoteKind.NOTEBOOK, pages = pages, outlines = outlines, assets = assets))
-    }
-
     private fun importEpub(cr: ContentResolver, uri: Uri, fallbackTitle: String): ImportedNote {
         val bytes = cr.openInputStream(uri)?.use { it.readBytes() }
             ?: throw IllegalStateException("Cannot read EPUB file")
@@ -296,9 +210,6 @@ object DocumentImporter {
         return ImportedNote(title, NotebookDoc(kind = NoteKind.NOTEBOOK, pages = pages, outlines = outlines, assets = assets))
     }
 
-    private fun isZip(bytes: ByteArray): Boolean =
-        bytes.size >= 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte()
-
     private fun rotateIfNeeded(bmp: Bitmap, orientation: Int): Bitmap {
         val deg = when (orientation) {
             ExifInterface.ORIENTATION_ROTATE_90 -> 90f
@@ -306,19 +217,18 @@ object DocumentImporter {
             ExifInterface.ORIENTATION_ROTATE_270 -> 270f
             else -> return bmp
         }
-        val matrix = Matrix().apply { postRotate(deg) }
-        val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
-        if (rotated !== bmp) bmp.recycle()
+        val m = Matrix().apply { postRotate(deg) }
+        val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+        if (rotated != bmp) bmp.recycle()
         return rotated
     }
 
     private fun resolveFileName(cr: ContentResolver, uri: Uri): String {
-        cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) {
-                val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0) c.getString(idx)?.let { if (it.isNotBlank()) return it }
+        runCatching {
+            cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) return c.getString(0).orEmpty()
             }
         }
-        return uri.lastPathSegment?.substringAfterLast('/') ?: "Imported"
+        return uri.lastPathSegment?.substringAfterLast('/').orEmpty()
     }
 }

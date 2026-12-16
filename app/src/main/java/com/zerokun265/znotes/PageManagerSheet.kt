@@ -395,19 +395,16 @@ object PageManagerSheet {
                 holder.thumbImg.setImageBitmap(cached)
                 holder.thumbImg.visibility = View.VISIBLE
             } else if (page.pdfAssetPath != null && page.pdfPageIndex != null && !page.hasAnnotations() && !doc.smartDarkInversion) {
-                val pdfBytes = doc.assets[page.pdfAssetPath]
-                val fastThumb = pdfBytes?.let { PdfPageRenderCache.getCachedThumbnail(page.pdfAssetPath!!, it, page.pdfPageIndex!!) }
+                val fastThumb = PdfPageRenderCache.getCachedThumbnail(ctx, page.pdfAssetPath!!, doc.assets, page.pdfPageIndex!!)
                 if (fastThumb != null) {
                     holder.thumbImg.setImageBitmap(fastThumb)
                     holder.thumbImg.visibility = View.VISIBLE
                 } else {
                     holder.thumbImg.visibility = View.GONE
-                    if (pdfBytes != null) {
-                        PdfPageRenderCache.requestThumbnail(ctx, page.pdfAssetPath!!, pdfBytes, page.pdfPageIndex!!) { bmp ->
-                            if (holder.thumbImg.tag == pageIdx && !bmp.isRecycled) {
-                                holder.thumbImg.setImageBitmap(bmp)
-                                holder.thumbImg.visibility = View.VISIBLE
-                            }
+                    PdfPageRenderCache.requestThumbnail(ctx, page.pdfAssetPath!!, doc.assets, page.pdfPageIndex!!) { bmp ->
+                        if (holder.thumbImg.tag == pageIdx && !bmp.isRecycled) {
+                            holder.thumbImg.setImageBitmap(bmp)
+                            holder.thumbImg.visibility = View.VISIBLE
                         }
                     }
                 }
@@ -421,9 +418,7 @@ object PageManagerSheet {
                     val c = Canvas(bmp)
                     c.scale(scale, scale)
                     val pdfBg = if (page.pdfAssetPath != null && page.pdfPageIndex != null) {
-                        doc.assets[page.pdfAssetPath]?.let { bytes ->
-                            PdfPageRenderCache.renderSync(ctx, page.pdfAssetPath!!, bytes, page.pdfPageIndex!!, tw)
-                        }
+                        PdfPageRenderCache.renderSync(ctx, page.pdfAssetPath!!, doc.assets, page.pdfPageIndex!!, tw)
                     } else null
                     val bg = pdfBg ?: page.backgroundAsset?.let { doc.assets[it] }?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
                     PageRenderer.drawPage(

@@ -21,6 +21,31 @@ class LibraryStore(private val context: Context) {
 
     fun noteFile(id: String): File = File(notesDir, "$id.onote")
 
+    fun pdfSidecarFile(fileName: String): File = File(notesDir, fileName)
+
+    /** Resolves any local sidecar PDFs (`file:<name>`) into embedded `assets/` for portable `.onote` export. */
+    fun materializeForExport(doc: NotebookDoc): NotebookDoc {
+        val sidecars = doc.pages.mapNotNull { it.pdfAssetPath }.filter { it.startsWith(PDF_SIDECAR_PREFIX) }.distinct()
+        if (sidecars.isEmpty()) return doc
+        val extraAssets = LinkedHashMap<String, ByteArray>(doc.assets)
+        val remap = HashMap<String, String>()
+        sidecars.forEachIndexed { idx, path ->
+            val fname = path.removePrefix(PDF_SIDECAR_PREFIX)
+            val f = pdfSidecarFile(fname)
+            if (f.exists() && f.length() > 0) {
+                val embedded = if (idx == 0) "assets/source.pdf" else "assets/source_${idx + 1}.pdf"
+                extraAssets[embedded] = f.readBytes()
+                remap[path] = embedded
+            }
+        }
+        if (remap.isEmpty()) return doc
+        val updatedPages = doc.pages.map { p ->
+            val mapped = p.pdfAssetPath?.let { remap[it] }
+            if (mapped != null) p.copy(pdfAssetPath = mapped) else p
+        }
+        return doc.copy(pages = updatedPages, assets = extraAssets)
+    }
+
     fun load(): Library = synchronized(ioLock) {
         return try {
             if (file.exists() && file.length() > 0) {
@@ -75,7 +100,22 @@ class LibraryStore(private val context: Context) {
 
     fun deleteNoteFile(id: String) = synchronized(ioLock) {
         val f = noteFile(id)
-        if (f.exists()) f.delete()
+        if (f.exists()) {
+            // Also clean up any local sidecar PDF referenced by this note
+            runCatching {
+                val doc = f.inputStream().use { NoteCodec.readDoc(it) }
+                doc.pages.mapNotNull { it.pdfAssetPath }
+                    .filter { it.startsWith(PDF_SIDECAR_PREFIX) }
+                    .distinct()
+                    .forEach { p ->
+                        val sidecar = pdfSidecarFile(p.removePrefix(PDF_SIDECAR_PREFIX))
+                        if (sidecar.exists()) sidecar.delete()
+                    }
+            }
+            f.delete()
+        }
+        val legacyPdf = File(notesDir, "$id.pdf")
+        if (legacyPdf.exists()) legacyPdf.delete()
     }
 
     private fun atomicWrite(target: File, writeFn: (java.io.OutputStream) -> Unit) {
@@ -101,7 +141,23 @@ class LibraryStore(private val context: Context) {
     }
 
     companion object {
+        const val PDF_SIDECAR_PREFIX = "file:"
         private const val TAG = "LibraryStore"
         private val ioLock = Any()
+        @Volatile private var pendingOpenId: String? = null
+        @Volatile private var pendingOpenDoc: NotebookDoc? = null
+
+        fun putPendingOpenDoc(id: String, doc: NotebookDoc) {
+            pendingOpenId = id
+            pendingOpenDoc = doc
+        }
+
+        fun takePendingOpenDoc(id: String): NotebookDoc? {
+            if (pendingOpenId != id) return null
+            val d = pendingOpenDoc
+            pendingOpenId = null
+            pendingOpenDoc = null
+            return d
+        }
     }
 }

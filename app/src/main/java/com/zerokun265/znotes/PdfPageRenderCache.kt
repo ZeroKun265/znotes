@@ -30,18 +30,12 @@ data class PdfDetailTile(
  * Zero-flicker, razor-sharp PDF renderer backed by Android's native vector
  * [PdfRenderer] (`ARGB_8888`, required by `PdfRenderer.Page.render`).
  *
- * 3-tier isolated cache architecture:
- * 1. **Base page cache** (`baseCache`, 48–96 MB): renders each visible page once
- *    at crisp `1150px` width (~7 MB/page). Never evicted by zooming, so pages
- *    NEVER blink or flash blank.
- * 2. **Zoom viewport detail tile** (`detailCache`, 24 MB): when zoomed in
- *    (`pageScreenWidth > 1300px`), renders ONLY the visible sub-rectangle of the
- *    page at 1:1 native screen pixels (capped at 1360px/side, ~6 MB) using
- *    `PdfRenderer.Page.render(bmp, null, transformMatrix, ...)`. Keeps text
- *    crystal-clear even at 500–600% zoom with minimal memory.
- * 3. **Thumbnail cache** (`thumbCache`, 12 MB + disk JPEG cache): completely
- *    isolated from canvas zoom so page browser thumbnails appear instantaneously
- *    and never regenerate when zooming.
+ * Supports BOTH zero-copy local sidecar PDFs (`file:<id>.pdf` in `filesDir/notes/`)
+ * AND legacy embedded PDFs (`assets/source.pdf` in `doc.assets`), with 3 isolated
+ * caches:
+ * 1. `baseCache` (24–52 MB): full `1024px` pages, never evicted on zoom.
+ * 2. `detailCache` (14 MB): 1:1 screen-DPI zoomed viewport tiles (`<= 1280px/side`).
+ * 3. `thumbCache` (8 MB + disk JPEG cache): instant Page Manager thumbnails.
  */
 object PdfPageRenderCache {
 
@@ -76,22 +70,25 @@ object PdfPageRenderCache {
     private const val THUMB_WIDTH = 220
     private const val MAX_TILE_SIDE = 1280
 
-    fun pdfKey(assetPath: String, bytes: ByteArray): String =
-        "${assetPath.hashCode()}_${bytes.size}_${bytes.firstOrNull()?.toInt() ?: 0}_${bytes.lastOrNull()?.toInt() ?: 0}"
+    /** Resolves either a zero-copy sidecar `file:<name>` or an embedded asset key. */
+    fun resolveKey(context: Context, assetPath: String, assets: Map<String, ByteArray>): String? {
+        if (assetPath.startsWith(LibraryStore.PDF_SIDECAR_PREFIX)) {
+            val f = File(File(context.filesDir, "notes"), assetPath.removePrefix(LibraryStore.PDF_SIDECAR_PREFIX))
+            if (!f.exists() || f.length() == 0L) return null
+            return "f_${f.name.hashCode()}_${f.length()}_${f.lastModified()}"
+        }
+        val bytes = assets[assetPath] ?: return null
+        return "a_${assetPath.hashCode()}_${bytes.size}_${bytes.firstOrNull()?.toInt() ?: 0}_${bytes.lastOrNull()?.toInt() ?: 0}"
+    }
 
-    /**
-     * Returns the crisp base page bitmap (`1150px ARGB_8888`) for `(pdfBytes, pageIndex)`.
-     * Never evicts or downgrades on zoom; falls back to cached thumbnail while the base
-     * page renders asynchronously so pages NEVER blink white.
-     */
     fun getOrRequestBasePage(
         context: Context,
         assetPath: String,
-        pdfBytes: ByteArray,
+        assets: Map<String, ByteArray>,
         pageIndex: Int,
         onReady: () -> Unit
     ): Bitmap? {
-        val keyPrefix = pdfKey(assetPath, pdfBytes)
+        val keyPrefix = resolveKey(context, assetPath, assets) ?: return null
         val baseKey = "$keyPrefix:$pageIndex"
 
         baseCache.get(baseKey)?.let { if (!it.isRecycled) return it }
@@ -99,9 +96,10 @@ object PdfPageRenderCache {
         val flightKey = "base:$baseKey"
         if (inFlight.add(flightKey)) {
             val appCtx = context.applicationContext
+            val pdfBytes = if (assetPath.startsWith(LibraryStore.PDF_SIDECAR_PREFIX)) null else assets[assetPath]
             pageExecutor.execute {
                 try {
-                    val bmp = renderFullPageInternal(appCtx, keyPrefix, pdfBytes, pageIndex, BASE_WIDTH)
+                    val bmp = renderFullPageInternal(appCtx, keyPrefix, assetPath, pdfBytes, pageIndex, BASE_WIDTH)
                     if (bmp != null) {
                         baseCache.put(baseKey, bmp)
                         mainHandler.post(onReady)
@@ -114,15 +112,10 @@ object PdfPageRenderCache {
         return thumbCache.get(baseKey)?.takeUnless { it.isRecycled }
     }
 
-    /**
-     * When zoomed in past base resolution (`pageScreenW > 1300px`), returns a sharp
-     * 1:1 screen-DPI viewport tile for the visible sub-rectangle of the page, rendering
-     * asynchronously if the viewport moved or zoom changed.
-     */
     fun getOrRequestDetailTile(
         context: Context,
         assetPath: String,
-        pdfBytes: ByteArray,
+        assets: Map<String, ByteArray>,
         pageIndex: Int,
         pageW: Float,
         pageH: Float,
@@ -133,7 +126,7 @@ object PdfPageRenderCache {
         if (pageW * zoom <= 1150f) return null
         if (visiblePageRect.width() < 20f || visiblePageRect.height() < 20f) return null
 
-        val keyPrefix = pdfKey(assetPath, pdfBytes)
+        val keyPrefix = resolveKey(context, assetPath, assets) ?: return null
         val pageKey = "$keyPrefix:$pageIndex"
         val zoomBucket = (zoom * 4f).roundToInt().coerceIn(5, 28)
 
@@ -147,7 +140,6 @@ object PdfPageRenderCache {
 
         if (coversVisible) return existing
 
-        // Pad visible rect by 18% on each side so small pans stay inside the rendered tile
         val padX = visiblePageRect.width() * 0.18f
         val padY = visiblePageRect.height() * 0.18f
         val reqRect = RectF(
@@ -161,9 +153,10 @@ object PdfPageRenderCache {
         val flightKey = "tile:$pageKey:$zoomBucket:${(reqRect.left / 40f).toInt()}_${(reqRect.top / 40f).toInt()}"
         if (inFlight.add(flightKey)) {
             val appCtx = context.applicationContext
+            val pdfBytes = if (assetPath.startsWith(LibraryStore.PDF_SIDECAR_PREFIX)) null else assets[assetPath]
             tileExecutor.execute {
                 try {
-                    val bmp = renderTileInternal(appCtx, keyPrefix, pdfBytes, pageIndex, pageW, pageH, reqRect, zoom)
+                    val bmp = renderTileInternal(appCtx, keyPrefix, assetPath, pdfBytes, pageIndex, pageW, pageH, reqRect, zoom)
                     if (bmp != null) {
                         detailCache.put(pageKey, PdfDetailTile(bmp, reqRect, zoomBucket))
                         mainHandler.post(onReady)
@@ -176,19 +169,19 @@ object PdfPageRenderCache {
         return existing?.takeUnless { it.bitmap.isRecycled }
     }
 
-    fun getCachedThumbnail(assetPath: String, pdfBytes: ByteArray, pageIndex: Int): Bitmap? {
-        val key = "${pdfKey(assetPath, pdfBytes)}:$pageIndex"
-        return thumbCache.get(key)?.takeUnless { it.isRecycled }
+    fun getCachedThumbnail(context: Context, assetPath: String, assets: Map<String, ByteArray>, pageIndex: Int): Bitmap? {
+        val keyPrefix = resolveKey(context, assetPath, assets) ?: return null
+        return thumbCache.get("$keyPrefix:$pageIndex")?.takeUnless { it.isRecycled }
     }
 
     fun requestThumbnail(
         context: Context,
         assetPath: String,
-        pdfBytes: ByteArray,
+        assets: Map<String, ByteArray>,
         pageIndex: Int,
         onReady: (Bitmap) -> Unit
     ) {
-        val keyPrefix = pdfKey(assetPath, pdfBytes)
+        val keyPrefix = resolveKey(context, assetPath, assets) ?: return
         val thumbKey = "$keyPrefix:$pageIndex"
         thumbCache.get(thumbKey)?.let {
             if (!it.isRecycled) {
@@ -197,6 +190,7 @@ object PdfPageRenderCache {
             }
         }
         val appCtx = context.applicationContext
+        val pdfBytes = if (assetPath.startsWith(LibraryStore.PDF_SIDECAR_PREFIX)) null else assets[assetPath]
         val flightKey = "thumb:$thumbKey"
         if (!inFlight.add(flightKey)) return
         thumbExecutor.execute {
@@ -206,7 +200,7 @@ object PdfPageRenderCache {
                     BitmapFactory.decodeFile(diskFile.absolutePath)
                 } else null
                 if (bmp == null) {
-                    bmp = renderFullPageInternal(appCtx, keyPrefix, pdfBytes, pageIndex, THUMB_WIDTH)
+                    bmp = renderFullPageInternal(appCtx, keyPrefix, assetPath, pdfBytes, pageIndex, THUMB_WIDTH)
                     if (bmp != null) {
                         runCatching {
                             FileOutputStream(diskFile).use { fos ->
@@ -229,40 +223,42 @@ object PdfPageRenderCache {
     fun renderSync(
         context: Context,
         assetPath: String,
-        pdfBytes: ByteArray,
+        assets: Map<String, ByteArray>,
         pageIndex: Int,
         targetWidthPx: Int
     ): Bitmap? {
-        val keyPrefix = pdfKey(assetPath, pdfBytes)
+        val keyPrefix = resolveKey(context, assetPath, assets) ?: return null
         val key = "$keyPrefix:$pageIndex"
         if (targetWidthPx <= 320) {
             thumbCache.get(key)?.let { if (!it.isRecycled) return it }
-            return renderFullPageInternal(context.applicationContext, keyPrefix, pdfBytes, pageIndex, THUMB_WIDTH)?.also {
+            val pdfBytes = if (assetPath.startsWith(LibraryStore.PDF_SIDECAR_PREFIX)) null else assets[assetPath]
+            return renderFullPageInternal(context.applicationContext, keyPrefix, assetPath, pdfBytes, pageIndex, THUMB_WIDTH)?.also {
                 thumbCache.put(key, it)
             }
         }
         if (targetWidthPx <= BASE_WIDTH + 100) {
             baseCache.get(key)?.let { if (!it.isRecycled) return it }
         }
-        return renderFullPageInternal(context.applicationContext, keyPrefix, pdfBytes, pageIndex, targetWidthPx)
+        val pdfBytes = if (assetPath.startsWith(LibraryStore.PDF_SIDECAR_PREFIX)) null else assets[assetPath]
+        return renderFullPageInternal(context.applicationContext, keyPrefix, assetPath, pdfBytes, pageIndex, targetWidthPx)
     }
 
     private fun renderFullPageInternal(
         appContext: Context,
         fileKey: String,
-        pdfBytes: ByteArray,
+        assetPath: String,
+        pdfBytes: ByteArray?,
         pageIndex: Int,
         targetWidthPx: Int
     ): Bitmap? = synchronized(fileLock) {
         runCatching {
-            val renderer = ensureRenderer(appContext, fileKey, pdfBytes) ?: return@runCatching null
+            val renderer = ensureRenderer(appContext, fileKey, assetPath, pdfBytes) ?: return@runCatching null
             if (pageIndex !in 0 until renderer.pageCount) return@runCatching null
             renderer.openPage(pageIndex).use { pdfPage ->
                 val pw = pdfPage.width.coerceAtLeast(1)
                 val ph = pdfPage.height.coerceAtLeast(1)
                 val w = targetWidthPx.coerceIn(120, 2400)
                 val h = (w.toFloat() * ph / pw).roundToInt().coerceIn(120, 3400)
-                // Android PdfRenderer.Page.render STRICTLY requires ARGB_8888!
                 val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                 Canvas(bmp).drawColor(Color.WHITE)
                 pdfPage.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -274,7 +270,8 @@ object PdfPageRenderCache {
     private fun renderTileInternal(
         appContext: Context,
         fileKey: String,
-        pdfBytes: ByteArray,
+        assetPath: String,
+        pdfBytes: ByteArray?,
         pageIndex: Int,
         pageW: Float,
         pageH: Float,
@@ -282,7 +279,7 @@ object PdfPageRenderCache {
         zoom: Float
     ): Bitmap? = synchronized(fileLock) {
         runCatching {
-            val renderer = ensureRenderer(appContext, fileKey, pdfBytes) ?: return@runCatching null
+            val renderer = ensureRenderer(appContext, fileKey, assetPath, pdfBytes) ?: return@runCatching null
             if (pageIndex !in 0 until renderer.pageCount) return@runCatching null
             renderer.openPage(pageIndex).use { pdfPage ->
                 val pdfW = pdfPage.width.coerceAtLeast(1).toFloat()
@@ -313,7 +310,7 @@ object PdfPageRenderCache {
         }.getOrNull()
     }
 
-    private fun ensureRenderer(appContext: Context, fileKey: String, pdfBytes: ByteArray): PdfRenderer? {
+    private fun ensureRenderer(appContext: Context, fileKey: String, assetPath: String, pdfBytes: ByteArray?): PdfRenderer? {
         if (openFileKey == fileKey && openRenderer != null) return openRenderer
         runCatching { openRenderer?.close() }
         runCatching { openPfd?.close() }
@@ -321,11 +318,16 @@ object PdfPageRenderCache {
         openPfd = null
         openFileKey = null
 
-        val dir = File(appContext.cacheDir, "pdf_render").apply { mkdirs() }
-        val file = File(dir, "$fileKey.pdf")
-        if (!file.exists() || file.length() != pdfBytes.size.toLong()) {
-            file.writeBytes(pdfBytes)
+        val file = if (assetPath.startsWith(LibraryStore.PDF_SIDECAR_PREFIX)) {
+            File(File(appContext.filesDir, "notes"), assetPath.removePrefix(LibraryStore.PDF_SIDECAR_PREFIX))
+        } else {
+            val bytes = pdfBytes ?: return null
+            val dir = File(appContext.cacheDir, "pdf_render").apply { mkdirs() }
+            File(dir, "$fileKey.pdf").also { f ->
+                if (!f.exists() || f.length() != bytes.size.toLong()) f.writeBytes(bytes)
+            }
         }
+        if (!file.exists() || file.length() == 0L) return null
         val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
         val renderer = PdfRenderer(pfd)
         openFileKey = fileKey

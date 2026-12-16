@@ -700,9 +700,25 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     }
 
     private fun loadNoteAsync(id: String) {
+        if (::audioWidget.isInitialized) audioWidget.onDocumentSwitched()
+        val fastDoc = LibraryStore.takePendingOpenDoc(id)
+        if (fastDoc != null) {
+            Thread {
+                val loadedLib = store.load()
+                val note = loadedLib.note(id)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    library = loadedLib
+                    noteTitle = note?.title ?: "Untitled"
+                    ensureTabOpen(id)
+                    unlocked = true
+                    presentDoc(fastDoc)
+                }
+            }.start()
+            return
+        }
         if (::loadingOverlay.isInitialized) loadingOverlay.visibility = View.VISIBLE
         if (::ink.isInitialized) ink.visibility = View.INVISIBLE
-        if (::audioWidget.isInitialized) audioWidget.onDocumentSwitched()
         Thread {
             val loadedLib = store.load()
             val note = loadedLib.note(id)

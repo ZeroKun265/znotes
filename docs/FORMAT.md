@@ -3,6 +3,7 @@ App data under filesDir:
     library.json          folders, notes, tags
     settings.json         user settings
     notes/<id>.onote      one notebook or whiteboard each
+    notes/pdf_<id>.pdf    local zero-copy sidecar PDFs (bundled into assets/source.pdf on .onote export)
 
 library.json
     {"version":1,

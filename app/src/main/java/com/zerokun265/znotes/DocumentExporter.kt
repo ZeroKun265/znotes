@@ -46,9 +46,7 @@ object DocumentExporter {
                 val pdfPage = pdf.startPage(info)
                 val decodedAssets = HashMap<String, Bitmap>()
                 val pdfBg = if (page.pdfAssetPath != null && page.pdfPageIndex != null) {
-                    doc.assets[page.pdfAssetPath]?.let { pdfBytes ->
-                        PdfPageRenderCache.renderSync(context, page.pdfAssetPath!!, pdfBytes, page.pdfPageIndex!!, (pw * 2).coerceAtMost(2400))
-                    }
+                    PdfPageRenderCache.renderSync(context, page.pdfAssetPath!!, doc.assets, page.pdfPageIndex!!, (pw * 2).coerceAtMost(2400))
                 } else null
                 val bg = pdfBg ?: page.backgroundAsset?.let { doc.assets[it] }
                     ?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
@@ -98,9 +96,7 @@ object DocumentExporter {
 
         val decodedAssets = HashMap<String, Bitmap>()
         val pdfBg = if (page.pdfAssetPath != null && page.pdfPageIndex != null) {
-            doc.assets[page.pdfAssetPath]?.let { pdfBytes ->
-                PdfPageRenderCache.renderSync(context, page.pdfAssetPath!!, pdfBytes, page.pdfPageIndex!!, w.coerceAtMost(2400))
-            }
+            PdfPageRenderCache.renderSync(context, page.pdfAssetPath!!, doc.assets, page.pdfPageIndex!!, w.coerceAtMost(2400))
         } else null
         val bg = pdfBg ?: page.backgroundAsset?.let { doc.assets[it] }
             ?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
@@ -144,8 +140,9 @@ object DocumentExporter {
     }
 
     fun exportOnote(context: Context, uri: Uri, doc: NotebookDoc) {
+        val portableDoc = LibraryStore(context).materializeForExport(doc)
         context.contentResolver.openOutputStream(uri)?.use { out ->
-            NoteCodec.writeDoc(doc, out)
+            NoteCodec.writeDoc(portableDoc, out)
         } ?: throw IllegalStateException("Cannot open output stream")
     }
 
@@ -179,7 +176,7 @@ object DocumentExporter {
                         z.write(renderPdfBytes(context, doc, highlighterBlendMode))
                     } else {
                         val buf = ByteArrayOutputStream()
-                        NoteCodec.writeDoc(doc, buf)
+                        NoteCodec.writeDoc(store.materializeForExport(doc), buf)
                         z.write(buf.toByteArray())
                     }
                     z.closeEntry()
@@ -200,9 +197,7 @@ object DocumentExporter {
                 val pdfPage = pdf.startPage(PdfDocument.PageInfo.Builder(pw, ph, idx + 1).create())
                 val decodedAssets = HashMap<String, Bitmap>()
                 val pdfBg = if (page.pdfAssetPath != null && page.pdfPageIndex != null) {
-                    doc.assets[page.pdfAssetPath]?.let { pdfBytes ->
-                        PdfPageRenderCache.renderSync(context, page.pdfAssetPath!!, pdfBytes, page.pdfPageIndex!!, (pw * 2).coerceAtMost(2400))
-                    }
+                    PdfPageRenderCache.renderSync(context, page.pdfAssetPath!!, doc.assets, page.pdfPageIndex!!, (pw * 2).coerceAtMost(2400))
                 } else null
                 val bg = pdfBg ?: page.backgroundAsset?.let { doc.assets[it] }
                     ?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }

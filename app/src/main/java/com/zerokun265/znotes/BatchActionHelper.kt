@@ -135,7 +135,18 @@ object BatchActionHelper {
                     patternColor = runCatching { ColorHex.parse(orig.patternColor) }.getOrDefault(TemplateSpec.DEFAULT_PATTERN_COLOR),
                     paperColor = runCatching { ColorHex.parse(orig.paperColor) }.getOrDefault(TemplateSpec.DEFAULT_PAPER_COLOR)
                 )
-                val doc = store.loadDoc(orig.id, orig.kind, spec)
+                var doc = store.loadDoc(orig.id, orig.kind, spec)
+                val sidecarPath = doc.pages.firstNotNullOfOrNull { it.pdfAssetPath }?.takeIf { it.startsWith(LibraryStore.PDF_SIDECAR_PREFIX) }
+                if (sidecarPath != null) {
+                    val srcPdf = store.pdfSidecarFile(sidecarPath.removePrefix(LibraryStore.PDF_SIDECAR_PREFIX))
+                    if (srcPdf.exists()) {
+                        val dstName = "${dup.id}.pdf"
+                        val dstPdf = store.pdfSidecarFile(dstName)
+                        runCatching { srcPdf.copyTo(dstPdf, overwrite = true) }
+                        val newPath = "${LibraryStore.PDF_SIDECAR_PREFIX}$dstName"
+                        doc = doc.copy(pages = doc.pages.map { if (it.pdfAssetPath == sidecarPath) it.copy(pdfAssetPath = newPath) else it })
+                    }
+                }
                 store.saveDoc(dup.id, doc)
                 ThumbnailCache.renderAndSave(context, dup.id, doc)
             }

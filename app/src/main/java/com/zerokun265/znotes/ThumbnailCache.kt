@@ -51,9 +51,7 @@ object ThumbnailCache {
 
         val decodedAssets = HashMap<String, Bitmap>()
         val pdfBg = if (page.pdfAssetPath != null && page.pdfPageIndex != null) {
-            doc.assets[page.pdfAssetPath]?.let { pdfBytes ->
-                PdfPageRenderCache.renderSync(context, page.pdfAssetPath!!, pdfBytes, page.pdfPageIndex!!, targetW)
-            }
+            PdfPageRenderCache.renderSync(context, page.pdfAssetPath!!, doc.assets, page.pdfPageIndex!!, targetW)
         } else null
         val bg = pdfBg ?: page.backgroundAsset?.let { doc.assets[it] }
             ?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }

@@ -159,6 +159,37 @@ class HomeActivity : AppCompatActivity() {
             }
         })
         reload()
+        handleIncomingIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(incoming: Intent?) {
+        if (incoming == null) return
+        val action = incoming.action ?: return
+        val uri: Uri? = when (action) {
+            Intent.ACTION_VIEW -> incoming.data
+            Intent.ACTION_SEND -> if (android.os.Build.VERSION.SDK_INT >= 33) {
+                incoming.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION") incoming.getParcelableExtra(Intent.EXTRA_STREAM)
+            }
+            else -> null
+        }
+        if (uri == null) return
+        // Consume intent so rotating/recreating doesn't re-import
+        incoming.action = null
+        val mime = incoming.type ?: contentResolver.getType(uri).orEmpty()
+        val type = when {
+            mime.startsWith("image/") -> ImportType.IMAGE
+            else -> ImportType.PDF
+        }
+        // Delay slightly so initial library load finishes first
+        ui.recycler.postDelayed({ runImport(uri, type) }, 220L)
     }
 
     private fun setupRecyclerAndDrag() {

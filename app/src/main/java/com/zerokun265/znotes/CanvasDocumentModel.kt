@@ -962,10 +962,7 @@ class CanvasDocumentModel {
         val pdfPath = page.pdfAssetPath
         val pdfIdx = page.pdfPageIndex
         if (pdfPath != null && pdfIdx != null) {
-            val bytes = doc.assets[pdfPath]
-            if (bytes != null) {
-                return PdfPageRenderCache.getOrRequestBasePage(context, pdfPath, bytes, pdfIdx, onReady)
-            }
+            return PdfPageRenderCache.getOrRequestBasePage(context, pdfPath, doc.assets, pdfIdx, onReady)
         }
         return assetBitmap(page.backgroundAsset)
     }
@@ -979,11 +976,10 @@ class CanvasDocumentModel {
     ): PdfDetailTile? {
         val pdfPath = page.pdfAssetPath ?: return null
         val pdfIdx = page.pdfPageIndex ?: return null
-        val bytes = doc.assets[pdfPath] ?: return null
         return PdfPageRenderCache.getOrRequestDetailTile(
             context = context,
             assetPath = pdfPath,
-            pdfBytes = bytes,
+            assets = doc.assets,
             pageIndex = pdfIdx,
             pageW = page.width,
             pageH = page.height,

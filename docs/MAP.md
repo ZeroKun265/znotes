@@ -11,7 +11,7 @@ app/src/main/java/com/zerokun265/znotes/ColorPickerDialog.kt: global-palette-fir
 app/src/main/java/com/zerokun265/znotes/CoverPickerDialog.kt: visual 3-column miniature book cover selector dialog
 app/src/main/java/com/zerokun265/znotes/DocumentBitmapRenderer.kt: renders extracted PPTX/DOCX/EPUB pages to PNG assets
 app/src/main/java/com/zerokun265/znotes/DocumentExporter.kt: exports notebooks/whiteboards to PDF, PNG, or .onote
-app/src/main/java/com/zerokun265/znotes/DocumentImporter.kt: imports PDF, PPT/PPTX, Word DOC/DOCX, EPUB, images, SVG, and FreeNotes archives to .onote
+app/src/main/java/com/zerokun265/znotes/DocumentImporter.kt: streaming sidecar PDF, EPUB, image, SVG, and FreeNotes archive importer
 app/src/main/java/com/zerokun265/znotes/EditorActions.kt: page manager, outlines, bookmarks, templates, and basic info
 app/src/main/java/com/zerokun265/znotes/EditorActivity.kt: compact multi-tab/split-screen editor with object/lasso pills, layers, audio, timer, video
 app/src/main/java/com/zerokun265/znotes/EditorSettingsSheet.kt: 4-tab in-editor settings sheet (Common, Canvas, Writing, More)
@@ -31,7 +31,6 @@ app/src/main/java/com/zerokun265/znotes/LibraryStore.kt: synchronized load/save 
 app/src/main/java/com/zerokun265/znotes/MergeNotesDialog.kt: drag-to-reorder merge dialog with name and destination folder picker
 app/src/main/java/com/zerokun265/znotes/NewMenuBottomSheet.kt: Material 3 bottom sheet for creating and importing items
 app/src/main/java/com/zerokun265/znotes/NoteSecurityHelper.kt: SHA-256 PIN lock and manual history version snapshots
-app/src/main/java/com/zerokun265/znotes/OfficeDocumentRenderer.kt: print-fidelity DOCX and slide-fidelity PPTX bitmap renderer
 app/src/main/java/com/zerokun265/znotes/NotebookDialogs.kt: dialogs for creating/editing notebooks, whiteboards, folders, and moves
 app/src/main/java/com/zerokun265/znotes/PageManagerSheet.kt: 4-tab page browser (Thumbnails, Bookmarks, Notes, Outlines)
 app/src/main/java/com/zerokun265/znotes/PageRenderer.kt: procedural graphite pencil, stroke styles, tape, glowing laser bloom, sticky notes, links, rich text
@@ -66,7 +65,6 @@ core/src/main/kotlin/com/zerokun265/znotes/core/Model.kt: Point, Tool, StrokeSty
 core/src/main/kotlin/com/zerokun265/znotes/core/NoteCodec.kt: read/write .onote ZIP archives with layers, objects, styles, tape, audio, and assets
 core/src/main/kotlin/com/zerokun265/znotes/core/NoteDto.kt: internal serialization DTOs for .onote manifest and pages
 core/src/main/kotlin/com/zerokun265/znotes/core/NoteMerger.kt: combines multiple NotebookDocs in order with collision-free assets
-core/src/main/kotlin/com/zerokun265/znotes/core/OfficeDocumentParser.kt: pure-Kotlin rich DOCX & PPTX XML parser (styles, theme colors, images, shapes, tables)
 core/src/main/kotlin/com/zerokun265/znotes/core/PageEditor.kt: per-page undo/redo; one erase drag is one step
 core/src/main/kotlin/com/zerokun265/znotes/core/PageModels.kt: Stroke, PageLayer, PageObject (text/image/sticker/sticky/link/shape), OutlineEntry, AudioClip, Page, NotebookDoc
 core/src/main/kotlin/com/zerokun265/znotes/core/PdfOutlineExtractor.kt: pure-Kotlin PDF Table-of-Contents / Outline extractor (supports classic & FlateDecode ObjStm PDFs)

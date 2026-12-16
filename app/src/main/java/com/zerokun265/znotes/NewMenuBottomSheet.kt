@@ -19,8 +19,6 @@ enum class NewAction {
     NEW_WHITEBOARD,
     NEW_FOLDER,
     IMPORT_PDF,
-    IMPORT_PPT,
-    IMPORT_WORD,
     IMPORT_EPUB,
     IMPORT_IMAGE,
     IMPORT_SVG,
@@ -65,11 +63,7 @@ object NewMenuBottomSheet {
 
         container.addView(sectionLabel(context, "Import"))
         container.addView(row(context, dialog, R.drawable.ic_document, 0xFFDC2626.toInt(),
-            "Import PDF", "Fast crisp vector PDF rendering with outlines", NewAction.IMPORT_PDF, onSelect))
-        container.addView(row(context, dialog, R.drawable.ic_document, 0xFFEA580C.toInt(),
-            "Import PowerPoint", "Convert PPTX / PPT slides into pages", NewAction.IMPORT_PPT, onSelect))
-        container.addView(row(context, dialog, R.drawable.ic_document, 0xFF1D4ED8.toInt(),
-            "Import Word Document", "Convert DOCX / DOC into annotatable pages", NewAction.IMPORT_WORD, onSelect))
+            "Import PDF", "Instant crisp vector PDF rendering with outlines", NewAction.IMPORT_PDF, onSelect))
         container.addView(row(context, dialog, R.drawable.ic_notebook, 0xFF059669.toInt(),
             "Import EPUB", "Read and mark up e-book chapters", NewAction.IMPORT_EPUB, onSelect))
         container.addView(row(context, dialog, R.drawable.ic_image, 0xFF0891B2.toInt(),

@@ -76,7 +76,7 @@ object BackupManager {
                 z.putNextEntry(ZipEntry("settings.json"))
                 z.write(settingsBytes)
                 z.closeEntry()
-                notesDir.listFiles()?.filter { it.isFile && it.name.endsWith(".onote") }?.forEach { f ->
+                notesDir.listFiles()?.filter { it.isFile && (it.name.endsWith(".onote") || it.name.endsWith(".pdf")) }?.forEach { f ->
                     addFileEntry(z, "notes/${f.name}", f)
                 }
             }
@@ -112,7 +112,7 @@ object BackupManager {
         if (!notesDir.exists()) notesDir.mkdirs()
         var restoredNotes = 0
         entries.forEach { (name, bytes) ->
-            if (name.startsWith("notes/") && name.endsWith(".onote") && !name.contains("..")) {
+            if (name.startsWith("notes/") && (name.endsWith(".onote") || name.endsWith(".pdf")) && !name.contains("..")) {
                 val fileName = name.removePrefix("notes/")
                 if (!fileName.contains('/')) {
                     val target = File(notesDir, fileName)
@@ -122,8 +122,10 @@ object BackupManager {
                         target.writeBytes(bytes)
                         tmp.delete()
                     }
-                    ThumbnailCache.invalidate(context, fileName.removeSuffix(".onote"))
-                    restoredNotes++
+                    if (fileName.endsWith(".onote")) {
+                        ThumbnailCache.invalidate(context, fileName.removeSuffix(".onote"))
+                        restoredNotes++
+                    }
                 }
             }
         }
