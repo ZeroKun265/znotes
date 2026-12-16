@@ -29,6 +29,7 @@ import com.google.android.material.R as MaterialR
 import org.opennote.core.AppSettings
 import org.opennote.core.ColorHex
 import org.opennote.core.DefaultPalettes
+import org.opennote.core.HighlighterBlendMode
 import org.opennote.core.Library
 import org.opennote.core.NoteKind
 import org.opennote.core.NotebookDoc
@@ -74,6 +75,8 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     private lateinit var objectPillContainer: HorizontalScrollView
     private lateinit var objEditBtn: MaterialButton
     private lateinit var objOpenLinkBtn: MaterialButton
+    private lateinit var objCollapseBtn: MaterialButton
+    private lateinit var objBookmarkBtn: MaterialButton
 
     private var library: Library = Library()
     private var noteId: String? = null
@@ -84,10 +87,13 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     private var unlocked = false
 
     private val exportPdfLauncher = registerForActivityResult(CreateDocument("application/pdf")) { uri ->
-        if (uri != null) runExport("Exported PDF") { DocumentExporter.exportPdf(this, uri, ink.getDocument()) }
+        if (uri != null) runExport("Exported PDF") { DocumentExporter.exportPdf(this, uri, ink.getDocument(), appSettings.highlighterBlendMode) }
     }
     private val exportPngLauncher = registerForActivityResult(CreateDocument("image/png")) { uri ->
-        if (uri != null) runExport("Exported PNG") { DocumentExporter.exportPng(this, uri, ink.getDocument(), ink.currentPageIndex()) }
+        if (uri != null) runExport("Exported PNG") { DocumentExporter.exportPng(this, uri, ink.getDocument(), ink.currentPageIndex(), appSettings.highlighterBlendMode) }
+    }
+    private val exportSvgLauncher = registerForActivityResult(CreateDocument("image/svg+xml")) { uri ->
+        if (uri != null) runExport("Exported SVG") { DocumentExporter.exportSvg(this, uri, ink.getDocument(), ink.currentPageIndex(), appSettings.highlighterBlendMode) }
     }
     private val exportOnoteLauncher = registerForActivityResult(CreateDocument("application/zip")) { uri ->
         if (uri != null) runExport("Exported .onote") { DocumentExporter.exportOnote(this, uri, ink.getDocument()) }
@@ -424,8 +430,12 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         }
         objEditBtn = pillBtn("Edit") { editSelectedObject() }
         objOpenLinkBtn = pillBtn("Open Link") { ink.selectedObject()?.let { openHyperlink(it) } }
+        objCollapseBtn = pillBtn("Collapse") { ink.toggleSelectedObjectCollapsed() }
+        objBookmarkBtn = pillBtn("Bookmark") { ink.toggleSelectedObjectBookmark() }
         objRow.addView(objOpenLinkBtn)
         objRow.addView(objEditBtn)
+        objRow.addView(objCollapseBtn)
+        objRow.addView(objBookmarkBtn)
         objRow.addView(pillBtn("Duplicate") { ink.duplicateSelectedObject() })
         objRow.addView(pillBtn("Front") { ink.bringSelectedObjectToFront() })
         objRow.addView(pillBtn("Delete") { ink.deleteSelectedObject() })
@@ -453,6 +463,13 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         lassoPillContainer.visibility = View.GONE
         objEditBtn.visibility = if (obj.kind == PageItemKind.TEXT || obj.kind == PageItemKind.STICKY_NOTE || obj.kind == PageItemKind.LINK) View.VISIBLE else View.GONE
         objOpenLinkBtn.visibility = if (obj.kind == PageItemKind.LINK) View.VISIBLE else View.GONE
+        val isSticky = obj.kind == PageItemKind.STICKY_NOTE
+        objCollapseBtn.visibility = if (isSticky) View.VISIBLE else View.GONE
+        objBookmarkBtn.visibility = if (isSticky) View.VISIBLE else View.GONE
+        if (isSticky) {
+            objCollapseBtn.text = if (obj.collapsed) "Expand" else "Collapse"
+            objBookmarkBtn.text = if (obj.isBookmark) "Unbookmark" else "Bookmark"
+        }
         objectPillContainer.visibility = View.VISIBLE
     }
 
@@ -713,6 +730,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     // ---- EditorSettingsCallbacks ----
     override fun onExportPdf() = exportPdfLauncher.launch("$noteTitle.pdf")
     override fun onExportPng() = exportPngLauncher.launch("${noteTitle}_p${ink.currentPageIndex() + 1}.png")
+    override fun onExportSvg() = exportSvgLauncher.launch("${noteTitle}_p${ink.currentPageIndex() + 1}.svg")
     override fun onExportOnote() = exportOnoteLauncher.launch("$noteTitle.onote")
     override fun onAddPageToOutline() = EditorActions.promptAddOutline(this, ink.getDocument(), ink.currentPageIndex(), ::applyUpdatedDoc)
     override fun onChangeTemplate() = EditorActions.editTemplate(this, ink, ::applyUpdatedDoc)
@@ -740,6 +758,17 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     override fun onToggleAutoAddPage(enabled: Boolean) = applyUpdatedDoc(ink.getDocument().copy(autoAddPage = enabled), null, true)
     override fun onToggleTurnHorizontal(horizontal: Boolean) = applyUpdatedDoc(ink.getDocument().copy(turnHorizontal = horizontal), null, false)
     override fun onToggleTwoPageSpread(enabled: Boolean) = applyUpdatedDoc(ink.getDocument().copy(twoPageSpread = enabled), null, false)
+    override fun onPickHighlighterBlendMode() {
+        val modes = HighlighterBlendMode.entries
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Highlighter Blend Mode")
+            .setSingleChoiceItems(modes.map { it.label }.toTypedArray(), modes.indexOf(appSettings.highlighterBlendMode)) { d, idx ->
+                d.dismiss()
+                updateAppSettings(appSettings.copy(highlighterBlendMode = modes[idx]), refreshToolbar = false)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
     override fun onCopyCurrentPage() {
         val cur = ink.getDocument(); val idx = ink.currentPageIndex()
         val list = cur.pages.toMutableList(); list.add(idx + 1, cur.pages[idx].copy(isCover = false))

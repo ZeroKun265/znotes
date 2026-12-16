@@ -2,11 +2,16 @@ package org.opennote.app
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageButton
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -20,12 +25,22 @@ import com.google.android.material.R as MaterialR
 import org.opennote.core.NotebookDoc
 import org.opennote.core.OutlineEntry
 import org.opennote.core.Page
+import org.opennote.core.PageItemKind
+import org.opennote.core.PageObject
 
 private enum class BrowserTab { THUMBNAILS, BOOKMARKS, NOTES, OUTLINES }
 
+private sealed class BookmarkRow {
+    data class StickyMark(val pageIdx: Int, val obj: PageObject) : BookmarkRow()
+    data class BookmarkedPage(val pageIdx: Int, val isCover: Boolean) : BookmarkRow()
+}
+
 /**
- * 4-tab Page Browser bottom sheet: Thumbnails, Bookmarks, Annotated Pages ("Notes"),
- * and Document Outlines, plus page add/duplicate/delete/bookmark actions.
+ * 4-tab Page Browser bottom sheet:
+ * - Thumbnails: grid of all pages with a clean `⋮` options menu (Bookmark, Add to Outline, Duplicate, Delete)
+ * - Bookmarks: Sticky Note Bookmarks (jumping directly to their exact `(x, y)` coordinates) + Bookmarked Pages
+ * - Notes: pages containing strokes or objects
+ * - Outlines: named section jumps
  */
 object PageManagerSheet {
 
@@ -34,6 +49,7 @@ object PageManagerSheet {
         doc: NotebookDoc,
         currentPageIndex: Int,
         onJumpPage: (Int) -> Unit,
+        onJumpToStickyBookmark: (pageIdx: Int, obj: PageObject) -> Unit,
         onToggleBookmark: (Int) -> Unit,
         onAddPage: () -> Unit,
         onAddPageWithTemplate: () -> Unit,
@@ -88,51 +104,71 @@ object PageManagerSheet {
         }
         val emptyMsg = TextView(context).apply {
             textSize = 14f; gravity = Gravity.CENTER; visibility = View.GONE
+            setPadding(UiUtils.dp(context, 20), 0, UiUtils.dp(context, 20), 0)
             setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurfaceVariant, Color.GRAY))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiUtils.dp(context, 220))
         }
 
         fun refreshList() {
-            if (tab == BrowserTab.OUTLINES) {
-                if (doc.outlines.isEmpty()) {
-                    recycler.visibility = View.GONE; emptyMsg.visibility = View.VISIBLE
-                    emptyMsg.text = "No outlines yet. Add one from Editor Settings → Add Page to Outline."
-                } else {
-                    recycler.visibility = View.VISIBLE; emptyMsg.visibility = View.GONE
-                    recycler.layoutManager = LinearLayoutManager(context)
-                    recycler.adapter = OutlineAdapter(doc.outlines) { idx -> dialog.dismiss(); onJumpPage(idx) }
+            when (tab) {
+                BrowserTab.OUTLINES -> {
+                    if (doc.outlines.isEmpty()) {
+                        recycler.visibility = View.GONE; emptyMsg.visibility = View.VISIBLE
+                        emptyMsg.text = "No outlines yet. Tap ⋮ on any page to add it to Outlines."
+                    } else {
+                        recycler.visibility = View.VISIBLE; emptyMsg.visibility = View.GONE
+                        recycler.layoutManager = LinearLayoutManager(context)
+                        recycler.adapter = OutlineAdapter(doc.outlines) { idx -> dialog.dismiss(); onJumpPage(idx) }
+                    }
                 }
-                return
-            }
 
-            val indexed = doc.pages.mapIndexed { i, p -> i to p }.filter { (_, p) ->
-                when (tab) {
-                    BrowserTab.THUMBNAILS -> true
-                    BrowserTab.BOOKMARKS -> p.bookmarked
-                    BrowserTab.NOTES -> p.hasAnnotations()
-                    BrowserTab.OUTLINES -> true
+                BrowserTab.BOOKMARKS -> {
+                    val rows = mutableListOf<BookmarkRow>()
+                    doc.pages.forEachIndexed { idx, p ->
+                        p.objects.filter { it.kind == PageItemKind.STICKY_NOTE && it.isBookmark }.forEach { bm ->
+                            rows.add(BookmarkRow.StickyMark(idx, bm))
+                        }
+                    }
+                    doc.pages.forEachIndexed { idx, p ->
+                        if (p.bookmarked) rows.add(BookmarkRow.BookmarkedPage(idx, p.isCover))
+                    }
+                    if (rows.isEmpty()) {
+                        recycler.visibility = View.GONE; emptyMsg.visibility = View.VISIBLE
+                        emptyMsg.text = "No bookmarks yet. Convert any Sticky Note into a Bookmark, or tap ⋮ on a page to bookmark it."
+                    } else {
+                        recycler.visibility = View.VISIBLE; emptyMsg.visibility = View.GONE
+                        recycler.layoutManager = LinearLayoutManager(context)
+                        recycler.adapter = BookmarkAdapter(
+                            rows = rows,
+                            onTapSticky = { pIdx, obj -> dialog.dismiss(); onJumpToStickyBookmark(pIdx, obj) },
+                            onTapPage = { pIdx -> dialog.dismiss(); onJumpPage(pIdx) },
+                            onUnbookmarkPage = { pIdx -> dialog.dismiss(); onToggleBookmark(pIdx) }
+                        )
+                    }
                 }
-            }
-            if (indexed.isEmpty()) {
-                recycler.visibility = View.GONE; emptyMsg.visibility = View.VISIBLE
-                emptyMsg.text = when (tab) {
-                    BrowserTab.BOOKMARKS -> "No bookmarked pages yet."
-                    BrowserTab.NOTES -> "No pages with annotations yet."
-                    else -> "No pages."
+
+                BrowserTab.THUMBNAILS, BrowserTab.NOTES -> {
+                    val indexed = doc.pages.mapIndexed { i, p -> i to p }.filter { (_, p) ->
+                        tab == BrowserTab.THUMBNAILS || p.hasAnnotations()
+                    }
+                    if (indexed.isEmpty()) {
+                        recycler.visibility = View.GONE; emptyMsg.visibility = View.VISIBLE
+                        emptyMsg.text = if (tab == BrowserTab.NOTES) "No pages with annotations yet." else "No pages."
+                    } else {
+                        recycler.visibility = View.VISIBLE; emptyMsg.visibility = View.GONE
+                        recycler.layoutManager = GridLayoutManager(context, 3)
+                        recycler.adapter = PageThumbAdapter(
+                            pages = indexed,
+                            totalCount = doc.pages.size,
+                            currentIndex = currentPageIndex,
+                            onTap = { idx -> dialog.dismiss(); onJumpPage(idx) },
+                            onBookmark = { idx -> dialog.dismiss(); onToggleBookmark(idx) },
+                            onDuplicate = { idx -> dialog.dismiss(); onDuplicatePage(idx) },
+                            onDelete = { idx -> dialog.dismiss(); onDeletePage(idx) },
+                            onOutline = { idx -> dialog.dismiss(); onAddOutline(idx) }
+                        )
+                    }
                 }
-            } else {
-                recycler.visibility = View.VISIBLE; emptyMsg.visibility = View.GONE
-                recycler.layoutManager = GridLayoutManager(context, 3)
-                recycler.adapter = PageThumbAdapter(
-                    pages = indexed,
-                    totalCount = doc.pages.size,
-                    currentIndex = currentPageIndex,
-                    onTap = { idx -> dialog.dismiss(); onJumpPage(idx) },
-                    onBookmark = { idx -> dialog.dismiss(); onToggleBookmark(idx) },
-                    onDuplicate = { idx -> dialog.dismiss(); onDuplicatePage(idx) },
-                    onDelete = { idx -> dialog.dismiss(); onDeletePage(idx) },
-                    onOutline = { idx -> dialog.dismiss(); onAddOutline(idx) }
-                )
             }
         }
 
@@ -153,6 +189,101 @@ object PageManagerSheet {
         refreshList()
         dialog.setContentView(root)
         dialog.show()
+    }
+
+    private class BookmarkAdapter(
+        private val rows: List<BookmarkRow>,
+        private val onTapSticky: (Int, PageObject) -> Unit,
+        private val onTapPage: (Int) -> Unit,
+        private val onUnbookmarkPage: (Int) -> Unit
+    ) : RecyclerView.Adapter<BookmarkAdapter.Holder>() {
+
+        class Holder(
+            val card: MaterialCardView,
+            val tagBadge: TextView,
+            val title: TextView,
+            val sub: TextView,
+            val actionBtn: TextView
+        ) : RecyclerView.ViewHolder(card)
+
+        override fun getItemCount(): Int = rows.size
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
+            val ctx = parent.context
+            val card = MaterialCardView(ctx).apply {
+                radius = UiUtils.dpF(ctx, 12f)
+                strokeWidth = UiUtils.dp(ctx, 1)
+                setStrokeColor(UiUtils.themeColor(ctx, MaterialR.attr.colorOutlineVariant, Color.LTGRAY))
+                layoutParams = ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = UiUtils.dp(ctx, 6)
+                }
+            }
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                val p = UiUtils.dp(ctx, 12); setPadding(p, p, p, p)
+            }
+            val tagBadge = TextView(ctx).apply {
+                textSize = 13f; gravity = Gravity.CENTER
+                setPadding(UiUtils.dp(ctx, 8), UiUtils.dp(ctx, 4), UiUtils.dp(ctx, 8), UiUtils.dp(ctx, 4))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = UiUtils.dp(ctx, 10)
+                }
+            }
+            val textCol = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val title = TextView(ctx).apply {
+                textSize = 14f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            }
+            val sub = TextView(ctx).apply {
+                textSize = 12f
+                setTextColor(UiUtils.themeColor(ctx, MaterialR.attr.colorOnSurfaceVariant, Color.GRAY))
+            }
+            textCol.addView(title); textCol.addView(sub)
+            val actionBtn = TextView(ctx).apply {
+                textSize = 12f
+                setTextColor(UiUtils.colorPrimary(ctx))
+                setPadding(UiUtils.dp(ctx, 8), UiUtils.dp(ctx, 4), UiUtils.dp(ctx, 4), UiUtils.dp(ctx, 4))
+            }
+            row.addView(tagBadge); row.addView(textCol); row.addView(actionBtn)
+            card.addView(row)
+            return Holder(card, tagBadge, title, sub, actionBtn)
+        }
+
+        override fun onBindViewHolder(holder: Holder, position: Int) {
+            val ctx = holder.card.context
+            when (val item = rows[position]) {
+                is BookmarkRow.StickyMark -> {
+                    val bg = if (item.obj.bgColor != 0) item.obj.bgColor else Color.parseColor("#FFFFF59D")
+                    holder.tagBadge.text = "▶"
+                    holder.tagBadge.setTextColor(Color.parseColor("#FF1F2937"))
+                    holder.tagBadge.background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE; cornerRadius = UiUtils.dpF(ctx, 8f)
+                        setColor(bg); setStroke(UiUtils.dp(ctx, 1), Color.argb(90, 0, 0, 0))
+                    }
+                    holder.title.text = item.obj.text.ifBlank { "Sticky Bookmark" }
+                    holder.sub.text = "Sticky Bookmark · Page ${item.pageIdx + 1}"
+                    holder.actionBtn.text = "Jump"
+                    holder.actionBtn.setOnClickListener { onTapSticky(item.pageIdx, item.obj) }
+                    holder.card.setOnClickListener { onTapSticky(item.pageIdx, item.obj) }
+                }
+                is BookmarkRow.BookmarkedPage -> {
+                    holder.tagBadge.text = "Page"
+                    holder.tagBadge.setTextColor(UiUtils.themeColor(ctx, MaterialR.attr.colorOnPrimaryContainer, Color.BLACK))
+                    holder.tagBadge.background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE; cornerRadius = UiUtils.dpF(ctx, 8f)
+                        setColor(UiUtils.themeColor(ctx, MaterialR.attr.colorPrimaryContainer, Color.LTGRAY))
+                    }
+                    holder.title.text = if (item.isCover) "Cover Page" else "Page ${item.pageIdx + 1}"
+                    holder.sub.text = "Bookmarked Page"
+                    holder.actionBtn.text = "Remove"
+                    holder.actionBtn.setOnClickListener { onUnbookmarkPage(item.pageIdx) }
+                    holder.card.setOnClickListener { onTapPage(item.pageIdx) }
+                }
+            }
+        }
     }
 
     private class OutlineAdapter(
@@ -191,7 +322,7 @@ object PageManagerSheet {
         private val onOutline: (Int) -> Unit
     ) : RecyclerView.Adapter<PageThumbAdapter.Holder>() {
 
-        class Holder(val card: MaterialCardView, val preview: PaperPreviewView, val label: TextView, val actions: LinearLayout) :
+        class Holder(val card: MaterialCardView, val preview: PaperPreviewView, val label: TextView, val moreBtn: ImageButton) :
             RecyclerView.ViewHolder(card)
 
         override fun getItemCount(): Int = pages.size
@@ -204,12 +335,25 @@ object PageManagerSheet {
                     val m = UiUtils.dp(ctx, 4); setMargins(m, m, m, m)
                 }
             }
-            val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; val p = UiUtils.dp(ctx, 8); setPadding(p, p, p, p) }
-            val preview = PaperPreviewView(ctx).apply { layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiUtils.dp(ctx, 82)) }
-            val label = TextView(ctx).apply { textSize = 12f; gravity = Gravity.CENTER; setPadding(0, UiUtils.dp(ctx, 5), 0, UiUtils.dp(ctx, 2)) }
-            val actions = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-            col.addView(preview); col.addView(label); col.addView(actions); card.addView(col)
-            return Holder(card, preview, label, actions)
+            val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; val p = UiUtils.dp(ctx, 8); setPadding(p, p, p, UiUtils.dp(ctx, 4)) }
+            val preview = PaperPreviewView(ctx).apply { layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiUtils.dp(ctx, 84)) }
+            val footer = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(UiUtils.dp(ctx, 2), UiUtils.dp(ctx, 4), 0, 0)
+            }
+            val label = TextView(ctx).apply {
+                textSize = 12f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val moreBtn = ImageButton(ctx).apply {
+                setImageDrawable(ContextCompat.getDrawable(ctx, R.drawable.ic_more_vert))
+                background = null
+                contentDescription = "Page options"
+                layoutParams = LinearLayout.LayoutParams(UiUtils.dp(ctx, 26), UiUtils.dp(ctx, 26))
+            }
+            footer.addView(label); footer.addView(moreBtn)
+            col.addView(preview); col.addView(footer); card.addView(col)
+            return Holder(card, preview, label, moreBtn)
         }
 
         override fun onBindViewHolder(holder: Holder, position: Int) {
@@ -218,23 +362,29 @@ object PageManagerSheet {
             val isCur = pageIdx == currentIndex
             holder.preview.spec = page.templateSpec()
             val baseLabel = if (page.isCover) "Cover" else "Page ${pageIdx + 1}"
-            holder.label.text = if (page.bookmarked) "★ $baseLabel" else baseLabel
+            val bmCount = page.objects.count { it.kind == PageItemKind.STICKY_NOTE && it.isBookmark }
+            holder.label.text = if (bmCount > 0) "$baseLabel ($bmCount)" else baseLabel
             holder.card.strokeWidth = UiUtils.dp(ctx, if (isCur) 2 else 1)
             holder.card.setStrokeColor(if (isCur) UiUtils.colorPrimary(ctx) else UiUtils.themeColor(ctx, MaterialR.attr.colorOutlineVariant, Color.GRAY))
             holder.card.setOnClickListener { onTap(pageIdx) }
 
-            holder.actions.removeAllViews()
-            holder.actions.addView(miniBtn(ctx, if (page.bookmarked) "★" else "☆") { onBookmark(pageIdx) })
-            holder.actions.addView(miniBtn(ctx, "Copy") { onDuplicate(pageIdx) })
-            if (totalCount > 1) holder.actions.addView(miniBtn(ctx, "Del") { onDelete(pageIdx) })
-            holder.actions.addView(miniBtn(ctx, "§") { onOutline(pageIdx) })
-        }
-
-        private fun miniBtn(ctx: Context, title: String, onClick: () -> Unit) = TextView(ctx).apply {
-            text = title; textSize = 11f
-            setTextColor(UiUtils.colorPrimary(ctx))
-            setPadding(UiUtils.dp(ctx, 5), UiUtils.dp(ctx, 2), UiUtils.dp(ctx, 5), UiUtils.dp(ctx, 2))
-            setOnClickListener { onClick() }
+            holder.moreBtn.setOnClickListener { anchor ->
+                val menu = PopupMenu(ctx, anchor)
+                menu.menu.add(0, 1, 0, if (page.bookmarked) "Remove Page Bookmark" else "Bookmark Page")
+                menu.menu.add(0, 2, 1, "Add to Outlines")
+                menu.menu.add(0, 3, 2, "Duplicate Page")
+                if (totalCount > 1) menu.menu.add(0, 4, 3, "Delete Page")
+                menu.setOnMenuItemClickListener { item ->
+                    when (item.itemId) {
+                        1 -> onBookmark(pageIdx)
+                        2 -> onOutline(pageIdx)
+                        3 -> onDuplicate(pageIdx)
+                        4 -> onDelete(pageIdx)
+                    }
+                    true
+                }
+                menu.show()
+            }
         }
     }
 }

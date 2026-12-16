@@ -147,7 +147,7 @@ class NoteCodecTest {
         )
         val sticky = PageObject(
             id = "sn1", kind = PageItemKind.STICKY_NOTE, x = 50f, y = 60f, width = 260f, height = 220f,
-            text = "Remember theorem", bgColor = 0xFFFFF59D.toInt()
+            text = "Remember theorem", bgColor = 0xFFFFF59D.toInt(), collapsed = true, isBookmark = true
         )
         val link = PageObject(
             id = "lk1", kind = PageItemKind.LINK, x = 90f, y = 300f, width = 240f, height = 64f,
@@ -182,6 +182,8 @@ class NoteCodecTest {
         assertTrue(p.objects[0].bold && p.objects[0].italic && p.objects[0].underline)
         assertEquals(PageItemKind.STICKY_NOTE, p.objects[1].kind)
         assertEquals(0xFFFFF59D.toInt(), p.objects[1].bgColor)
+        assertTrue(p.objects[1].collapsed)
+        assertTrue(p.objects[1].isBookmark)
         assertEquals(PageItemKind.LINK, p.objects[2].kind)
         assertEquals(1, p.objects[2].linkPageIndex)
     }

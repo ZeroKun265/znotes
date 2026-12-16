@@ -84,7 +84,7 @@ class HomeActivity : AppCompatActivity() {
         if (uri != null) runBatchExport {
             val spec = org.opennote.core.TemplateSpec(note.template, note.patternSpacing,
                 ColorHex.parse(note.patternColor), ColorHex.parse(note.paperColor))
-            DocumentExporter.exportPdf(this, uri, store.loadDoc(note.id, note.kind, spec))
+            DocumentExporter.exportPdf(this, uri, store.loadDoc(note.id, note.kind, spec), appSettings.highlighterBlendMode)
         }
     }
     private val batchExportZipLauncher = registerForActivityResult(CreateDocument("application/zip")) { uri ->
@@ -96,7 +96,7 @@ class HomeActivity : AppCompatActivity() {
                     ColorHex.parse(n.patternColor), ColorHex.parse(n.paperColor))
                 DocumentExporter.exportOnote(this, uri, store.loadDoc(n.id, n.kind, spec))
             } else {
-                DocumentExporter.exportBatchZip(this, uri, store, notes, pendingExportAsPdf)
+                DocumentExporter.exportBatchZip(this, uri, store, notes, pendingExportAsPdf, appSettings.highlighterBlendMode)
             }
         }
     }

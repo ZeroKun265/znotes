@@ -177,12 +177,6 @@ object BrushConfigPopover {
                 col.addView(switchRow(context, "Draw in Straight Line", preset.straightLine) {
                     emit(preset.copy(straightLine = it))
                 })
-
-                if (isHl) {
-                    col.addView(switchRow(context, "Multiply Blend (Keep Text Crisp)", preset.highlighterMultiply) {
-                        emit(preset.copy(highlighterMultiply = it))
-                    })
-                }
             }
 
             EditorToolSlot.TAPE -> {

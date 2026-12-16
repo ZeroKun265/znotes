@@ -7,9 +7,11 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.view.MotionEvent
+import org.opennote.core.HighlighterBlendMode
 import org.opennote.core.NoteKind
 import org.opennote.core.PageObject
 import org.opennote.core.Point
+import org.opennote.core.SmartDarkColors
 import org.opennote.core.StrokeStyle
 import org.opennote.core.TapeDrawMode
 import org.opennote.core.TapePattern
@@ -228,7 +230,7 @@ class CanvasViewport {
         val pencilFeather: Float,
         val tapeDrawMode: TapeDrawMode,
         val tapePattern: TapePattern,
-        val highlighterMultiply: Boolean,
+        val highlighterBlendMode: HighlighterBlendMode,
         val lassoBoxMode: Boolean,
         val lassoOrigBounds: RectF?,
         val lassoPreviewRect: RectF?,
@@ -259,22 +261,25 @@ class CanvasViewport {
         val page = p.model.pages().firstOrNull() ?: return
         val wl = (-panX) / zoom; val wt = (-panY) / zoom
         val wr = (p.viewWidth - panX) / zoom; val wb = (p.viewHeight - panY) / zoom
-        patternPaint.style = Paint.Style.FILL; patternPaint.color = page.paperColor
+        val dark = p.model.doc.smartDarkInversion
+        patternPaint.style = Paint.Style.FILL
+        patternPaint.color = if (dark) SmartDarkColors.invertPaper(page.paperColor) else page.paperColor
         canvas.drawRect(wl, wt, wr, wb, patternPaint)
-        PageRenderer.drawPattern(canvas, page.template, page.patternSpacing, page.patternColor, wl, wt, wr, wb, patternPaint, zoom)
+        val patColor = if (dark) SmartDarkColors.invertInk(page.patternColor) else page.patternColor
+        PageRenderer.drawPattern(canvas, page.template, page.patternSpacing, patColor, wl, wt, wr, wb, patternPaint, zoom)
         val visibleLayers = page.layers.filter { it.visible }.map { it.id }.toSet()
         val liveLassoTransform = p.model.lassoPageIdx == 0 && p.lassoOrigBounds != null && p.lassoPreviewRect != null
         val lassoStrokeSet = if (liveLassoTransform) p.model.selectedStrokes.toHashSet() else emptySet()
         val lassoObjIds = if (liveLassoTransform) p.model.selectedObjects.map { it.id }.toHashSet() else emptySet()
         page.objects.filter { it.layerId in visibleLayers && it.id != p.editingObjectId && it.id !in lassoObjIds }.forEach { obj ->
             val adjusted = applySelectedObjectPreview(obj, 0, p)
-            PageRenderer.drawObject(canvas, adjusted, { k -> p.model.assetBitmap(k) }, strokePaint, bitmapPaint, p.model.doc.smartDarkInversion)
+            PageRenderer.drawObject(canvas, adjusted, { k -> p.model.assetBitmap(k) }, strokePaint, bitmapPaint, dark)
         }
         page.strokes.filter { it.layerId in visibleLayers && it !in lassoStrokeSet }.forEach {
             PageRenderer.drawStroke(
-                canvas, it, strokePaint, p.model.doc.smartDarkInversion,
+                canvas, it, strokePaint, dark,
                 allTapeRevealed = p.model.doc.allTapeRevealed,
-                highlighterMultiply = p.highlighterMultiply
+                highlighterBlendMode = p.highlighterBlendMode
             )
         }
         drawPageOverlays(canvas, 0, p)
@@ -315,7 +320,7 @@ class CanvasViewport {
                 strokePaint, patternPaint, bitmapPaint, zoom,
                 smartDarkInversion = p.model.doc.smartDarkInversion,
                 allTapeRevealed = p.model.doc.allTapeRevealed,
-                highlighterMultiply = p.highlighterMultiply,
+                highlighterBlendMode = p.highlighterBlendMode,
                 hiddenObjectId = p.editingObjectId
             )
             canvas.drawRect(0f, 0f, page.width, page.height, borderPaint)
@@ -347,7 +352,7 @@ class CanvasViewport {
                     PageRenderer.drawStroke(
                         canvas, s, strokePaint, p.model.doc.smartDarkInversion,
                         allTapeRevealed = p.model.doc.allTapeRevealed,
-                        highlighterMultiply = p.highlighterMultiply
+                        highlighterBlendMode = p.highlighterBlendMode
                     )
                 }
                 canvas.restore()
@@ -359,7 +364,11 @@ class CanvasViewport {
         if (p.model.selectedObjectPageIdx == pageIdx && p.model.selectedObjectId != p.editingObjectId) {
             p.model.selectedObject()?.let { obj ->
                 val adjusted = applySelectedObjectPreview(obj, pageIdx, p)
-                drawEightHandleFrame(canvas, RectF(adjusted.x, adjusted.y, adjusted.x + adjusted.width, adjusted.y + adjusted.height), dashed = false)
+                drawEightHandleFrame(
+                    canvas,
+                    RectF(adjusted.x, adjusted.y, adjusted.x + adjusted.effectiveWidth(), adjusted.y + adjusted.effectiveHeight()),
+                    dashed = false
+                )
             }
         }
         if (p.activePageIdx == pageIdx) {
@@ -413,13 +422,25 @@ class CanvasViewport {
         }
         if (p.current.isEmpty()) return
         when (p.activeTool) {
-            EditorTool.FOUNTAIN -> PageRenderer.drawPoints(canvas, p.current, p.penColor, p.penWidth, Tool.PEN, strokePaint, p.strokeStyle, p.strokeOpacity)
-            EditorTool.BALLPOINT -> PageRenderer.drawPoints(canvas, p.current, p.penColor, p.penWidth, Tool.BALLPOINT, strokePaint, p.strokeStyle, p.strokeOpacity)
-            EditorTool.PENCIL -> PageRenderer.drawPoints(canvas, p.current, p.penColor, p.penWidth, Tool.PENCIL, strokePaint, p.strokeStyle, p.strokeOpacity, feather = p.pencilFeather)
-            EditorTool.HIGHLIGHTER -> PageRenderer.drawPoints(
-                canvas, p.current, p.penColor, p.penWidth, Tool.HIGHLIGHTER, strokePaint,
-                p.strokeStyle, p.strokeOpacity, roundCap = p.roundCap, highlighterMultiply = p.highlighterMultiply
-            )
+            EditorTool.FOUNTAIN -> {
+                val c = if (p.model.doc.smartDarkInversion) SmartDarkColors.invertInk(p.penColor) else p.penColor
+                PageRenderer.drawPoints(canvas, p.current, c, p.penWidth, Tool.PEN, strokePaint, p.strokeStyle, p.strokeOpacity)
+            }
+            EditorTool.BALLPOINT -> {
+                val c = if (p.model.doc.smartDarkInversion) SmartDarkColors.invertInk(p.penColor) else p.penColor
+                PageRenderer.drawPoints(canvas, p.current, c, p.penWidth, Tool.BALLPOINT, strokePaint, p.strokeStyle, p.strokeOpacity)
+            }
+            EditorTool.PENCIL -> {
+                val c = if (p.model.doc.smartDarkInversion) SmartDarkColors.invertInk(p.penColor) else p.penColor
+                PageRenderer.drawPoints(canvas, p.current, c, p.penWidth, Tool.PENCIL, strokePaint, p.strokeStyle, p.strokeOpacity, feather = p.pencilFeather)
+            }
+            EditorTool.HIGHLIGHTER -> {
+                val c = if (p.model.doc.smartDarkInversion) SmartDarkColors.invertHighlighter(p.penColor) else p.penColor
+                PageRenderer.drawPoints(
+                    canvas, p.current, c, p.penWidth, Tool.HIGHLIGHTER, strokePaint,
+                    p.strokeStyle, p.strokeOpacity, roundCap = p.roundCap, highlighterBlendMode = p.highlighterBlendMode
+                )
+            }
             EditorTool.TAPE -> {
                 if (p.tapeDrawMode == TapeDrawMode.RECTANGLE && p.current.size >= 2) {
                     val a = p.current.first(); val b = p.current.last()

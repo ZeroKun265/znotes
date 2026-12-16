@@ -175,6 +175,8 @@ object NoteCodec {
         stickerId = stickerId,
         linkUrl = linkUrl,
         linkPageIndex = linkPageIndex,
+        collapsed = collapsed,
+        isBookmark = isBookmark,
         layerId = layerId
     )
 
@@ -230,6 +232,8 @@ object NoteCodec {
         stickerId = stickerId,
         linkUrl = linkUrl,
         linkPageIndex = linkPageIndex,
+        collapsed = collapsed,
+        isBookmark = isBookmark,
         layerId = layerId.ifBlank { DEFAULT_LAYER_ID }
     )
 

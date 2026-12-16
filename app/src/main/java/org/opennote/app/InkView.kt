@@ -273,6 +273,20 @@ class InkView(context: Context) : View(context) {
         }
     }
 
+    fun toggleSelectedObjectCollapsed() {
+        if (model.toggleSelectedObjectCollapsed()) {
+            onHistoryChanged?.invoke(); onDocChanged?.invoke()
+            onObjectSelectedChanged?.invoke(model.selectedObject()); invalidate()
+        }
+    }
+
+    fun toggleSelectedObjectBookmark() {
+        if (model.toggleSelectedObjectBookmark()) {
+            onHistoryChanged?.invoke(); onDocChanged?.invoke()
+            onObjectSelectedChanged?.invoke(model.selectedObject()); invalidate()
+        }
+    }
+
     fun deleteSelectedObject() {
         if (model.deleteSelectedObject()) {
             onHistoryChanged?.invoke(); onDocChanged?.invoke()
@@ -334,6 +348,34 @@ class InkView(context: Context) : View(context) {
         viewport.panY = UiUtils.dpF(context, 14f) - rect.top * viewport.zoom
         onZoomChanged?.invoke(zoomPercent())
         onActivePageChanged?.invoke(index)
+        onViewportChanged?.invoke()
+        invalidate()
+    }
+
+    /** Jumps directly to an exact `(pageX, pageY)` coordinate on [pageIdx] and centers it on screen. */
+    fun scrollToPoint(pageIdx: Int, pageX: Float, pageY: Float, selectObjectId: String? = null) {
+        val pages = model.pages()
+        if (pageIdx !in pages.indices || width == 0 || height == 0) return
+        val worldX: Float
+        val worldY: Float
+        if (model.doc.kind == NoteKind.WHITEBOARD) {
+            worldX = pageX; worldY = pageY
+        } else {
+            val rect = model.pageLayoutRects()[pageIdx]
+            worldX = rect.left + pageX
+            worldY = rect.top + pageY
+        }
+        viewport.zoom = maxOf(viewport.zoom, 1.35f).coerceIn(0.6f, 3.2f)
+        viewport.panX = width * 0.5f - worldX * viewport.zoom
+        viewport.panY = height * 0.5f - worldY * viewport.zoom
+        if (selectObjectId != null) {
+            pages[pageIdx].objects.firstOrNull { it.id == selectObjectId }?.let { obj ->
+                model.selectObject(pageIdx, obj)
+                onObjectSelectedChanged?.invoke(obj)
+            }
+        }
+        onZoomChanged?.invoke(zoomPercent())
+        onActivePageChanged?.invoke(pageIdx)
         onViewportChanged?.invoke()
         invalidate()
     }
@@ -797,8 +839,12 @@ class InkView(context: Context) : View(context) {
 
         when (action) {
             MotionEvent.ACTION_DOWN -> {
-                val r = RectF(obj.x, obj.y, obj.x + obj.width, obj.y + obj.height)
-                val hit = hitTestEightHandle(r, pt)
+                val r = RectF(obj.x, obj.y, obj.x + obj.effectiveWidth(), obj.y + obj.effectiveHeight())
+                val hit = if (obj.collapsed) {
+                    if (pt.x in (r.left - 10f)..(r.right + 10f) && pt.y in (r.top - 10f)..(r.bottom + 10f)) TransformHandle.MOVE else TransformHandle.NONE
+                } else {
+                    hitTestEightHandle(r, pt)
+                }
                 if (hit != TransformHandle.NONE) {
                     objHandle = hit
                     objOrigRect.set(r)
@@ -827,13 +873,17 @@ class InkView(context: Context) : View(context) {
                     )
                 resetObjDrag()
                 if (moved && finalRect != null) {
-                    model.transformSelectedObject(finalRect.left, finalRect.top, finalRect.width(), finalRect.height())
+                    if (obj.collapsed) {
+                        model.transformSelectedObject(finalRect.left, finalRect.top, obj.width, obj.height)
+                    } else {
+                        model.transformSelectedObject(finalRect.left, finalRect.top, finalRect.width(), finalRect.height())
+                    }
                     onHistoryChanged?.invoke(); onDocChanged?.invoke()
                 } else if (mode == TransformHandle.MOVE) {
-                    when (obj.kind) {
-                        PageItemKind.LINK -> onOpenLink?.invoke(obj)
-                        PageItemKind.TEXT, PageItemKind.STICKY_NOTE -> onRequestInlineText?.invoke(pageIdx, obj.x, obj.y, obj)
-                        else -> Unit
+                    when {
+                        obj.kind == PageItemKind.LINK -> onOpenLink?.invoke(obj)
+                        obj.kind == PageItemKind.STICKY_NOTE && obj.collapsed -> toggleSelectedObjectCollapsed()
+                        obj.kind == PageItemKind.TEXT || obj.kind == PageItemKind.STICKY_NOTE -> onRequestInlineText?.invoke(pageIdx, obj.x, obj.y, obj)
                     }
                 }
                 invalidate()
@@ -1072,7 +1122,7 @@ class InkView(context: Context) : View(context) {
                 pencilFeather = currentPreset.feather,
                 tapeDrawMode = currentPreset.tapeDrawMode,
                 tapePattern = currentPreset.tapePattern,
-                highlighterMultiply = currentPreset.highlighterMultiply,
+                highlighterBlendMode = appSettings.highlighterBlendMode,
                 lassoBoxMode = currentPreset.lassoBoxMode,
                 lassoOrigBounds = lassoOrigBounds,
                 lassoPreviewRect = lassoPreviewRect,

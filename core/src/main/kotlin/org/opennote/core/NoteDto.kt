@@ -40,6 +40,8 @@ internal data class PageObjectDto(
     val stickerId: String? = null,
     val linkUrl: String? = null,
     val linkPageIndex: Int? = null,
+    val collapsed: Boolean = false,
+    val isBookmark: Boolean = false,
     val layerId: String = DEFAULT_LAYER_ID
 )
 

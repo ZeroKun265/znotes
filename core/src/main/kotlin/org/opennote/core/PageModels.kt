@@ -51,8 +51,20 @@ data class PageObject(
     val stickerId: String? = null,
     val linkUrl: String? = null,
     val linkPageIndex: Int? = null,
+    val collapsed: Boolean = false,
+    val isBookmark: Boolean = false,
     val layerId: String = DEFAULT_LAYER_ID
-)
+) {
+    /** Effective visual/hit-test width (compact badge when a sticky note is collapsed). */
+    fun effectiveWidth(): Float = if (kind == PageItemKind.STICKY_NOTE && collapsed) {
+        if (isBookmark) 88f else 58f
+    } else width
+
+    /** Effective visual/hit-test height (compact badge when a sticky note is collapsed). */
+    fun effectiveHeight(): Float = if (kind == PageItemKind.STICKY_NOTE && collapsed) {
+        if (isBookmark) 46f else 40f
+    } else height
+}
 
 @Serializable
 data class OutlineEntry(

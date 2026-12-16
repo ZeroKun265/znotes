@@ -16,6 +16,7 @@ private enum class EditorSettingsTab { COMMON, CANVAS, WRITING, MORE }
 interface EditorSettingsCallbacks {
     fun onExportPdf()
     fun onExportPng()
+    fun onExportSvg()
     fun onExportOnote()
     fun onAddPageToOutline()
     fun onChangeTemplate()
@@ -33,6 +34,7 @@ interface EditorSettingsCallbacks {
     fun onToggleAutoAddPage(enabled: Boolean)
     fun onToggleTurnHorizontal(horizontal: Boolean)
     fun onToggleTwoPageSpread(enabled: Boolean)
+    fun onPickHighlighterBlendMode()
     fun onCopyCurrentPage()
     fun onExpandCurrentPage()
     fun onRotateCurrentPage()
@@ -87,6 +89,8 @@ object EditorSettingsSheet {
                     contentCol.addView(ui.actionRow("Export as PDF", "Share or save multi-page PDF") { dialog.dismiss(); cb.onExportPdf() })
                     contentCol.addView(ui.divider())
                     contentCol.addView(ui.actionRow("Export Current Page (PNG)", "Save current page image") { dialog.dismiss(); cb.onExportPng() })
+                    contentCol.addView(ui.divider())
+                    contentCol.addView(ui.actionRow("Export Current Page (SVG)", "Vector SVG with unified background group") { dialog.dismiss(); cb.onExportSvg() })
                     contentCol.addView(ui.divider())
                     contentCol.addView(ui.actionRow("Export .onote", "Portable archive with strokes & assets") { dialog.dismiss(); cb.onExportOnote() })
                     contentCol.addView(ui.divider())
@@ -145,6 +149,10 @@ object EditorSettingsSheet {
                         contentCol.addView(ui.actionRow("Copy Page", "Duplicate the current page after itself") { dialog.dismiss(); cb.onCopyCurrentPage() })
                         contentCol.addView(ui.divider())
                     }
+                    contentCol.addView(ui.actionRow("Highlighter Blend Mode", settings.highlighterBlendMode.label) {
+                        dialog.dismiss(); cb.onPickHighlighterBlendMode()
+                    })
+                    contentCol.addView(ui.divider())
                     contentCol.addView(ui.actionRow("Expand Page", "Increase current page width or height") { dialog.dismiss(); cb.onExpandCurrentPage() })
                     contentCol.addView(ui.divider())
                     contentCol.addView(ui.actionRow("Rotate This Page 90°", "Rotate page dimensions, strokes, and objects") { dialog.dismiss(); cb.onRotateCurrentPage() })

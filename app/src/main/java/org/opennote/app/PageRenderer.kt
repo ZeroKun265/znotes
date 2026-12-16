@@ -17,11 +17,13 @@ import android.text.TextPaint
 import android.util.LruCache
 import org.opennote.core.ColorHex
 import org.opennote.core.CoverStyle
+import org.opennote.core.HighlighterBlendMode
 import org.opennote.core.Page
 import org.opennote.core.PageItemKind
 import org.opennote.core.PageObject
 import org.opennote.core.PageTemplate
 import org.opennote.core.Point
+import org.opennote.core.SmartDarkColors
 import org.opennote.core.Stroke
 import org.opennote.core.StrokeStyle
 import org.opennote.core.TapePattern
@@ -45,6 +47,7 @@ object PageRenderer {
     private val pencilStampCache = object : LruCache<Long, Array<Bitmap>>(32) {}
     private val tapeShaderCache = object : LruCache<Long, BitmapShader>(48) {}
     private val multiplyXfermode = PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)
+    private val screenXfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
     private val stampPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
     fun drawPage(
@@ -58,7 +61,7 @@ object PageRenderer {
         scaleHint: Float = 1f,
         smartDarkInversion: Boolean = false,
         allTapeRevealed: Boolean = false,
-        highlighterMultiply: Boolean = false,
+        highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL,
         hiddenObjectId: String? = null
     ) {
         val visibleLayers = page.layers.filter { it.visible }.map { it.id }.toSet()
@@ -67,14 +70,14 @@ object PageRenderer {
             drawCoverBackdrop(canvas, page, patternPaint)
         } else {
             patternPaint.style = Paint.Style.FILL
-            patternPaint.color = if (smartDarkInversion) invertPaperColor(page.paperColor) else page.paperColor
+            patternPaint.color = if (smartDarkInversion) SmartDarkColors.invertPaper(page.paperColor) else page.paperColor
             canvas.drawRect(0f, 0f, page.width, page.height, patternPaint)
 
             if (bgBitmap != null && !bgBitmap.isRecycled) {
                 canvas.drawBitmap(bgBitmap, null, RectF(0f, 0f, page.width, page.height), bitmapPaint)
             }
 
-            val patColor = if (smartDarkInversion) invertInkColor(page.patternColor) else page.patternColor
+            val patColor = if (smartDarkInversion) SmartDarkColors.invertInk(page.patternColor) else page.patternColor
             drawPattern(
                 canvas, page.template, page.patternSpacing, patColor,
                 0f, 0f, page.width, page.height, patternPaint, scaleHint
@@ -92,7 +95,7 @@ object PageRenderer {
                 drawStroke(
                     canvas, stroke, strokePaint, smartDarkInversion,
                     allTapeRevealed = allTapeRevealed,
-                    highlighterMultiply = highlighterMultiply
+                    highlighterBlendMode = highlighterBlendMode
                 )
             }
         }
@@ -234,7 +237,9 @@ object PageRenderer {
         bitmapPaint: Paint,
         smartDarkInversion: Boolean = false
     ) {
-        val rect = RectF(obj.x, obj.y, obj.x + obj.width, obj.y + obj.height)
+        val ew = obj.effectiveWidth()
+        val eh = obj.effectiveHeight()
+        val rect = RectF(obj.x, obj.y, obj.x + ew, obj.y + eh)
         when (obj.kind) {
             PageItemKind.IMAGE -> {
                 val bmp = obj.assetPath?.let(assetLookup)
@@ -243,7 +248,7 @@ object PageRenderer {
                 }
             }
             PageItemKind.STICKER -> {
-                val c = if (smartDarkInversion) invertInkColor(obj.color) else obj.color
+                val c = if (smartDarkInversion) SmartDarkColors.invertInk(obj.color) else obj.color
                 StickerRenderer.drawSticker(canvas, obj.stickerId ?: "star", rect, c, paint)
             }
             PageItemKind.TEXT -> {
@@ -252,10 +257,10 @@ object PageRenderer {
                     paint.style = Paint.Style.FILL; paint.color = obj.bgColor
                     canvas.drawRoundRect(rect, 10f, 10f, paint)
                 }
-                val c = if (smartDarkInversion && obj.bgColor == 0) invertInkColor(obj.color) else obj.color
+                val c = if (smartDarkInversion && obj.bgColor == 0) SmartDarkColors.invertInk(obj.color) else obj.color
                 val tp = makeTextPaint(c, obj.fontSize, obj.bold, obj.italic, obj.underline, obj.strikethrough)
                 val pad = if (obj.bgColor != 0) 12f else 0f
-                val availW = (obj.width - pad * 2f).toInt().coerceAtLeast(40)
+                val availW = (ew - pad * 2f).toInt().coerceAtLeast(40)
                 val layout = StaticLayout.Builder.obtain(obj.text, 0, obj.text.length, tp, availW).build()
                 canvas.save()
                 canvas.translate(obj.x + pad, obj.y + pad)
@@ -265,24 +270,69 @@ object PageRenderer {
             PageItemKind.STICKY_NOTE -> {
                 val bg = if (obj.bgColor != 0) obj.bgColor else Color.parseColor("#FFFFF59D")
                 paint.reset(); paint.isAntiAlias = true
-                paint.style = Paint.Style.FILL
-                paint.color = Color.argb(42, 0, 0, 0)
-                canvas.drawRoundRect(RectF(rect.left + 4f, rect.top + 6f, rect.right + 4f, rect.bottom + 6f), 14f, 14f, paint)
-                paint.color = bg
-                canvas.drawRoundRect(rect, 14f, 14f, paint)
-                val headerColor = darkenColor(bg, 0.88f)
-                paint.color = headerColor
-                canvas.drawRoundRect(RectF(rect.left, rect.top, rect.right, rect.top + 26f), 14f, 14f, paint)
-                canvas.drawRect(rect.left, rect.top + 13f, rect.right, rect.top + 26f, paint)
-                paint.style = Paint.Style.STROKE; paint.strokeWidth = 1.6f; paint.color = darkenColor(bg, 0.72f)
-                canvas.drawRoundRect(rect, 14f, 14f, paint)
-                val tp = makeTextPaint(obj.color, obj.fontSize.coerceAtLeast(14f), obj.bold, obj.italic, obj.underline, obj.strikethrough)
-                val layout = StaticLayout.Builder.obtain(obj.text, 0, obj.text.length, tp, (obj.width - 28f).toInt().coerceAtLeast(40)).build()
-                canvas.save()
-                canvas.clipRect(RectF(rect.left + 10f, rect.top + 30f, rect.right - 10f, rect.bottom - 10f))
-                canvas.translate(rect.left + 14f, rect.top + 34f)
-                layout.draw(canvas)
-                canvas.restore()
+                if (obj.isBookmark) {
+                    // Arrow-shaped bookmark sticky tag pointing right
+                    val tip = (eh * 0.44f).coerceAtMost(ew * 0.34f)
+                    fun arrowPath(dx: Float, dy: Float) = Path().apply {
+                        moveTo(rect.left + dx, rect.top + dy)
+                        lineTo(rect.right - tip + dx, rect.top + dy)
+                        lineTo(rect.right + dx, rect.centerY() + dy)
+                        lineTo(rect.right - tip + dx, rect.bottom + dy)
+                        lineTo(rect.left + dx, rect.bottom + dy)
+                        close()
+                    }
+                    paint.style = Paint.Style.FILL
+                    paint.color = Color.argb(42, 0, 0, 0)
+                    canvas.drawPath(arrowPath(3f, 5f), paint)
+                    paint.color = bg
+                    canvas.drawPath(arrowPath(0f, 0f), paint)
+                    // Darker left tab strip
+                    paint.color = darkenColor(bg, 0.82f)
+                    canvas.drawRect(rect.left, rect.top, rect.left + (ew * 0.08f).coerceIn(10f, 18f), rect.bottom, paint)
+                    paint.style = Paint.Style.STROKE; paint.strokeWidth = 2f; paint.color = darkenColor(bg, 0.68f)
+                    canvas.drawPath(arrowPath(0f, 0f), paint)
+                    if (!obj.collapsed && obj.text.isNotBlank()) {
+                        val tp = makeTextPaint(obj.color, obj.fontSize.coerceAtLeast(14f), obj.bold, obj.italic, obj.underline, obj.strikethrough)
+                        val leftPad = (ew * 0.08f).coerceIn(10f, 18f) + 10f
+                        val availW = (ew - leftPad - tip - 6f).toInt().coerceAtLeast(32)
+                        val layout = StaticLayout.Builder.obtain(obj.text, 0, obj.text.length, tp, availW).build()
+                        canvas.save()
+                        canvas.clipRect(RectF(rect.left + leftPad, rect.top + 6f, rect.right - tip, rect.bottom - 6f))
+                        canvas.translate(rect.left + leftPad, rect.top + ((eh - layout.height) * 0.5f).coerceAtLeast(8f))
+                        layout.draw(canvas)
+                        canvas.restore()
+                    }
+                } else if (obj.collapsed) {
+                    // Compact colored rectangle with folded corner & no text
+                    paint.style = Paint.Style.FILL
+                    paint.color = Color.argb(40, 0, 0, 0)
+                    canvas.drawRoundRect(RectF(rect.left + 3f, rect.top + 4f, rect.right + 3f, rect.bottom + 4f), 8f, 8f, paint)
+                    paint.color = bg
+                    canvas.drawRoundRect(rect, 8f, 8f, paint)
+                    paint.color = darkenColor(bg, 0.85f)
+                    canvas.drawRoundRect(RectF(rect.left, rect.top, rect.right, rect.top + 11f), 8f, 8f, paint)
+                    paint.style = Paint.Style.STROKE; paint.strokeWidth = 1.8f; paint.color = darkenColor(bg, 0.68f)
+                    canvas.drawRoundRect(rect, 8f, 8f, paint)
+                } else {
+                    paint.style = Paint.Style.FILL
+                    paint.color = Color.argb(42, 0, 0, 0)
+                    canvas.drawRoundRect(RectF(rect.left + 4f, rect.top + 6f, rect.right + 4f, rect.bottom + 6f), 14f, 14f, paint)
+                    paint.color = bg
+                    canvas.drawRoundRect(rect, 14f, 14f, paint)
+                    val headerColor = darkenColor(bg, 0.88f)
+                    paint.color = headerColor
+                    canvas.drawRoundRect(RectF(rect.left, rect.top, rect.right, rect.top + 26f), 14f, 14f, paint)
+                    canvas.drawRect(rect.left, rect.top + 13f, rect.right, rect.top + 26f, paint)
+                    paint.style = Paint.Style.STROKE; paint.strokeWidth = 1.6f; paint.color = darkenColor(bg, 0.72f)
+                    canvas.drawRoundRect(rect, 14f, 14f, paint)
+                    val tp = makeTextPaint(obj.color, obj.fontSize.coerceAtLeast(14f), obj.bold, obj.italic, obj.underline, obj.strikethrough)
+                    val layout = StaticLayout.Builder.obtain(obj.text, 0, obj.text.length, tp, (ew - 28f).toInt().coerceAtLeast(40)).build()
+                    canvas.save()
+                    canvas.clipRect(RectF(rect.left + 10f, rect.top + 30f, rect.right - 10f, rect.bottom - 10f))
+                    canvas.translate(rect.left + 14f, rect.top + 34f)
+                    layout.draw(canvas)
+                    canvas.restore()
+                }
             }
             PageItemKind.LINK -> {
                 val accent = if (obj.color != 0) obj.color else Color.parseColor("#FF2563EB")
@@ -331,11 +381,14 @@ object PageRenderer {
         paint: Paint,
         smartDarkInversion: Boolean = false,
         allTapeRevealed: Boolean = false,
-        highlighterMultiply: Boolean = false
+        highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL
     ) {
-        val c = if (smartDarkInversion && stroke.tool != Tool.HIGHLIGHTER && stroke.tool != Tool.LASER && stroke.tool != Tool.TAPE) {
-            invertInkColor(stroke.color)
-        } else stroke.color
+        val c = when {
+            !smartDarkInversion -> stroke.color
+            stroke.tool == Tool.HIGHLIGHTER -> SmartDarkColors.invertHighlighter(stroke.color)
+            stroke.tool == Tool.LASER || stroke.tool == Tool.TAPE -> stroke.color
+            else -> SmartDarkColors.invertInk(stroke.color)
+        }
         drawPoints(
             canvas = canvas,
             points = stroke.points,
@@ -349,7 +402,7 @@ object PageRenderer {
             roundCap = stroke.roundCap,
             feather = stroke.feather,
             tapePattern = stroke.tapePattern,
-            highlighterMultiply = highlighterMultiply
+            highlighterBlendMode = highlighterBlendMode
         )
     }
 
@@ -366,7 +419,7 @@ object PageRenderer {
         roundCap: Boolean = true,
         feather: Float = 0.5f,
         tapePattern: TapePattern = TapePattern.STRIPED,
-        highlighterMultiply: Boolean = false
+        highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL
     ) {
         if (points.isEmpty()) return
         paint.pathEffect = null
@@ -405,8 +458,12 @@ object PageRenderer {
         val effectiveColor = Color.argb(baseAlpha, Color.red(color), Color.green(color), Color.blue(color))
         paint.color = effectiveColor
 
-        if (isHighlighter && highlighterMultiply) {
-            paint.xfermode = multiplyXfermode
+        if (isHighlighter) {
+            paint.xfermode = when (highlighterBlendMode) {
+                HighlighterBlendMode.NORMAL -> null
+                HighlighterBlendMode.MULTIPLY -> multiplyXfermode
+                HighlighterBlendMode.SCREEN -> screenXfermode
+            }
         }
 
         when (style) {
@@ -851,14 +908,4 @@ object PageRenderer {
         (Color.green(color) * factor).toInt().coerceIn(0, 255),
         (Color.blue(color) * factor).toInt().coerceAtMost(255)
     )
-
-    private fun invertPaperColor(color: Int): Int {
-        val lum = (Color.red(color) * 299 + Color.green(color) * 587 + Color.blue(color) * 114) / 1000
-        return if (lum > 140) Color.parseColor("#FF16181D") else color
-    }
-
-    private fun invertInkColor(color: Int): Int {
-        val lum = (Color.red(color) * 299 + Color.green(color) * 587 + Color.blue(color) * 114) / 1000
-        return if (lum < 85) Color.parseColor("#FFE5E7EB") else color
-    }
 }

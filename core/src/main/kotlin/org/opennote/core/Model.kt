@@ -24,6 +24,14 @@ enum class TapePattern(val label: String) {
     WAVY("Waves")
 }
 
+/** Global canvas blend mode for Highlighter strokes. */
+@Serializable
+enum class HighlighterBlendMode(val label: String) {
+    NORMAL("Normal (Translucent)"),
+    MULTIPLY("Multiply"),
+    SCREEN("Screen")
+}
+
 /** Page background pattern templates. */
 @Serializable
 enum class PageTemplate { PLAIN, DOTS, GRID, RULE, CORNELL_RULE, CORNELL_GRID, STAFF, WEEKLY }

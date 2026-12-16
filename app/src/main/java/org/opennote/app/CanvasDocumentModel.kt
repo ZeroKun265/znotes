@@ -291,8 +291,8 @@ class CanvasDocumentModel {
         val visibleLayers = page.layers.filter { it.visible }.map { it.id }.toSet()
         return page.objects.lastOrNull { o ->
             o.layerId in visibleLayers &&
-                pt.x in (o.x - 10f)..(o.x + o.width + 10f) &&
-                pt.y in (o.y - 10f)..(o.y + o.height + 10f)
+                pt.x in (o.x - 10f)..(o.x + o.effectiveWidth() + 10f) &&
+                pt.y in (o.y - 10f)..(o.y + o.effectiveHeight() + 10f)
         }
     }
 
@@ -325,6 +325,21 @@ class CanvasDocumentModel {
                 height = newHeight.coerceAtLeast(36f)
             )
         )
+    }
+
+    fun toggleSelectedObjectCollapsed(): Boolean {
+        val idx = selectedObjectPageIdx
+        val obj = selectedObject() ?: return false
+        return updateObject(idx, obj.copy(collapsed = !obj.collapsed))
+    }
+
+    fun toggleSelectedObjectBookmark(): Boolean {
+        val idx = selectedObjectPageIdx
+        val obj = selectedObject() ?: return false
+        val nextBookmark = !obj.isBookmark
+        // Give newly converted bookmarks a crisp bookmark-banner aspect if tall
+        val nextH = if (nextBookmark && obj.height > 120f) 76f else obj.height
+        return updateObject(idx, obj.copy(isBookmark = nextBookmark, height = nextH))
     }
 
     fun deleteSelectedObject(): Boolean {

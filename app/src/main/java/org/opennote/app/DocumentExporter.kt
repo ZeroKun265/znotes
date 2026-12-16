@@ -8,9 +8,11 @@ import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import org.opennote.core.ColorHex
+import org.opennote.core.HighlighterBlendMode
 import org.opennote.core.Note
 import org.opennote.core.NoteCodec
 import org.opennote.core.NotebookDoc
+import org.opennote.core.SvgExporter
 import org.opennote.core.TemplateSpec
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
@@ -19,11 +21,18 @@ import kotlin.math.roundToInt
 
 /**
  * Exports notebooks and whiteboards to standard file formats:
- * multi-page PDF, PNG image, and portable .onote ZIP archive.
+ * multi-page PDF, PNG image, vector SVG (with unified `<g id="background">`),
+ * and portable .onote ZIP archive. All visual exports respect Smart Dark Paper
+ * and the global canvas Highlighter Blend Mode.
  */
 object DocumentExporter {
 
-    fun exportPdf(context: Context, uri: Uri, doc: NotebookDoc) {
+    fun exportPdf(
+        context: Context,
+        uri: Uri,
+        doc: NotebookDoc,
+        highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL
+    ) {
         val pdf = PdfDocument()
         val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG)
         val patternPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -35,10 +44,28 @@ object DocumentExporter {
                 val ph = page.height.roundToInt().coerceAtLeast(100)
                 val info = PdfDocument.PageInfo.Builder(pw, ph, idx + 1).create()
                 val pdfPage = pdf.startPage(info)
+                val decodedAssets = HashMap<String, Bitmap>()
                 val bg = page.backgroundAsset?.let { doc.assets[it] }
                     ?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
-                PageRenderer.drawPage(pdfPage.canvas, page, bg, { null }, strokePaint, patternPaint, bitmapPaint, 1f)
+                PageRenderer.drawPage(
+                    canvas = pdfPage.canvas,
+                    page = page,
+                    bgBitmap = bg,
+                    assetLookup = { path ->
+                        decodedAssets[path] ?: doc.assets[path]?.let { bytes ->
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { decodedAssets[path] = it }
+                        }
+                    },
+                    strokePaint = strokePaint,
+                    patternPaint = patternPaint,
+                    bitmapPaint = bitmapPaint,
+                    scaleHint = 1f,
+                    smartDarkInversion = doc.smartDarkInversion,
+                    allTapeRevealed = doc.allTapeRevealed,
+                    highlighterBlendMode = highlighterBlendMode
+                )
                 bg?.recycle()
+                decodedAssets.values.forEach { if (!it.isRecycled) it.recycle() }
                 pdf.finishPage(pdfPage)
             }
             context.contentResolver.openOutputStream(uri)?.use { out ->
@@ -49,7 +76,13 @@ object DocumentExporter {
         }
     }
 
-    fun exportPng(context: Context, uri: Uri, doc: NotebookDoc, pageIndex: Int) {
+    fun exportPng(
+        context: Context,
+        uri: Uri,
+        doc: NotebookDoc,
+        pageIndex: Int,
+        highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL
+    ) {
         val page = doc.pages.getOrElse(pageIndex) { doc.pages.first() }
         val scale = 1.5f
         val w = (page.width * scale).roundToInt().coerceAtLeast(100)
@@ -58,26 +91,46 @@ object DocumentExporter {
         val c = Canvas(bmp)
         c.scale(scale, scale)
 
+        val decodedAssets = HashMap<String, Bitmap>()
         val bg = page.backgroundAsset?.let { doc.assets[it] }
             ?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
         PageRenderer.drawPage(
-            c,
-            page,
-            bg,
-            { path ->
-                doc.assets[path]?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+            canvas = c,
+            page = page,
+            bgBitmap = bg,
+            assetLookup = { path ->
+                decodedAssets[path] ?: doc.assets[path]?.let { bytes ->
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { decodedAssets[path] = it }
+                }
             },
-            Paint(Paint.ANTI_ALIAS_FLAG),
-            Paint(Paint.ANTI_ALIAS_FLAG),
-            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG),
-            scale
+            strokePaint = Paint(Paint.ANTI_ALIAS_FLAG),
+            patternPaint = Paint(Paint.ANTI_ALIAS_FLAG),
+            bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG),
+            scaleHint = scale,
+            smartDarkInversion = doc.smartDarkInversion,
+            allTapeRevealed = doc.allTapeRevealed,
+            highlighterBlendMode = highlighterBlendMode
         )
         bg?.recycle()
+        decodedAssets.values.forEach { if (!it.isRecycled) it.recycle() }
 
         context.contentResolver.openOutputStream(uri)?.use { out ->
             bmp.compress(Bitmap.CompressFormat.PNG, 95, out)
         } ?: throw IllegalStateException("Cannot open output stream")
         bmp.recycle()
+    }
+
+    fun exportSvg(
+        context: Context,
+        uri: Uri,
+        doc: NotebookDoc,
+        pageIndex: Int,
+        highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL
+    ) {
+        val svgText = SvgExporter.exportPage(doc, pageIndex, highlighterBlendMode)
+        context.contentResolver.openOutputStream(uri)?.use { out ->
+            out.write(svgText.toByteArray(Charsets.UTF_8))
+        } ?: throw IllegalStateException("Cannot open output stream")
     }
 
     fun exportOnote(context: Context, uri: Uri, doc: NotebookDoc) {
@@ -86,7 +139,14 @@ object DocumentExporter {
         } ?: throw IllegalStateException("Cannot open output stream")
     }
 
-    fun exportBatchZip(context: Context, uri: Uri, store: LibraryStore, notes: List<Note>, asPdf: Boolean) {
+    fun exportBatchZip(
+        context: Context,
+        uri: Uri,
+        store: LibraryStore,
+        notes: List<Note>,
+        asPdf: Boolean,
+        highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL
+    ) {
         val usedNames = HashSet<String>()
         context.contentResolver.openOutputStream(uri)?.use { out ->
             ZipOutputStream(out).use { z ->
@@ -106,7 +166,7 @@ object DocumentExporter {
 
                     z.putNextEntry(ZipEntry(name))
                     if (asPdf) {
-                        z.write(renderPdfBytes(doc))
+                        z.write(renderPdfBytes(doc, highlighterBlendMode))
                     } else {
                         val buf = ByteArrayOutputStream()
                         NoteCodec.writeDoc(doc, buf)
@@ -118,7 +178,7 @@ object DocumentExporter {
         } ?: throw IllegalStateException("Cannot open output stream")
     }
 
-    private fun renderPdfBytes(doc: NotebookDoc): ByteArray {
+    private fun renderPdfBytes(doc: NotebookDoc, highlighterBlendMode: HighlighterBlendMode): ByteArray {
         val pdf = PdfDocument()
         val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG)
         val patternPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -128,10 +188,28 @@ object DocumentExporter {
                 val pw = page.width.roundToInt().coerceAtLeast(100)
                 val ph = page.height.roundToInt().coerceAtLeast(100)
                 val pdfPage = pdf.startPage(PdfDocument.PageInfo.Builder(pw, ph, idx + 1).create())
+                val decodedAssets = HashMap<String, Bitmap>()
                 val bg = page.backgroundAsset?.let { doc.assets[it] }
                     ?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
-                PageRenderer.drawPage(pdfPage.canvas, page, bg, { null }, strokePaint, patternPaint, bitmapPaint, 1f)
+                PageRenderer.drawPage(
+                    canvas = pdfPage.canvas,
+                    page = page,
+                    bgBitmap = bg,
+                    assetLookup = { path ->
+                        decodedAssets[path] ?: doc.assets[path]?.let { bytes ->
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { decodedAssets[path] = it }
+                        }
+                    },
+                    strokePaint = strokePaint,
+                    patternPaint = patternPaint,
+                    bitmapPaint = bitmapPaint,
+                    scaleHint = 1f,
+                    smartDarkInversion = doc.smartDarkInversion,
+                    allTapeRevealed = doc.allTapeRevealed,
+                    highlighterBlendMode = highlighterBlendMode
+                )
                 bg?.recycle()
+                decodedAssets.values.forEach { if (!it.isRecycled) it.recycle() }
                 pdf.finishPage(pdfPage)
             }
             ByteArrayOutputStream().also { pdf.writeTo(it) }.toByteArray()

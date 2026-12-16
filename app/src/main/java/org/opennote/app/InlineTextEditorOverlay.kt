@@ -86,6 +86,7 @@ class InlineTextEditorOverlay(
     private lateinit var underlineBtn: TextView
     private lateinit var strikeBtn: TextView
     private lateinit var colorDot: View
+    private lateinit var bookmarkBtn: TextView
     private val stickyBgRow = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -113,7 +114,7 @@ class InlineTextEditorOverlay(
     fun startEditing(pageIdx: Int, obj: PageObject, isNew: Boolean) {
         if (workingObj != null) commitAndClose()
         activePageIdx = pageIdx
-        workingObj = obj
+        workingObj = if (obj.kind == PageItemKind.STICKY_NOTE && obj.collapsed) obj.copy(collapsed = false) else obj
         isNewObj = isNew
         ink.editingObjectId = obj.id
 
@@ -122,6 +123,7 @@ class InlineTextEditorOverlay(
         editText.hint = if (obj.kind == PageItemKind.STICKY_NOTE) "Sticky note..." else "Type here..."
 
         stickyBgRow.visibility = if (obj.kind == PageItemKind.STICKY_NOTE) View.VISIBLE else View.GONE
+        bookmarkBtn.visibility = if (obj.kind == PageItemKind.STICKY_NOTE) View.VISIBLE else View.GONE
         applyVisualStyle()
         reposition()
         container.visibility = View.VISIBLE
@@ -304,6 +306,15 @@ class InlineTextEditorOverlay(
             })
         }
         formatBarRow.addView(stickyBgRow)
+        bookmarkBtn = barBtn("Bookmark") {
+            workingObj?.let { cur ->
+                val nextBm = !cur.isBookmark
+                val nextH = if (nextBm && cur.height > 120f) 76f else cur.height
+                workingObj = cur.copy(isBookmark = nextBm, height = nextH)
+                applyVisualStyle()
+            }
+        }
+        formatBarRow.addView(bookmarkBtn)
 
         formatBarRow.addView(barBtn("✕") {
             val obj = workingObj ?: return@barBtn
@@ -332,6 +343,7 @@ class InlineTextEditorOverlay(
         styleToggle(italicBtn, obj.italic)
         styleToggle(underlineBtn, obj.underline)
         styleToggle(strikeBtn, obj.strikethrough)
+        styleToggle(bookmarkBtn, obj.isBookmark)
         colorDot.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(obj.color)

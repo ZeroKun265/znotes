@@ -64,8 +64,10 @@ core/src/main/kotlin/org/opennote/core/PageEditor.kt: per-page undo/redo; one er
 core/src/main/kotlin/org/opennote/core/PageModels.kt: Stroke, PageLayer, PageObject (text/image/sticker/sticky/link), OutlineEntry, AudioClip, Page, NotebookDoc
 core/src/main/kotlin/org/opennote/core/Settings.kt: AppSettings, 12 color themes, 8 app icons, palettes, toolbar slots, gestures, eraser/laser config
 core/src/main/kotlin/org/opennote/core/SettingsCodec.kt: read/write settings.json, reject newer version
-core/src/main/kotlin/org/opennote/core/ShapeRecognizer.kt: snaps hand-drawn lines, triangles, rectangles, and circles/ellipses
+core/src/main/kotlin/org/opennote/core/ShapeRecognizer.kt: snaps lines, triangles, squares, rectangles, pentagons, hexagons, 5-point stars, circles, ellipses
+core/src/main/kotlin/org/opennote/core/SmartDarkColors.kt: HSL Smart Dark color inversion for paper, pen ink, and highlighter ink
 core/src/main/kotlin/org/opennote/core/StrokeSmoother.kt: Chaikin stroke stabilization and precision partial-stroke eraser splitting
+core/src/main/kotlin/org/opennote/core/SvgExporter.kt: pure-Kotlin SVG exporter with unified <g id="background"> layer and pattern defs
 core/src/test/kotlin/org/opennote/core/DocumentExtractorTest.kt: unit tests for PPTX, DOCX, and EPUB extraction
 core/src/test/kotlin/org/opennote/core/EraserTest.kt: distance-to-segment erasing
 core/src/test/kotlin/org/opennote/core/LassoSelectorTest.kt: point-in-polygon lasso selection and translation tests
@@ -78,3 +80,4 @@ core/src/test/kotlin/org/opennote/core/PageEditorTest.kt: undo/redo state + sing
 core/src/test/kotlin/org/opennote/core/SettingsCodecTest.kt: settings.json round-trip, defaults, and version check
 core/src/test/kotlin/org/opennote/core/ShapeRecognizerTest.kt: straight line and circle recognition tests
 core/src/test/kotlin/org/opennote/core/StrokeSmootherTest.kt: stroke smoothing and partial-stroke splitting tests
+core/src/test/kotlin/org/opennote/core/SvgExporterTest.kt: SVG background group unification and Smart Dark export tests

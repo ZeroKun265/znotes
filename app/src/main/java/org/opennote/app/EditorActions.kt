@@ -27,6 +27,9 @@ object EditorActions {
             doc = currentDoc,
             currentPageIndex = ink.currentPageIndex(),
             onJumpPage = { ink.scrollToPage(it) },
+            onJumpToStickyBookmark = { pIdx, obj ->
+                ink.scrollToPoint(pIdx, obj.x + obj.effectiveWidth() * 0.5f, obj.y + obj.effectiveHeight() * 0.5f, selectObjectId = obj.id)
+            },
             onToggleBookmark = { idx ->
                 val pages = currentDoc.pages.mapIndexed { i, p -> if (i == idx) p.copy(bookmarked = !p.bookmarked) else p }
                 onUpdateDoc(currentDoc.copy(pages = pages), null, true)
