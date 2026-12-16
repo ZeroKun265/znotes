@@ -217,7 +217,8 @@ object PageManagerSheet {
             val (pageIdx, page) = pages[position]
             val isCur = pageIdx == currentIndex
             holder.preview.spec = page.templateSpec()
-            holder.label.text = if (page.bookmarked) "★ ${pageIdx + 1}" else "Page ${pageIdx + 1}"
+            val baseLabel = if (page.isCover) "Cover" else "Page ${pageIdx + 1}"
+            holder.label.text = if (page.bookmarked) "★ $baseLabel" else baseLabel
             holder.card.strokeWidth = UiUtils.dp(ctx, if (isCur) 2 else 1)
             holder.card.setStrokeColor(if (isCur) UiUtils.colorPrimary(ctx) else UiUtils.themeColor(ctx, MaterialR.attr.colorOutlineVariant, Color.GRAY))
             holder.card.setOnClickListener { onTap(pageIdx) }

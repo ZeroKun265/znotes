@@ -11,6 +11,7 @@ import org.opennote.core.NoteKind
 import org.opennote.core.PageObject
 import org.opennote.core.Point
 import org.opennote.core.StrokeStyle
+import org.opennote.core.TapeDrawMode
 import org.opennote.core.Tool
 import kotlin.math.abs
 import kotlin.math.cos
@@ -19,10 +20,11 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Tracks zoom/pan state (supporting simultaneous 2-finger zoom and pan),
- * renders notebook pages (vertical, horizontal, and two-page spread) and
- * infinite whiteboards, plus rotatable ruler, object selection handles,
- * freeform/boxed lasso, clean eraser cursor, and glowing animated laser trail.
+ * Tracks zoom/pan state (simultaneous 2-finger zoom and pan), renders notebook
+ * pages (vertical, horizontal, two-page spread, writable covers) and infinite
+ * whiteboards, plus a taller edge-to-edge rotatable ruler, 8-handle object
+ * selection frame (4 corners + 4 sides), freeform/boxed lasso, clean eraser
+ * cursor, and uniform glowing laser beams.
  */
 class CanvasViewport {
     var zoom = 1f
@@ -30,13 +32,13 @@ class CanvasViewport {
     var panY = 0f
     var ready = false
 
-    // Rotatable ruler state in screen coordinates
+    // Taller full-screen-spanning rotatable ruler state in screen coordinates
     var rulerVisible = false
     var rulerCenterX = 520f
     var rulerCenterY = 440f
     var rulerAngleDeg = 0f
-    var rulerLength = 760f
-    val rulerThickness = 72f
+    var rulerLength = 2600f
+    var rulerThickness = 132f
     var rulerMetric = true
 
     private var isPanning = false
@@ -66,14 +68,22 @@ class CanvasViewport {
     private val eraserRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; color = Color.argb(175, 100, 116, 139)
     }
-    private val rulerBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(222, 30, 41, 59) }
+    private val rulerBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(226, 30, 41, 59) }
     private val rulerBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; strokeWidth = 2f; color = Color.argb(170, 148, 163, 184)
+        style = Paint.Style.STROKE; strokeWidth = 2.2f; color = Color.argb(180, 148, 163, 184)
     }
-    private val rulerTickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; strokeWidth = 2f; textSize = 20f }
+    private val rulerTickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; strokeWidth = 2.2f; textSize = 24f }
     private val rulerAccentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FF3B82F6") }
 
-    fun fitInitial(viewWidth: Int, viewHeight: Int, pageWidth: Float, margin: Float, isWhiteboard: Boolean, twoPageSpread: Boolean = false) {
+    fun fitInitial(
+        viewWidth: Int,
+        viewHeight: Int,
+        pageWidth: Float,
+        margin: Float,
+        isWhiteboard: Boolean,
+        twoPageSpread: Boolean = false,
+        rulerHeightPx: Float = 132f
+    ) {
         if (viewWidth <= 0 || viewHeight <= 0) return
         val effectiveW = if (twoPageSpread && !isWhiteboard) pageWidth * 2f + CanvasDocumentModel.SPREAD_INNER_GAP else pageWidth
         zoom = ((viewWidth - margin * 2f) / effectiveW).coerceIn(0.2f, 3f)
@@ -81,7 +91,14 @@ class CanvasViewport {
         panY = if (isWhiteboard) viewHeight * 0.25f else margin
         rulerCenterX = viewWidth * 0.5f
         rulerCenterY = viewHeight * 0.48f
-        rulerLength = (viewWidth * 0.78f).coerceIn(420f, 1100f)
+        rulerThickness = rulerHeightPx.coerceIn(112f, 180f)
+        updateRulerSpan(viewWidth, viewHeight)
+    }
+
+    /** Ensures the ruler always spans edge-to-edge across the entire viewport at every angle. */
+    fun updateRulerSpan(viewWidth: Int, viewHeight: Int) {
+        if (viewWidth <= 0 || viewHeight <= 0) return
+        rulerLength = hypot(viewWidth.toDouble(), viewHeight.toDouble()).toFloat() * 2.4f
     }
 
     fun zoomAround(scaleFactor: Float, focusX: Float, focusY: Float) {
@@ -92,10 +109,6 @@ class CanvasViewport {
         zoom = newZoom
     }
 
-    /**
-     * Tracks single-finger or multi-finger centroid translation continuously,
-     * allowing simultaneous 2-finger pinch-zoom and pan without locking either.
-     */
     fun handlePan(event: MotionEvent, onViewportChanged: () -> Unit): Boolean {
         val fx = focus(event, true)
         val fy = focus(event, false)
@@ -123,7 +136,25 @@ class CanvasViewport {
         return false
     }
 
-    // ---- Rotatable Ruler Geometry ----
+    /** Maps a page-local rectangle (e.g. a Text Box or Sticky Note) into View screen coordinates. */
+    fun pageToScreenRect(model: CanvasDocumentModel, pageIdx: Int, pageRect: RectF): RectF {
+        val offX: Float
+        val offY: Float
+        if (model.doc.kind == NoteKind.WHITEBOARD) {
+            offX = 0f; offY = 0f
+        } else {
+            val r = model.pageLayoutRects().getOrElse(pageIdx) { RectF() }
+            offX = r.left; offY = r.top
+        }
+        return RectF(
+            panX + (offX + pageRect.left) * zoom,
+            panY + (offY + pageRect.top) * zoom,
+            panX + (offX + pageRect.right) * zoom,
+            panY + (offY + pageRect.bottom) * zoom
+        )
+    }
+
+    // ---- Rotatable Full-Screen Ruler Geometry ----
 
     fun screenToRulerLocal(sx: Float, sy: Float): Pair<Float, Float> {
         val dx = sx - rulerCenterX
@@ -143,23 +174,21 @@ class CanvasViewport {
 
     fun hitTestRulerRotateHandle(sx: Float, sy: Float): Boolean {
         val (lx, ly) = screenToRulerLocal(sx, sy)
-        val hx = rulerLength * 0.5f - 36f
-        return hypot((lx - hx).toDouble(), ly.toDouble()) <= 44.0
+        return hypot((lx - ROTATE_HANDLE_LOCAL_X).toDouble(), ly.toDouble()) <= 48.0
     }
 
     fun hitTestRulerBody(sx: Float, sy: Float): Boolean {
         val (lx, ly) = screenToRulerLocal(sx, sy)
-        return abs(lx) <= rulerLength * 0.5f + 8f && abs(ly) <= rulerThickness * 0.5f + 10f
+        return abs(lx) <= rulerLength * 0.5f && abs(ly) <= rulerThickness * 0.5f + 10f
     }
 
     fun snapPointToRulerEdge(sx: Float, sy: Float): Pair<Float, Float> {
         if (!rulerVisible) return sx to sy
         val (lx, ly) = screenToRulerLocal(sx, sy)
-        if (abs(lx) > rulerLength * 0.5f + 24f) return sx to sy
         val halfH = rulerThickness * 0.5f
         return when {
-            abs(ly - (-halfH)) < 26f -> rulerLocalToScreen(lx, -halfH - 2f)
-            abs(ly - halfH) < 26f -> rulerLocalToScreen(lx, halfH + 2f)
+            abs(ly - (-halfH)) < 30f -> rulerLocalToScreen(lx, -halfH - 2f)
+            abs(ly - halfH) < 30f -> rulerLocalToScreen(lx, halfH + 2f)
             else -> sx to sy
         }
     }
@@ -184,30 +213,30 @@ class CanvasViewport {
         val activePageIdx: Int,
         val current: List<Point>,
         val laserPageIdx: Int,
-        val laserTrail: List<LaserPoint>,
+        val laserStrokes: List<List<Point>>,
         val laserColor: Int,
-        val laserDurationMs: Long,
-        val nowMs: Long,
+        val laserWidth: Float,
+        val laserLife: Float,
+        val laserTail: Boolean,
         val activeTool: EditorTool,
         val penColor: Int,
         val penWidth: Float,
-        val highlighterWidth: Float,
-        val tapeWidth: Float,
         val strokeStyle: StrokeStyle,
         val strokeOpacity: Float,
+        val roundCap: Boolean,
+        val tapeDrawMode: TapeDrawMode,
         val highlighterMultiply: Boolean,
         val lassoBoxMode: Boolean,
         val lassoDragDx: Float,
         val lassoDragDy: Float,
         val eraserCursor: Point?,
         val eraserRadiusWorld: Float,
-        val objDragDx: Float,
-        val objDragDy: Float,
-        val objResizeDw: Float,
-        val objResizeDh: Float
+        val objPreviewRect: RectF?,
+        val editingObjectId: String?
     )
 
     fun draw(canvas: Canvas, p: DrawParams) {
+        updateRulerSpan(p.viewWidth, p.viewHeight)
         canvas.drawColor(p.backdropColor)
         canvas.save()
         canvas.translate(panX, panY)
@@ -231,7 +260,7 @@ class CanvasViewport {
         canvas.drawRect(wl, wt, wr, wb, patternPaint)
         PageRenderer.drawPattern(canvas, page.template, page.patternSpacing, page.patternColor, wl, wt, wr, wb, patternPaint, zoom)
         val visibleLayers = page.layers.filter { it.visible }.map { it.id }.toSet()
-        page.objects.filter { it.layerId in visibleLayers }.forEach { obj ->
+        page.objects.filter { it.layerId in visibleLayers && it.id != p.editingObjectId }.forEach { obj ->
             val adjusted = applySelectedObjectPreview(obj, 0, p)
             PageRenderer.drawObject(canvas, adjusted, { k -> p.model.assetBitmap(k) }, strokePaint, bitmapPaint, p.model.doc.smartDarkInversion)
         }
@@ -259,9 +288,7 @@ class CanvasViewport {
             canvas.save()
             canvas.translate(r.left, r.top)
             canvas.drawRect(6f, 8f, page.width + 6f, page.height + 8f, shadowPaint)
-            val displayPage = if (p.model.selectedObjectPageIdx == i &&
-                (p.objDragDx != 0f || p.objDragDy != 0f || p.objResizeDw != 0f || p.objResizeDh != 0f)
-            ) {
+            val displayPage = if (p.model.selectedObjectPageIdx == i && p.objPreviewRect != null) {
                 page.copy(objects = page.objects.map { applySelectedObjectPreview(it, i, p) })
             } else page
 
@@ -271,7 +298,8 @@ class CanvasViewport {
                 strokePaint, patternPaint, bitmapPaint, zoom,
                 smartDarkInversion = p.model.doc.smartDarkInversion,
                 allTapeRevealed = p.model.doc.allTapeRevealed,
-                highlighterMultiply = p.highlighterMultiply
+                highlighterMultiply = p.highlighterMultiply,
+                hiddenObjectId = p.editingObjectId
             )
             canvas.drawRect(0f, 0f, page.width, page.height, borderPaint)
             drawPageOverlays(canvas, i, p)
@@ -280,20 +308,16 @@ class CanvasViewport {
     }
 
     private fun applySelectedObjectPreview(obj: PageObject, pageIdx: Int, p: DrawParams): PageObject {
+        val pr = p.objPreviewRect ?: return obj
         if (p.model.selectedObjectPageIdx != pageIdx || obj.id != p.model.selectedObjectId) return obj
-        return obj.copy(
-            x = obj.x + p.objDragDx,
-            y = obj.y + p.objDragDy,
-            width = (obj.width + p.objResizeDw).coerceAtLeast(48f),
-            height = (obj.height + p.objResizeDh).coerceAtLeast(36f)
-        )
+        return obj.copy(x = pr.left, y = pr.top, width = pr.width().coerceAtLeast(48f), height = pr.height().coerceAtLeast(36f))
     }
 
     private fun drawPageOverlays(canvas: Canvas, pageIdx: Int, p: DrawParams) {
         if (p.model.lassoPageIdx == pageIdx) {
             drawLassoSelection(canvas, p.model.selectionBounds(), p.lassoDragDx, p.lassoDragDy)
         }
-        if (p.model.selectedObjectPageIdx == pageIdx) {
+        if (p.model.selectedObjectPageIdx == pageIdx && p.model.selectedObjectId != p.editingObjectId) {
             p.model.selectedObject()?.let { obj ->
                 drawSelectedObjectFrame(canvas, applySelectedObjectPreview(obj, pageIdx, p))
             }
@@ -301,19 +325,44 @@ class CanvasViewport {
         if (p.activePageIdx == pageIdx) {
             drawPreview(canvas, p)
         }
-        if (p.laserPageIdx == pageIdx && p.laserTrail.isNotEmpty()) {
-            PageRenderer.drawLaserTrail(canvas, p.laserTrail, p.laserColor, p.penWidth, p.nowMs, p.laserDurationMs, strokePaint)
+        if (p.laserPageIdx == pageIdx && p.laserStrokes.isNotEmpty() && p.laserLife > 0.01f) {
+            PageRenderer.drawLaserStrokes(canvas, p.laserStrokes, p.laserColor, p.laserWidth, p.laserLife, p.laserTail, strokePaint)
         }
     }
 
+    /** Draws selection rectangle + 4 aspect-locked corner circles + 4 side stretch pills. */
     private fun drawSelectedObjectFrame(canvas: Canvas, obj: PageObject) {
-        val pad = (6f / zoom).coerceIn(3f, 14f)
-        val rect = RectF(obj.x - pad, obj.y - pad, obj.x + obj.width + pad, obj.y + obj.height + pad)
+        val rect = RectF(obj.x, obj.y, obj.x + obj.width, obj.y + obj.height)
         objSelPaint.strokeWidth = (2.4f / zoom).coerceIn(1.4f, 6f)
-        canvas.drawRoundRect(rect, 8f / zoom, 8f / zoom, objSelPaint)
-        val handleR = (11f / zoom).coerceIn(6f, 24f)
-        canvas.drawCircle(rect.right, rect.bottom, handleR, objHandleFill)
-        canvas.drawCircle(rect.right, rect.bottom, handleR, objSelPaint)
+        canvas.drawRect(rect, objSelPaint)
+
+        // 4 circular corner handles (aspect-ratio locked)
+        val cornerR = (10f / zoom).coerceIn(5.5f, 22f)
+        val corners = listOf(
+            rect.left to rect.top,
+            rect.right to rect.top,
+            rect.left to rect.bottom,
+            rect.right to rect.bottom
+        )
+        for ((cx, cy) in corners) {
+            canvas.drawCircle(cx, cy, cornerR, objHandleFill)
+            canvas.drawCircle(cx, cy, cornerR, objSelPaint)
+        }
+
+        // 4 pill side handles (independent horizontal / vertical stretch)
+        val pillLong = (16f / zoom).coerceIn(9f, 34f)
+        val pillShort = (6.5f / zoom).coerceIn(3.5f, 14f)
+        val rad = pillShort
+        val sideRects = listOf(
+            RectF(rect.centerX() - pillLong, rect.top - pillShort, rect.centerX() + pillLong, rect.top + pillShort),
+            RectF(rect.centerX() - pillLong, rect.bottom - pillShort, rect.centerX() + pillLong, rect.bottom + pillShort),
+            RectF(rect.left - pillShort, rect.centerY() - pillLong, rect.left + pillShort, rect.centerY() + pillLong),
+            RectF(rect.right - pillShort, rect.centerY() - pillLong, rect.right + pillShort, rect.centerY() + pillLong)
+        )
+        for (sr in sideRects) {
+            canvas.drawRoundRect(sr, rad, rad, objHandleFill)
+            canvas.drawRoundRect(sr, rad, rad, objSelPaint)
+        }
     }
 
     private fun drawLassoSelection(canvas: Canvas, bounds: RectF?, dx: Float, dy: Float) {
@@ -336,9 +385,26 @@ class CanvasViewport {
             EditorTool.FOUNTAIN -> PageRenderer.drawPoints(canvas, p.current, p.penColor, p.penWidth, Tool.PEN, strokePaint, p.strokeStyle, p.strokeOpacity)
             EditorTool.BALLPOINT -> PageRenderer.drawPoints(canvas, p.current, p.penColor, p.penWidth, Tool.BALLPOINT, strokePaint, p.strokeStyle, p.strokeOpacity)
             EditorTool.PENCIL -> PageRenderer.drawPoints(canvas, p.current, p.penColor, p.penWidth, Tool.PENCIL, strokePaint, p.strokeStyle, p.strokeOpacity)
-            EditorTool.HIGHLIGHTER -> PageRenderer.drawPoints(canvas, p.current, p.penColor, p.highlighterWidth, Tool.HIGHLIGHTER, strokePaint, p.strokeStyle, p.strokeOpacity, highlighterMultiply = p.highlighterMultiply)
-            EditorTool.TAPE -> PageRenderer.drawPoints(canvas, p.current, p.penColor, p.tapeWidth, Tool.TAPE, strokePaint)
-            EditorTool.LASER -> Unit // Drawn via animated drawLaserTrail
+            EditorTool.HIGHLIGHTER -> PageRenderer.drawPoints(
+                canvas, p.current, p.penColor, p.penWidth, Tool.HIGHLIGHTER, strokePaint,
+                p.strokeStyle, p.strokeOpacity, roundCap = p.roundCap, highlighterMultiply = p.highlighterMultiply
+            )
+            EditorTool.TAPE -> {
+                if (p.tapeDrawMode == TapeDrawMode.RECTANGLE && p.current.size >= 2) {
+                    val a = p.current.first(); val b = p.current.last()
+                    val left = minOf(a.x, b.x); val right = maxOf(a.x, b.x)
+                    val top = minOf(a.y, b.y); val bottom = maxOf(a.y, b.y)
+                    val midY = (top + bottom) * 0.5f
+                    val h = abs(bottom - top).coerceAtLeast(22f)
+                    PageRenderer.drawPoints(
+                        canvas, listOf(Point(left, midY), Point(right.coerceAtLeast(left + 8f), midY)),
+                        p.penColor, h, Tool.TAPE, strokePaint, roundCap = p.roundCap
+                    )
+                } else {
+                    PageRenderer.drawPoints(canvas, p.current, p.penColor, p.penWidth, Tool.TAPE, strokePaint, roundCap = p.roundCap)
+                }
+            }
+            EditorTool.LASER -> Unit
             EditorTool.LASSO -> {
                 lassoPaint.strokeWidth = (2.5f / zoom).coerceIn(1.5f, 8f)
                 if (p.lassoBoxMode && p.current.size >= 2) {
@@ -364,40 +430,38 @@ class CanvasViewport {
         canvas.rotate(rulerAngleDeg)
 
         val rect = RectF(-halfL, -halfH, halfL, halfH)
-        canvas.drawRoundRect(rect, 12f, 12f, rulerBgPaint)
-        canvas.drawRoundRect(rect, 12f, 12f, rulerBorderPaint)
+        canvas.drawRect(rect, rulerBgPaint)
+        canvas.drawLine(-halfL, -halfH, halfL, -halfH, rulerBorderPaint)
+        canvas.drawLine(-halfL, halfH, halfL, halfH, rulerBorderPaint)
 
-        // Graduated tick marks along top and bottom edges
-        val step = (if (rulerMetric) 24f * zoom else 38f * zoom).coerceIn(10f, 90f)
-        var x = -halfL + 18f
-        var tick = 0
-        while (x < halfL - 74f) {
-            val major = tick % 5 == 0
-            val h = if (major) 20f else 11f
-            canvas.drawLine(x, -halfH, x, -halfH + h, rulerTickPaint)
-            canvas.drawLine(x, halfH, x, halfH - h * 0.7f, rulerTickPaint)
-            if (major && tick > 0) {
-                val label = if (rulerMetric) "${tick / 5}" else "${tick / 5}\""
-                canvas.drawText(label, x - 6f, -halfH + 38f, rulerTickPaint)
+        // Symmetrical graduated ticks radiating outward from center (0) along BOTH edges
+        val step = (if (rulerMetric) 24f * zoom else 38f * zoom).coerceIn(12f, 96f)
+        val maxTicks = (halfL / step).toInt()
+        for (t in -maxTicks..maxTicks) {
+            val x = t * step
+            val major = t % 5 == 0
+            val tickH = if (major) halfH * 0.42f else halfH * 0.22f
+            canvas.drawLine(x, -halfH, x, -halfH + tickH, rulerTickPaint)
+            canvas.drawLine(x, halfH, x, halfH - tickH * 0.8f, rulerTickPaint)
+            if (major && abs(x) > 155f) {
+                val unitNum = abs(t / 5)
+                val label = if (rulerMetric) "$unitNum" else "$unitNum\""
+                rulerTickPaint.textAlign = Paint.Align.CENTER
+                canvas.drawText(label, x, -halfH + tickH + 22f, rulerTickPaint)
             }
-            x += step; tick++
         }
 
         // Center degree pill badge
         val degText = "${rulerAngleDeg.roundToInt()}°"
-        val badgeW = 68f
-        val badgeRect = RectF(-badgeW * 0.5f, -15f, badgeW * 0.5f, 15f)
-        canvas.drawRoundRect(badgeRect, 15f, 15f, rulerAccentPaint)
+        val badgeRect = RectF(-46f, -20f, 46f, 20f)
+        canvas.drawRoundRect(badgeRect, 20f, 20f, rulerAccentPaint)
         rulerTickPaint.textAlign = Paint.Align.CENTER
-        canvas.drawText(degText, 0f, 7f, rulerTickPaint)
-        rulerTickPaint.textAlign = Paint.Align.LEFT
+        canvas.drawText(degText, 0f, 8f, rulerTickPaint)
 
-        // Right-end circular rotate handle knob
-        val hx = halfL - 36f
-        canvas.drawCircle(hx, 0f, 22f, rulerAccentPaint)
-        canvas.drawCircle(hx, 0f, 22f, rulerBorderPaint)
-        rulerTickPaint.textAlign = Paint.Align.CENTER
-        canvas.drawText("↻", hx, 7f, rulerTickPaint)
+        // Reachable circular rotate handle right next to the center badge
+        canvas.drawCircle(ROTATE_HANDLE_LOCAL_X, 0f, 26f, rulerAccentPaint)
+        canvas.drawCircle(ROTATE_HANDLE_LOCAL_X, 0f, 26f, rulerBorderPaint)
+        canvas.drawText("↻", ROTATE_HANDLE_LOCAL_X, 9f, rulerTickPaint)
         rulerTickPaint.textAlign = Paint.Align.LEFT
 
         canvas.restore()
@@ -410,5 +474,9 @@ class CanvasViewport {
             sum += if (xAxis) e.getX(i) else e.getY(i); n++
         }
         return sum / n.coerceAtLeast(1)
+    }
+
+    companion object {
+        private const val ROTATE_HANDLE_LOCAL_X = 104f
     }
 }

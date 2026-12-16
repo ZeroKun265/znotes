@@ -22,7 +22,8 @@ app/src/main/java/org/opennote/app/HomeItemActions.kt: create menu and folder/no
 app/src/main/java/org/opennote/app/HomeItemView.kt: Material 3 card/row tile with contrast-aware tag pills, star badge, thumbnails, and drag handle
 app/src/main/java/org/opennote/app/HomeLayoutHelper.kt: builds HomeActivity layout, tree toggle strip, batch bar, and FAB
 app/src/main/java/org/opennote/app/HomeQueryHelper.kt: filters and sorts folders/notes with Favorites, Unfiled, Trash, and Pin Folders
-app/src/main/java/org/opennote/app/InkView.kt: interactive canvas with brushes, tape, live eraser, laser bloom, rotatable ruler, object selection, gestures
+app/src/main/java/org/opennote/app/InkView.kt: interactive canvas with per-tool presets, hold-to-persist laser, full-screen ruler, 8-handle object resize, gestures
+app/src/main/java/org/opennote/app/InlineTextEditorOverlay.kt: direct on-canvas transparent/styled inline EditText & formatting bar for text & sticky notes
 app/src/main/java/org/opennote/app/LayerSheet.kt: page layer manager bottom sheet (add, lock, visibility, merge, delete)
 app/src/main/java/org/opennote/app/LibraryStore.kt: synchronized load/save for library.json and .onote via temp+rename
 app/src/main/java/org/opennote/app/MergeNotesDialog.kt: drag-to-reorder merge dialog with name and destination folder picker

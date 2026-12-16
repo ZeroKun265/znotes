@@ -12,13 +12,16 @@ import android.view.ScaleGestureDetector
 import android.view.View
 import android.widget.Toast
 import org.opennote.core.AppSettings
+import org.opennote.core.DefaultPalettes
+import org.opennote.core.EditorToolSlot
 import org.opennote.core.NoteKind
 import org.opennote.core.NotebookDoc
 import org.opennote.core.PageItemKind
 import org.opennote.core.PageObject
 import org.opennote.core.Point
 import org.opennote.core.ShapeRecognizer
-import org.opennote.core.StrokeStyle
+import org.opennote.core.TapeDrawMode
+import org.opennote.core.ToolPreset
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
@@ -26,47 +29,36 @@ import kotlin.math.hypot
 enum class EditorTool { FOUNTAIN, BALLPOINT, PENCIL, HIGHLIGHTER, TAPE, ERASER, LASSO, LASER, TEXT, HAND }
 
 /**
- * Interactive handwriting & whiteboard canvas with procedural graphite pencil,
- * stroke styles & opacity, Study Tape tap-to-reveal, clean live eraser (no red
- * line), glowing animated laser fade-out, simultaneous 2-finger zoom+pan,
- * rotatable ruler, direct selection/resize/move for all non-pen objects,
- * freeform/boxed lasso with copy/paste/scale, and multi-finger tap gestures.
+ * Interactive handwriting & whiteboard canvas driven by per-tool [ToolPreset]s,
+ * featuring hold-to-persist fading laser beams (resetting fade on subsequent
+ * touches), taller edge-to-edge rotatable ruler, 8-handle object resizing
+ * (4 corners aspect-locked + 4 sides stretched), direct inline text editing
+ * hooks, Study Tape show/hide/draw modes, live eraser, and multi-finger gestures.
  */
 class InkView(context: Context) : View(context) {
 
-    var activeTool: EditorTool = EditorTool.FOUNTAIN
-        set(value) {
-            if (value != EditorTool.ERASER && value != EditorTool.HAND && value != EditorTool.LASSO && value != EditorTool.LASER) {
-                previousDrawTool = value
-            }
-            if (value != EditorTool.LASSO) clearLassoSelection()
-            field = value
-            invalidate()
-        }
-    var penColor: Int = Color.BLACK
-    var penWidth: Float = 4.5f
-    var highlighterWidth: Float = 24f
-    var tapeWidth: Float = 40f
-    var eraserSize: Float = 24f
-    var laserColor: Int = Color.parseColor("#FFEF4444")
-    var strokeStyle: StrokeStyle = StrokeStyle.SOLID
-    var strokeOpacity: Float = 1f
-    var drawStraightLine: Boolean = false
-    var lassoBoxMode: Boolean = false
+    private var currentPreset: ToolPreset = DefaultPalettes.defaultPresetFor(EditorToolSlot.FOUNTAIN, "preset_fountain")
+    private var previousDrawPreset: ToolPreset = currentPreset
+
+    val activeTool: EditorTool get() = slotToEditorTool(currentPreset.slot)
+
     var zoomLocked: Boolean = false
         set(value) { field = value; invalidate() }
     var rulerVisible: Boolean
         get() = viewport.rulerVisible
         set(value) { viewport.rulerVisible = value; invalidate() }
+    var editingObjectId: String? = null
+        set(value) { field = value; invalidate() }
 
     var onDocChanged: (() -> Unit)? = null
     var onHistoryChanged: (() -> Unit)? = null
     var onActivePageChanged: ((Int) -> Unit)? = null
     var onZoomChanged: ((Int) -> Unit)? = null
+    var onViewportChanged: (() -> Unit)? = null
     var onLassoStateChanged: ((Boolean) -> Unit)? = null
     var onObjectSelectedChanged: ((PageObject?) -> Unit)? = null
-    var onToolAutoChanged: ((EditorTool) -> Unit)? = null
-    var onRequestTextBox: ((pageIdx: Int, wx: Float, wy: Float, existing: PageObject?) -> Unit)? = null
+    var onPresetAutoChanged: ((ToolPreset) -> Unit)? = null
+    var onRequestInlineText: ((pageIdx: Int, wx: Float, wy: Float, existing: PageObject?) -> Unit)? = null
     var onOpenLink: ((PageObject) -> Unit)? = null
 
     val model = CanvasDocumentModel()
@@ -77,22 +69,26 @@ class InkView(context: Context) : View(context) {
     )
     private var appSettings = AppSettings()
     private var backdropColor: Int = Color.parseColor("#FFE5E7EB")
-    private var previousDrawTool: EditorTool = EditorTool.FOUNTAIN
 
     private val current = mutableListOf<Point>()
-    private val laserTrail = mutableListOf<LaserPoint>()
-    private var laserPageIdx = -1
     private var activePageIdx = -1
     private var activeGestureTool = EditorTool.FOUNTAIN
     private var gestureDownScreenX = 0f
     private var gestureDownScreenY = 0f
     private var gestureMaxMovePx = 0f
 
+    // Laser pointer state: persists while held down, fades smoothly after lift,
+    // resets fade timer & effect immediately if pen goes down again!
+    private val laserStrokes = mutableListOf<MutableList<Point>>()
+    private var laserPageIdx = -1
+    private var laserPenDown = false
+    private var laserLiftMs = 0L
+
     // Clean eraser cursor state (no red line!)
     private var eraserCursor: Point? = null
     private var eraserRadiusWorld: Float = 24f
 
-    // Rotatable ruler interaction state
+    // Rotatable ruler state
     private enum class RulerMode { NONE, MOVE, ROTATE_HANDLE, TWO_FINGER }
     private var rulerMode = RulerMode.NONE
     private var rulerLastX = 0f
@@ -100,24 +96,22 @@ class InkView(context: Context) : View(context) {
     private var rulerStartAngle = 0f
     private var rulerStartTouchAngle = 0f
 
-    // Lasso dragging state
+    // Lasso drag state
     private var draggingLasso = false
     private var lassoDragStartX = 0f
     private var lassoDragStartY = 0f
     private var lassoDragDx = 0f
     private var lassoDragDy = 0f
 
-    // Direct selected object move/resize state
-    private enum class ObjDragMode { NONE, MOVE, RESIZE }
-    private var objDragMode = ObjDragMode.NONE
+    // 8-handle object move / aspect-locked corner resize / side stretch state
+    private enum class ObjHandle { NONE, MOVE, TL, TR, BL, BR, TOP, BOTTOM, LEFT, RIGHT }
+    private var objHandle = ObjHandle.NONE
+    private var objOrigRect = RectF()
+    private var objPreviewRect: RectF? = null
     private var objDragStartX = 0f
     private var objDragStartY = 0f
-    private var objDragDx = 0f
-    private var objDragDy = 0f
-    private var objResizeDw = 0f
-    private var objResizeDh = 0f
 
-    // Multi-finger tap (2-finger undo / 3-finger redo) & double-tap zoom tracking
+    // Multi-finger tap & double-tap zoom tracking
     private var multiTapStartMs = 0L
     private var multiTapMaxPointers = 0
     private var multiTapStartX = 0f
@@ -142,10 +136,23 @@ class InkView(context: Context) : View(context) {
             if (zoomLocked) return false
             viewport.zoomAround(detector.scaleFactor, detector.focusX, detector.focusY)
             onZoomChanged?.invoke((viewport.zoom * 100f).toInt())
+            onViewportChanged?.invoke()
             invalidate()
             return true
         }
     })
+
+    fun activePreset(): ToolPreset = currentPreset
+
+    fun applyPreset(preset: ToolPreset) {
+        val tool = slotToEditorTool(preset.slot)
+        if (tool != EditorTool.ERASER && tool != EditorTool.HAND && tool != EditorTool.LASSO && tool != EditorTool.LASER) {
+            previousDrawPreset = preset
+        }
+        if (tool != EditorTool.LASSO) clearLassoSelection()
+        currentPreset = preset
+        invalidate()
+    }
 
     fun applySettings(settings: AppSettings) {
         appSettings = settings
@@ -169,9 +176,13 @@ class InkView(context: Context) : View(context) {
     fun canUndo(): Boolean = model.canUndo()
     fun canRedo(): Boolean = model.canRedo()
     fun zoomPercent(): Int = (viewport.zoom * 100f).toInt()
+    fun currentZoom(): Float = viewport.zoom
     fun selectedObject(): PageObject? = model.selectedObject()
     fun selectedObjectPageIndex(): Int = model.selectedObjectPageIdx
     fun hasLassoClipboard(): Boolean = model.hasClipboard()
+
+    fun pageObjectToScreenRect(pageIdx: Int, obj: PageObject): RectF =
+        viewport.pageToScreenRect(model, pageIdx, RectF(obj.x, obj.y, obj.x + obj.width, obj.y + obj.height))
 
     fun undo() {
         if (model.undo()) {
@@ -194,6 +205,18 @@ class InkView(context: Context) : View(context) {
             onHistoryChanged?.invoke(); onDocChanged?.invoke()
             onLassoStateChanged?.invoke(false); onObjectSelectedChanged?.invoke(null)
             invalidate()
+        }
+    }
+
+    fun showAllTape() {
+        if (model.setAllTapeState(revealed = true)) {
+            onHistoryChanged?.invoke(); onDocChanged?.invoke(); invalidate()
+        }
+    }
+
+    fun hideAllTape() {
+        if (model.setAllTapeState(revealed = false)) {
+            onHistoryChanged?.invoke(); onDocChanged?.invoke(); invalidate()
         }
     }
 
@@ -255,6 +278,13 @@ class InkView(context: Context) : View(context) {
         }
     }
 
+    fun deleteObjectById(pageIdx: Int, objId: String) {
+        if (model.deleteObjectById(pageIdx, objId)) {
+            onHistoryChanged?.invoke(); onDocChanged?.invoke()
+            onObjectSelectedChanged?.invoke(model.selectedObject()); invalidate()
+        }
+    }
+
     fun duplicateSelectedObject() {
         if (model.duplicateSelectedObject()) {
             onHistoryChanged?.invoke(); onDocChanged?.invoke()
@@ -266,12 +296,6 @@ class InkView(context: Context) : View(context) {
         if (model.bringSelectedObjectToFront()) {
             onHistoryChanged?.invoke(); onDocChanged?.invoke(); invalidate()
         }
-    }
-
-    fun setAllTapeRevealed(revealed: Boolean) {
-        model.setAllTapeRevealed(revealed)
-        onDocChanged?.invoke()
-        invalidate()
     }
 
     fun insertObjectOnCurrentPage(obj: PageObject) {
@@ -308,6 +332,7 @@ class InkView(context: Context) : View(context) {
         viewport.panY = UiUtils.dpF(context, 14f) - rect.top * viewport.zoom
         onZoomChanged?.invoke(zoomPercent())
         onActivePageChanged?.invoke(index)
+        onViewportChanged?.invoke()
         invalidate()
     }
 
@@ -315,6 +340,7 @@ class InkView(context: Context) : View(context) {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        viewport.updateRulerSpan(w, h)
         if (!viewport.ready && w > 0 && h > 0) { viewport.ready = true; fitInitialView() }
     }
 
@@ -323,10 +349,12 @@ class InkView(context: Context) : View(context) {
         viewport.fitInitial(
             width, height, first.width, UiUtils.dpF(context, 16f),
             isWhiteboard = model.doc.kind == NoteKind.WHITEBOARD,
-            twoPageSpread = model.doc.twoPageSpread
+            twoPageSpread = model.doc.twoPageSpread,
+            rulerHeightPx = UiUtils.dpF(context, 50f)
         )
         onZoomChanged?.invoke(zoomPercent())
         onActivePageChanged?.invoke(currentPageIndex())
+        onViewportChanged?.invoke()
     }
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
@@ -347,12 +375,14 @@ class InkView(context: Context) : View(context) {
         if (event.pointerCount >= 2) {
             cancelStroke()
             scaleDetector.onTouchEvent(event)
-            val panned = viewport.handlePan(event) { onActivePageChanged?.invoke(currentPageIndex()) }
+            val panned = viewport.handlePan(event) {
+                onActivePageChanged?.invoke(currentPageIndex())
+                onViewportChanged?.invoke()
+            }
             if (panned) invalidate()
             return true
         }
 
-        // Check if multi-finger tap just ended on final ACTION_UP
         if (event.actionMasked == MotionEvent.ACTION_UP && multiTapMaxPointers >= 2) {
             val dt = SystemClock.uptimeMillis() - multiTapStartMs
             val pointers = multiTapMaxPointers
@@ -375,7 +405,6 @@ class InkView(context: Context) : View(context) {
             (router.stylusSeen && router.settings.fingerPanWhenStylus)
 
         if (wantsHand) {
-            // Allow dragging/resizing an already-selected object even in Hand mode!
             if (handleSelectedObjectTouch(event.actionMasked, event.x, event.y)) return true
             cancelStroke()
             handleHandSingleFinger(event)
@@ -433,6 +462,7 @@ class InkView(context: Context) : View(context) {
                         } else if (!zoomLocked) {
                             viewport.zoomAround(1.85f, event.x, event.y)
                             onZoomChanged?.invoke(zoomPercent())
+                            onViewportChanged?.invoke()
                             invalidate()
                         }
                         viewport.handlePan(event) {}
@@ -442,7 +472,11 @@ class InkView(context: Context) : View(context) {
                 }
             }
         }
-        if (viewport.handlePan(event) { onActivePageChanged?.invoke(currentPageIndex()) }) invalidate()
+        if (viewport.handlePan(event) {
+                onActivePageChanged?.invoke(currentPageIndex())
+                onViewportChanged?.invoke()
+            }
+        ) invalidate()
     }
 
     private fun handleRulerTouch(event: MotionEvent): Boolean {
@@ -475,8 +509,8 @@ class InkView(context: Context) : View(context) {
             }
             MotionEvent.ACTION_MOVE -> when (rulerMode) {
                 RulerMode.MOVE -> {
-                    viewport.rulerCenterX = (viewport.rulerCenterX + (event.x - rulerLastX)).coerceIn(40f, width - 40f)
-                    viewport.rulerCenterY = (viewport.rulerCenterY + (event.y - rulerLastY)).coerceIn(40f, height - 40f)
+                    viewport.rulerCenterX = (viewport.rulerCenterX + (event.x - rulerLastX)).coerceIn(80f, (width - 80f).coerceAtLeast(100f))
+                    viewport.rulerCenterY = (viewport.rulerCenterY + (event.y - rulerLastY)).coerceIn(80f, (height - 80f).coerceAtLeast(100f))
                     rulerLastX = event.x; rulerLastY = event.y
                     invalidate(); return true
                 }
@@ -488,8 +522,8 @@ class InkView(context: Context) : View(context) {
                 RulerMode.TWO_FINGER -> if (event.pointerCount >= 2) {
                     val midX = (event.getX(0) + event.getX(1)) * 0.5f
                     val midY = (event.getY(0) + event.getY(1)) * 0.5f
-                    viewport.rulerCenterX = (viewport.rulerCenterX + (midX - rulerLastX)).coerceIn(40f, width - 40f)
-                    viewport.rulerCenterY = (viewport.rulerCenterY + (midY - rulerLastY)).coerceIn(40f, height - 40f)
+                    viewport.rulerCenterX = (viewport.rulerCenterX + (midX - rulerLastX)).coerceIn(80f, (width - 80f).coerceAtLeast(100f))
+                    viewport.rulerCenterY = (viewport.rulerCenterY + (midY - rulerLastY)).coerceIn(80f, (height - 80f).coerceAtLeast(100f))
                     rulerLastX = midX; rulerLastY = midY
                     val cur = Math.toDegrees(atan2((event.getY(1) - event.getY(0)).toDouble(), (event.getX(1) - event.getX(0)).toDouble())).toFloat()
                     viewport.rulerAngleDeg = viewport.snapRulerAngle(rulerStartAngle + (cur - rulerStartTouchAngle))
@@ -511,7 +545,11 @@ class InkView(context: Context) : View(context) {
         val effTool = router.resolveStylusTool(event, stylusIdx, activeTool) { undo() }
         if (effTool == EditorTool.HAND) {
             cancelStroke()
-            if (viewport.handlePan(event) { onActivePageChanged?.invoke(currentPageIndex()) }) invalidate()
+            if (viewport.handlePan(event) {
+                    onActivePageChanged?.invoke(currentPageIndex())
+                    onViewportChanged?.invoke()
+                }
+            ) invalidate()
             router.clearStylusPointerIfEnded(event)
             return true
         }
@@ -544,11 +582,11 @@ class InkView(context: Context) : View(context) {
                 if (effTool == EditorTool.TEXT) {
                     val pt = toPagePoint(wx, wy, 1f, activePageIdx)
                     val hitObj = model.hitTestObject(activePageIdx, pt)
-                    if (hitObj != null && hitObj.kind != PageItemKind.TEXT) {
+                    if (hitObj != null && hitObj.kind != PageItemKind.TEXT && hitObj.kind != PageItemKind.STICKY_NOTE) {
                         model.selectObject(activePageIdx, hitObj)
                         onObjectSelectedChanged?.invoke(hitObj)
                     } else {
-                        onRequestTextBox?.invoke(activePageIdx, pt.x, pt.y, hitObj)
+                        onRequestInlineText?.invoke(activePageIdx, pt.x, pt.y, hitObj)
                     }
                     activePageIdx = -1
                     invalidate()
@@ -571,23 +609,28 @@ class InkView(context: Context) : View(context) {
 
                 when (effTool) {
                     EditorTool.ERASER -> {
-                        eraserRadiusWorld = (eraserSize / viewport.zoom.coerceAtLeast(0.45f)).coerceIn(10f, 80f)
+                        val size = if (activeTool == EditorTool.ERASER) currentPreset.width else 24f
+                        eraserRadiusWorld = (size / viewport.zoom.coerceAtLeast(0.45f)).coerceIn(10f, 80f)
                         eraserCursor = pt
                         model.beginLiveErase(activePageIdx)
                         model.applyLiveErase(
                             activePageIdx, listOf(pt), eraserRadiusWorld,
-                            precision = appSettings.eraserPrecision,
-                            highlightOnly = appSettings.eraserHighlightOnly,
-                            tapeOnly = appSettings.eraserTapeOnly
+                            precision = currentPreset.eraserPrecision,
+                            highlightOnly = currentPreset.eraserHighlightOnly,
+                            tapeOnly = currentPreset.eraserTapeOnly
                         )
                     }
                     EditorTool.LASER -> {
                         if (laserPageIdx != activePageIdx) {
-                            laserTrail.clear()
+                            laserStrokes.clear()
                             laserPageIdx = activePageIdx
                         }
-                        laserTrail.add(LaserPoint(pt.x, pt.y, SystemClock.uptimeMillis(), breakBefore = laserTrail.isNotEmpty()))
-                        postInvalidateOnAnimation()
+                        // Putting the pen down resets any in-progress fade back to 100% brightness!
+                        laserPenDown = true
+                        if (!currentPreset.laserTail) {
+                            laserStrokes.clear()
+                        }
+                        laserStrokes.add(mutableListOf(pt))
                     }
                     else -> {
                         current.clear()
@@ -614,31 +657,31 @@ class InkView(context: Context) : View(context) {
                         eraserCursor = pt
                         model.applyLiveErase(
                             activePageIdx, batch, eraserRadiusWorld,
-                            precision = appSettings.eraserPrecision,
-                            highlightOnly = appSettings.eraserHighlightOnly,
-                            tapeOnly = appSettings.eraserTapeOnly
+                            precision = currentPreset.eraserPrecision,
+                            highlightOnly = currentPreset.eraserHighlightOnly,
+                            tapeOnly = currentPreset.eraserTapeOnly
                         )
                     }
                     EditorTool.LASER -> {
-                        val now = SystemClock.uptimeMillis()
-                        for (i in 0 until event.historySize) {
-                            val hwx = (event.getHistoricalX(pIdx, i) - viewport.panX) / viewport.zoom
-                            val hwy = (event.getHistoricalY(pIdx, i) - viewport.panY) / viewport.zoom
-                            val hpt = toPagePoint(hwx, hwy, 1f, activePageIdx)
-                            laserTrail.add(LaserPoint(hpt.x, hpt.y, now))
+                        val activeList = laserStrokes.lastOrNull() ?: mutableListOf<Point>().also { laserStrokes.add(it) }
+                        if (!currentPreset.laserTail) {
+                            activeList.clear()
+                            activeList.add(toPagePoint((rawSx - viewport.panX) / viewport.zoom, (rawSy - viewport.panY) / viewport.zoom, 1f, activePageIdx))
+                        } else {
+                            for (i in 0 until event.historySize) {
+                                val hwx = (event.getHistoricalX(pIdx, i) - viewport.panX) / viewport.zoom
+                                val hwy = (event.getHistoricalY(pIdx, i) - viewport.panY) / viewport.zoom
+                                activeList.add(toPagePoint(hwx, hwy, 1f, activePageIdx))
+                            }
+                            activeList.add(toPagePoint((rawSx - viewport.panX) / viewport.zoom, (rawSy - viewport.panY) / viewport.zoom, 1f, activePageIdx))
                         }
-                        val pt = toPagePoint((rawSx - viewport.panX) / viewport.zoom, (rawSy - viewport.panY) / viewport.zoom, 1f, activePageIdx)
-                        laserTrail.add(LaserPoint(pt.x, pt.y, now))
-                        postInvalidateOnAnimation()
                     }
                     else -> if (current.isNotEmpty() && !shapeSnapped) {
                         val pt = toPagePoint((sx - viewport.panX) / viewport.zoom, (sy - viewport.panY) / viewport.zoom, pressure, activePageIdx)
-                        if (drawStraightLine && isBrushTool(effTool)) {
-                            val first = current.first()
-                            current.clear()
-                            current.add(first)
-                            current.add(pt)
-                        } else if (effTool == EditorTool.LASSO && lassoBoxMode) {
+                        val forceTwoPoint = (effTool == EditorTool.LASSO && currentPreset.lassoBoxMode) ||
+                            (effTool == EditorTool.TAPE && currentPreset.tapeDrawMode != TapeDrawMode.DRAW) ||
+                            (isBrushTool(effTool) && effTool != EditorTool.TAPE && currentPreset.straightLine)
+                        if (forceTwoPoint) {
                             val first = current.first()
                             current.clear()
                             current.add(first)
@@ -670,12 +713,22 @@ class InkView(context: Context) : View(context) {
             MotionEvent.ACTION_CANCEL -> {
                 handler.removeCallbacks(shapeHoldRunnable)
                 if (activeGestureTool == EditorTool.ERASER) model.finishLiveErase()
+                if (activeGestureTool == EditorTool.LASER) {
+                    laserPenDown = false
+                    laserLiftMs = SystemClock.uptimeMillis()
+                    postInvalidateOnAnimation()
+                }
                 cancelStroke()
             }
         }
         invalidate()
     }
 
+    /**
+     * Handles moving OR resizing any selected object via all 8 handles:
+     * - 4 corners (`TL`, `TR`, `BL`, `BR`): maintains aspect ratio while anchoring opposite corner.
+     * - 4 sides (`TOP`, `BOTTOM`, `LEFT`, `RIGHT`): stretches independently along that axis.
+     */
     private fun handleSelectedObjectTouch(action: Int, sx: Float, sy: Float): Boolean {
         val obj = model.selectedObject() ?: return false
         val pageIdx = model.selectedObjectPageIdx
@@ -686,52 +739,99 @@ class InkView(context: Context) : View(context) {
 
         when (action) {
             MotionEvent.ACTION_DOWN -> {
-                val handleTol = (26f / viewport.zoom).coerceIn(14f, 48f)
-                val hx = obj.x + obj.width
-                val hy = obj.y + obj.height
-                if (hypot(pt.x - hx, pt.y - hy) <= handleTol) {
-                    objDragMode = ObjDragMode.RESIZE
+                val tol = (26f / viewport.zoom).coerceIn(14f, 50f)
+                val r = RectF(obj.x, obj.y, obj.x + obj.width, obj.y + obj.height)
+                val hit = when {
+                    hypot(pt.x - r.left, pt.y - r.top) <= tol -> ObjHandle.TL
+                    hypot(pt.x - r.right, pt.y - r.top) <= tol -> ObjHandle.TR
+                    hypot(pt.x - r.left, pt.y - r.bottom) <= tol -> ObjHandle.BL
+                    hypot(pt.x - r.right, pt.y - r.bottom) <= tol -> ObjHandle.BR
+                    hypot(pt.x - r.centerX(), pt.y - r.top) <= tol -> ObjHandle.TOP
+                    hypot(pt.x - r.centerX(), pt.y - r.bottom) <= tol -> ObjHandle.BOTTOM
+                    hypot(pt.x - r.left, pt.y - r.centerY()) <= tol -> ObjHandle.LEFT
+                    hypot(pt.x - r.right, pt.y - r.centerY()) <= tol -> ObjHandle.RIGHT
+                    pt.x in (r.left - 8f)..(r.right + 8f) && pt.y in (r.top - 8f)..(r.bottom + 8f) -> ObjHandle.MOVE
+                    else -> ObjHandle.NONE
+                }
+                if (hit != ObjHandle.NONE) {
+                    objHandle = hit
+                    objOrigRect.set(r)
+                    objPreviewRect = RectF(r)
                     objDragStartX = pt.x; objDragStartY = pt.y
-                    objResizeDw = 0f; objResizeDh = 0f
                     return true
                 }
-                if (pt.x in (obj.x - 10f)..(obj.x + obj.width + 10f) && pt.y in (obj.y - 10f)..(obj.y + obj.height + 10f)) {
-                    objDragMode = ObjDragMode.MOVE
-                    objDragStartX = pt.x; objDragStartY = pt.y
-                    objDragDx = 0f; objDragDy = 0f
-                    return true
-                }
-                // Tapped outside the selected object -> deselect and let touch proceed normally!
                 clearObjectSelection()
                 return false
             }
-            MotionEvent.ACTION_MOVE -> when (objDragMode) {
-                ObjDragMode.MOVE -> {
-                    objDragDx = pt.x - objDragStartX
-                    objDragDy = pt.y - objDragStartY
-                    invalidate(); return true
+
+            MotionEvent.ACTION_MOVE -> if (objHandle != ObjHandle.NONE) {
+                val dx = pt.x - objDragStartX
+                val dy = pt.y - objDragStartY
+                val o = objOrigRect
+                val aspect = (o.width() / o.height().coerceAtLeast(1f)).coerceIn(0.1f, 10f)
+                val minW = 48f; val minH = 36f
+
+                val next = when (objHandle) {
+                    ObjHandle.MOVE -> RectF(o.left + dx, o.top + dy, o.right + dx, o.bottom + dy)
+                    // 4 corners: proportional aspect-locked scaling anchored on opposite corner
+                    ObjHandle.BR -> {
+                        val rawW = (o.width() + dx).coerceAtLeast(minW)
+                        val rawH = (o.height() + dy).coerceAtLeast(minH)
+                        val scale = maxOf(rawW / o.width(), rawH / o.height()).coerceAtLeast(maxOf(minW / o.width(), minH / o.height()))
+                        RectF(o.left, o.top, o.left + o.width() * scale, o.top + o.height() * scale)
+                    }
+                    ObjHandle.TL -> {
+                        val rawW = (o.width() - dx).coerceAtLeast(minW)
+                        val rawH = (o.height() - dy).coerceAtLeast(minH)
+                        val scale = maxOf(rawW / o.width(), rawH / o.height()).coerceAtLeast(maxOf(minW / o.width(), minH / o.height()))
+                        val nw = o.width() * scale; val nh = o.height() * scale
+                        RectF(o.right - nw, o.bottom - nh, o.right, o.bottom)
+                    }
+                    ObjHandle.TR -> {
+                        val rawW = (o.width() + dx).coerceAtLeast(minW)
+                        val rawH = (o.height() - dy).coerceAtLeast(minH)
+                        val scale = maxOf(rawW / o.width(), rawH / o.height()).coerceAtLeast(maxOf(minW / o.width(), minH / o.height()))
+                        val nw = o.width() * scale; val nh = nw / aspect
+                        RectF(o.left, o.bottom - nh, o.left + nw, o.bottom)
+                    }
+                    ObjHandle.BL -> {
+                        val rawW = (o.width() - dx).coerceAtLeast(minW)
+                        val rawH = (o.height() + dy).coerceAtLeast(minH)
+                        val scale = maxOf(rawW / o.width(), rawH / o.height()).coerceAtLeast(maxOf(minW / o.width(), minH / o.height()))
+                        val nw = o.width() * scale; val nh = nw / aspect
+                        RectF(o.right - nw, o.top, o.right, o.top + nh)
+                    }
+                    // 4 sides: independent single-axis stretching
+                    ObjHandle.LEFT -> RectF((o.left + dx).coerceAtMost(o.right - minW), o.top, o.right, o.bottom)
+                    ObjHandle.RIGHT -> RectF(o.left, o.top, (o.right + dx).coerceAtLeast(o.left + minW), o.bottom)
+                    ObjHandle.TOP -> RectF(o.left, (o.top + dy).coerceAtMost(o.bottom - minH), o.right, o.bottom)
+                    ObjHandle.BOTTOM -> RectF(o.left, o.top, o.right, (o.bottom + dy).coerceAtLeast(o.top + minH))
+                    ObjHandle.NONE -> RectF(o)
                 }
-                ObjDragMode.RESIZE -> {
-                    objResizeDw = pt.x - objDragStartX
-                    objResizeDh = pt.y - objDragStartY
-                    invalidate(); return true
-                }
-                ObjDragMode.NONE -> return false
+                objPreviewRect = next
+                invalidate()
+                return true
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (objDragMode != ObjDragMode.NONE) {
-                val mode = objDragMode
-                val dx = objDragDx; val dy = objDragDy
-                val dw = objResizeDw; val dh = objResizeDh
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (objHandle != ObjHandle.NONE) {
+                val mode = objHandle
+                val finalRect = objPreviewRect
+                val moved = finalRect != null && (
+                    abs(finalRect.left - objOrigRect.left) > 2f ||
+                        abs(finalRect.top - objOrigRect.top) > 2f ||
+                        abs(finalRect.width() - objOrigRect.width()) > 2f ||
+                        abs(finalRect.height() - objOrigRect.height()) > 2f
+                    )
                 resetObjDrag()
-                if (mode == ObjDragMode.MOVE && (abs(dx) > 2f || abs(dy) > 2f)) {
-                    model.moveSelectedObject(dx, dy)
+                if (moved && finalRect != null) {
+                    model.transformSelectedObject(finalRect.left, finalRect.top, finalRect.width(), finalRect.height())
                     onHistoryChanged?.invoke(); onDocChanged?.invoke()
-                } else if (mode == ObjDragMode.RESIZE && (abs(dw) > 2f || abs(dh) > 2f)) {
-                    model.resizeSelectedObject(obj.width + dw, obj.height + dh)
-                    onHistoryChanged?.invoke(); onDocChanged?.invoke()
-                } else if (mode == ObjDragMode.MOVE && obj.kind == PageItemKind.LINK) {
-                    // Tapping an already-selected link opens it directly!
-                    onOpenLink?.invoke(obj)
+                } else if (mode == ObjHandle.MOVE) {
+                    when (obj.kind) {
+                        PageItemKind.LINK -> onOpenLink?.invoke(obj)
+                        PageItemKind.TEXT, PageItemKind.STICKY_NOTE -> onRequestInlineText?.invoke(pageIdx, obj.x, obj.y, obj)
+                        else -> Unit
+                    }
                 }
                 invalidate()
                 return true
@@ -741,11 +841,10 @@ class InkView(context: Context) : View(context) {
     }
 
     private fun resetObjDrag() {
-        objDragMode = ObjDragMode.NONE
-        objDragDx = 0f; objDragDy = 0f; objResizeDw = 0f; objResizeDh = 0f
+        objHandle = ObjHandle.NONE
+        objPreviewRect = null
     }
 
-    /** Attempts to toggle a Study Tape strip or select any non-pen object at screen (sx, sy). */
     private fun tryTapSelectOrReveal(sx: Float, sy: Float): Boolean {
         val wx = (sx - viewport.panX) / viewport.zoom
         val wy = (sy - viewport.panY) / viewport.zoom
@@ -753,12 +852,10 @@ class InkView(context: Context) : View(context) {
         if (pIdx < 0) return false
         val pt = toPagePoint(wx, wy, 1f, pIdx)
 
-        // 1. Toggle Study Tape if tapped
         if (model.toggleTapeAt(pIdx, pt)) {
             onHistoryChanged?.invoke(); onDocChanged?.invoke(); invalidate()
             return true
         }
-        // 2. Select any PageObject (Text, Image, Sticker, Sticky Note, Link)
         val hit = model.hitTestObject(pIdx, pt)
         if (hit != null) {
             model.selectObject(pIdx, hit)
@@ -805,18 +902,20 @@ class InkView(context: Context) : View(context) {
             if (model.finishLiveErase()) {
                 onHistoryChanged?.invoke(); onDocChanged?.invoke()
             }
-            if (appSettings.eraserAutoDeselect && activeTool == EditorTool.ERASER) {
-                activeTool = previousDrawTool
-                onToolAutoChanged?.invoke(previousDrawTool)
+            if (currentPreset.eraserAutoDeselect && activeTool == EditorTool.ERASER) {
+                applyPreset(previousDrawPreset)
+                onPresetAutoChanged?.invoke(previousDrawPreset)
             }
             return
         }
         if (tool == EditorTool.LASER) {
+            // Start fading smoothly ONLY once the pen is lifted!
+            laserPenDown = false
+            laserLiftMs = SystemClock.uptimeMillis()
             postInvalidateOnAnimation()
             return
         }
 
-        // Short tap on Study Tape or any non-pen object selects/toggles it instead of leaving a stray dot!
         if (gestureMaxMovePx < UiUtils.dpF(context, 10f)) {
             if (tryTapSelectOrReveal(upScreenX, upScreenY)) return
         }
@@ -825,11 +924,23 @@ class InkView(context: Context) : View(context) {
         if (pts.isEmpty()) return
         when (tool) {
             EditorTool.LASSO -> {
-                val found = if (lassoBoxMode && pts.size >= 2) {
+                val found = if (currentPreset.lassoBoxMode && pts.size >= 2) {
                     val a = pts.first(); val b = pts.last()
-                    model.selectByBox(pageIdx, RectF(minOf(a.x, b.x), minOf(a.y, b.y), maxOf(a.x, b.x), maxOf(a.y, b.y)))
+                    model.selectByBox(
+                        pageIdx, RectF(minOf(a.x, b.x), minOf(a.y, b.y), maxOf(a.x, b.x), maxOf(a.y, b.y)),
+                        selectInk = currentPreset.lassoSelectInk,
+                        selectHighlighter = currentPreset.lassoSelectHighlighter,
+                        selectTape = currentPreset.lassoSelectTape,
+                        selectObjects = currentPreset.lassoSelectObjects
+                    )
                 } else {
-                    model.selectByLasso(pageIdx, pts)
+                    model.selectByLasso(
+                        pageIdx, pts,
+                        selectInk = currentPreset.lassoSelectInk,
+                        selectHighlighter = currentPreset.lassoSelectHighlighter,
+                        selectTape = currentPreset.lassoSelectTape,
+                        selectObjects = currentPreset.lassoSelectObjects
+                    )
                 }
                 onLassoStateChanged?.invoke(found)
             }
@@ -839,13 +950,13 @@ class InkView(context: Context) : View(context) {
                     pageIdx = pageIdx,
                     tool = tool,
                     points = pts,
-                    penColor = penColor,
-                    penWidth = penWidth,
-                    highlighterWidth = highlighterWidth,
-                    tapeWidth = tapeWidth,
-                    strokeStyle = if (tool == EditorTool.TAPE) StrokeStyle.SOLID else strokeStyle,
-                    opacity = if (tool == EditorTool.TAPE) 1f else strokeOpacity,
-                    smoothingLevel = if (drawStraightLine || shapeSnapped) 0 else appSettings.strokeSmoothing
+                    penColor = currentPreset.color,
+                    width = currentPreset.width,
+                    strokeStyle = if (tool == EditorTool.TAPE) org.opennote.core.StrokeStyle.SOLID else currentPreset.style,
+                    opacity = if (tool == EditorTool.TAPE) 1f else currentPreset.opacity,
+                    roundCap = currentPreset.roundCap,
+                    smoothingLevel = if (currentPreset.straightLine || shapeSnapped || tool == EditorTool.TAPE) 0 else currentPreset.smoothing,
+                    tapeDrawMode = currentPreset.tapeDrawMode
                 )
                 if (committed) {
                     onHistoryChanged?.invoke()
@@ -864,7 +975,8 @@ class InkView(context: Context) : View(context) {
 
     private fun scheduleShapeCheck(tool: EditorTool) {
         handler.removeCallbacks(shapeHoldRunnable)
-        if (appSettings.shapeRecognition && isBrushTool(tool) && !drawStraightLine && !shapeSnapped) {
+        val allowSnap = isBrushTool(tool) && tool != EditorTool.TAPE && !currentPreset.straightLine && !shapeSnapped
+        if (appSettings.shapeRecognition && allowSnap) {
             handler.postDelayed(shapeHoldRunnable, 420L)
         }
     }
@@ -892,9 +1004,14 @@ class InkView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         val now = SystemClock.uptimeMillis()
-        val dur = appSettings.laserDurationMs.coerceIn(600L, 6000L)
-        if (laserTrail.isNotEmpty()) {
-            laserTrail.removeAll { now - it.timeMs > dur }
+        val dur = currentPreset.laserDurationMs.coerceIn(600L, 6000L).toFloat()
+        val laserLife = when {
+            laserStrokes.isEmpty() -> 0f
+            laserPenDown -> 1f
+            else -> (1f - (now - laserLiftMs).coerceAtLeast(0L) / dur).coerceIn(0f, 1f)
+        }
+        if (!laserPenDown && laserLife <= 0.01f && laserStrokes.isNotEmpty()) {
+            laserStrokes.clear()
         }
 
         viewport.draw(
@@ -907,31 +1024,30 @@ class InkView(context: Context) : View(context) {
                 activePageIdx = activePageIdx,
                 current = current,
                 laserPageIdx = laserPageIdx,
-                laserTrail = laserTrail,
-                laserColor = laserColor,
-                laserDurationMs = dur,
-                nowMs = now,
+                laserStrokes = laserStrokes,
+                laserColor = currentPreset.color,
+                laserWidth = currentPreset.width,
+                laserLife = laserLife,
+                laserTail = currentPreset.laserTail,
                 activeTool = activeGestureTool,
-                penColor = penColor,
-                penWidth = penWidth,
-                highlighterWidth = highlighterWidth,
-                tapeWidth = tapeWidth,
-                strokeStyle = strokeStyle,
-                strokeOpacity = strokeOpacity,
-                highlighterMultiply = appSettings.highlighterProminent,
-                lassoBoxMode = lassoBoxMode,
+                penColor = currentPreset.color,
+                penWidth = currentPreset.width,
+                strokeStyle = currentPreset.style,
+                strokeOpacity = currentPreset.opacity,
+                roundCap = currentPreset.roundCap,
+                tapeDrawMode = currentPreset.tapeDrawMode,
+                highlighterMultiply = currentPreset.highlighterMultiply,
+                lassoBoxMode = currentPreset.lassoBoxMode,
                 lassoDragDx = lassoDragDx,
                 lassoDragDy = lassoDragDy,
                 eraserCursor = eraserCursor,
                 eraserRadiusWorld = eraserRadiusWorld,
-                objDragDx = objDragDx,
-                objDragDy = objDragDy,
-                objResizeDw = objResizeDw,
-                objResizeDh = objResizeDh
+                objPreviewRect = objPreviewRect,
+                editingObjectId = editingObjectId
             )
         )
 
-        if (laserTrail.isNotEmpty()) {
+        if (!laserPenDown && laserStrokes.isNotEmpty()) {
             postInvalidateOnAnimation()
         }
     }
@@ -940,5 +1056,18 @@ class InkView(context: Context) : View(context) {
         if (model.doc.kind == NoteKind.WHITEBOARD) return Point(wx, wy, pressure.coerceIn(0.1f, 1f))
         val rect = model.pageLayoutRects()[pageIdx]
         return Point(wx - rect.left, wy - rect.top, pressure.coerceIn(0.1f, 1f))
+    }
+
+    private fun slotToEditorTool(slot: EditorToolSlot): EditorTool = when (slot) {
+        EditorToolSlot.FOUNTAIN -> EditorTool.FOUNTAIN
+        EditorToolSlot.BALLPOINT -> EditorTool.BALLPOINT
+        EditorToolSlot.PENCIL -> EditorTool.PENCIL
+        EditorToolSlot.HIGHLIGHTER -> EditorTool.HIGHLIGHTER
+        EditorToolSlot.TAPE -> EditorTool.TAPE
+        EditorToolSlot.ERASER -> EditorTool.ERASER
+        EditorToolSlot.LASSO -> EditorTool.LASSO
+        EditorToolSlot.LASER -> EditorTool.LASER
+        EditorToolSlot.TEXT -> EditorTool.TEXT
+        else -> EditorTool.HAND
     }
 }

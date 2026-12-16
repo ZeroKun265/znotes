@@ -237,6 +237,7 @@ class HomeItemView(context: Context, private val settings: AppSettings = AppSett
         if (cached != null && !cached.isRecycled) {
             previewImage.setImageBitmap(cached)
             previewImage.visibility = View.VISIBLE
+            coverSpine.visibility = View.GONE
         } else {
             previewImage.setImageDrawable(null)
             previewImage.visibility = View.GONE
@@ -247,6 +248,7 @@ class HomeItemView(context: Context, private val settings: AppSettings = AppSett
                         if (previewImage.tag == note.id && !bmp.isRecycled) {
                             previewImage.setImageBitmap(bmp)
                             previewImage.visibility = View.VISIBLE
+                            coverSpine.visibility = View.GONE
                         }
                     }
                 }

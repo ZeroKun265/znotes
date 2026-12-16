@@ -28,6 +28,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.R as MaterialR
 import org.opennote.core.AppSettings
 import org.opennote.core.ColorHex
+import org.opennote.core.DefaultPalettes
 import org.opennote.core.Library
 import org.opennote.core.NoteKind
 import org.opennote.core.NotebookDoc
@@ -35,15 +36,19 @@ import org.opennote.core.PageItemKind
 import org.opennote.core.PageObject
 import org.opennote.core.PalmRejectionMode
 import org.opennote.core.TemplateSpec
+import org.opennote.core.ToolPreset
 import java.io.ByteArrayOutputStream
 import java.util.UUID
 
 /**
- * Full-screen FreeNotes-parity notebook & whiteboard editor with a compact
- * unified top tabs/actions bar (zero wasted vertical space above tabs),
- * brush/eraser/tape/laser configuration sheets, directly selectable & resizable
- * objects (text, images, stickers, sticky notes, hyperlinks), full lasso menu,
- * two-page spread, split screen, layers, audio, timer, video, and export.
+ * Full-screen FreeNotes-parity notebook & whiteboard editor with:
+ * - Compact unified top tabs/actions bar
+ * - Per-tool [ToolPreset] instances (multiple brushes with custom icon colors)
+ * - Direct inline on-canvas text & sticky-note editing (no popup dialog)
+ * - Writable cover page management (add / change / remove)
+ * - 8-handle object resizing (4 corners aspect-locked + 4 sides stretched)
+ * - Hold-to-persist glowing laser beams & taller edge-to-edge rotatable ruler
+ * - Explicit Show All / Hide All Study Tape overwrite & round/flat caps
  */
 class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
 
@@ -60,6 +65,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     private lateinit var splitContainer: LinearLayout
     private lateinit var ink: InkView
     private lateinit var splitInk: InkView
+    private lateinit var inlineTextOverlay: InlineTextEditorOverlay
     private lateinit var videoContainer: FrameLayout
     private lateinit var zoomPill: TextView
     private lateinit var pagePill: TextView
@@ -102,6 +108,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             ink.applySettings(appSettings)
             splitInk.applySettings(appSettings)
             toolbarHelper.updateSettings(appSettings)
+            ink.applyPreset(toolbarHelper.activePreset())
         }
     }
 
@@ -116,6 +123,8 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         noteId = intent.getStringExtra(EXTRA_NOTE_ID)
 
         setContentView(buildRoot())
+        ink.applyPreset(toolbarHelper.activePreset())
+        splitInk.applyPreset(toolbarHelper.activePreset())
         noteId?.let { loadNoteAsync(it) }
     }
 
@@ -123,20 +132,19 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         val surface = ThemeHelper.surfaceColor(this, appSettings)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(surface) }
 
-        // Compact unified top tabs + quick actions bar directly under the status bar!
         tabsHelper = EditorTabsHelper(
             context = this,
             settings = appSettings,
-            onBack = { finish() },
-            onSwitchTab = { targetId -> persistIfDirty(); noteId = targetId; unlocked = false; loadNoteAsync(targetId) },
-            onCloseTab = { closeId -> closeTab(closeId) },
-            onAddTab = { pickNoteForTabOrSplit(isSplit = false) },
-            onUndo = { ink.undo() },
-            onRedo = { ink.redo() },
-            onPages = { EditorActions.openPageManager(this, ink, ::applyUpdatedDoc) },
-            onLayers = { openLayersSheet() },
-            onSearch = { StudyToolsHelper.showPageSearchDialog(this, ink.getDocument()) { ink.scrollToPage(it) } },
-            onSettings = { EditorSettingsSheet.show(this, ink.getDocument(), appSettings, splitInk.visibility == View.VISIBLE, this) }
+            onBack = { inlineTextOverlay.commitAndClose(); finish() },
+            onSwitchTab = { targetId -> inlineTextOverlay.commitAndClose(); persistIfDirty(); noteId = targetId; unlocked = false; loadNoteAsync(targetId) },
+            onCloseTab = { closeId -> inlineTextOverlay.commitAndClose(); closeTab(closeId) },
+            onAddTab = { inlineTextOverlay.commitAndClose(); pickNoteForTabOrSplit(isSplit = false) },
+            onUndo = { inlineTextOverlay.commitAndClose(); ink.undo() },
+            onRedo = { inlineTextOverlay.commitAndClose(); ink.redo() },
+            onPages = { inlineTextOverlay.commitAndClose(); EditorActions.openPageManager(this, ink, ::applyUpdatedDoc) },
+            onLayers = { inlineTextOverlay.commitAndClose(); openLayersSheet() },
+            onSearch = { inlineTextOverlay.commitAndClose(); StudyToolsHelper.showPageSearchDialog(this, ink.getDocument()) { ink.scrollToPage(it) } },
+            onSettings = { inlineTextOverlay.commitAndClose(); EditorSettingsSheet.show(this, ink.getDocument(), appSettings, splitInk.visibility == View.VISIBLE, this) }
         )
         ViewCompat.setOnApplyWindowInsetsListener(tabsHelper.view) { v, insets ->
             val top = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
@@ -148,33 +156,53 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         toolbarHelper = EditorToolbarHelper(
             context = this,
             settings = appSettings,
-            onToolChanged = { ink.activeTool = it },
-            onConfigureTool = { tool ->
-                BrushConfigPopover.show(
-                    context = this,
-                    tool = tool,
-                    ink = ink,
-                    settings = appSettings,
-                    allTapeRevealed = ink.getDocument().allTapeRevealed,
-                    onSettingsChanged = { updateAppSettings(it, refreshToolbar = false) },
-                    onToggleAllTape = { ink.setAllTapeRevealed(it) },
-                    onClearPage = { confirmClearPage() },
-                    onInkVisualChanged = { ink.invalidate() }
-                )
+            onPresetSelected = { preset ->
+                inlineTextOverlay.commitAndClose()
+                ink.applyPreset(preset)
+                splitInk.applyPreset(preset)
+                updateAppSettings(appSettings.copy(activeToolPresetId = preset.id), refreshToolbar = false)
             },
-            onColorChanged = { ink.penColor = it },
-            onWidthChanged = { w -> ink.penWidth = w; ink.highlighterWidth = w * 6f },
+            onConfigurePreset = { preset ->
+                inlineTextOverlay.commitAndClose()
+                openPresetPopover(preset)
+            },
+            onPresetMutated = { updated ->
+                saveMutatedPreset(updated)
+            },
+            onAddPreset = { added ->
+                val list = appSettings.toolPresets.ifEmpty { DefaultPalettes.defaultToolPresets() } + added
+                updateAppSettings(appSettings.copy(toolPresets = list, activeToolPresetId = added.id), refreshToolbar = true)
+                ink.applyPreset(added)
+                splitInk.applyPreset(added)
+                openPresetPopover(added)
+            },
             onToggleRuler = { ink.rulerVisible = !ink.rulerVisible; ink.rulerVisible },
-            onInsertImage = { insertImageLauncher.launch(arrayOf("image/*")) },
-            onInsertSticker = { insertStickerPrompt() },
+            onInsertImage = { inlineTextOverlay.commitAndClose(); insertImageLauncher.launch(arrayOf("image/*")) },
+            onInsertSticker = { inlineTextOverlay.commitAndClose(); insertStickerPrompt() },
             onInsertStickyNote = {
-                StudyToolsHelper.showStickyNoteDialog(this, 180f, 220f, null) { ink.insertObjectOnCurrentPage(it) }
+                inlineTextOverlay.commitAndClose()
+                val pIdx = ink.currentPageIndex()
+                val sticky = PageObject(
+                    id = UUID.randomUUID().toString(),
+                    kind = PageItemKind.STICKY_NOTE,
+                    x = 180f, y = 220f, width = 320f, height = 220f,
+                    text = "",
+                    color = Color.parseColor("#FF1F2937"),
+                    bgColor = Color.parseColor("#FFFFF59D"),
+                    fontSize = 24f
+                )
+                inlineTextOverlay.startEditing(pIdx, sticky, isNew = true)
             },
             onInsertLink = {
+                inlineTextOverlay.commitAndClose()
                 StudyToolsHelper.showLinkDialog(this, 180f, 220f, doc.pages.size.coerceAtLeast(1), null) { ink.insertObjectOnCurrentPage(it) }
             },
             onOpenPalettes = { PaletteDialog.show(this, appSettings) { updateAppSettings(it) } },
-            onCustomizeToolbar = { ToolbarCustomizeDialog.show(this, appSettings.toolbarOrder) { updateAppSettings(appSettings.copy(toolbarOrder = it)) } }
+            onCustomizeToolbar = {
+                ToolbarCustomizeDialog.show(this, appSettings.toolPresets) { updatedList ->
+                    updateAppSettings(appSettings.copy(toolPresets = updatedList))
+                }
+            }
         )
         toolStripView = toolbarHelper.buildBar()
         toolStripView.visibility = if (appSettings.pinEditorToolbar) View.VISIBLE else View.GONE
@@ -189,30 +217,36 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         }
 
         ink = InkView(this).apply {
-            penColor = UiUtils.PEN_COLORS.first()
             applySettings(appSettings)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
             onDocChanged = { doc = getDocument(); dirty = true; saveAsync(noteId, doc) }
             onHistoryChanged = { refreshTopActions() }
             onActivePageChanged = { updatePageHud(it) }
             onZoomChanged = { updateZoomHud(it) }
-            onToolAutoChanged = { toolbarHelper.syncSelectedTool(it) }
+            onViewportChanged = { if (::inlineTextOverlay.isInitialized) inlineTextOverlay.reposition() }
+            onPresetAutoChanged = { reverted ->
+                toolbarHelper.syncSelectedPresetId(reverted.id)
+                updateAppSettings(appSettings.copy(activeToolPresetId = reverted.id), refreshToolbar = false)
+            }
             onLassoStateChanged = { hasSel ->
                 lassoPillContainer.visibility = if (hasSel) View.VISIBLE else View.GONE
                 if (hasSel) objectPillContainer.visibility = View.GONE
             }
-            onObjectSelectedChanged = { sel ->
-                updateObjectPill(sel)
-            }
-            onRequestTextBox = { pIdx, wx, wy, existing ->
-                StudyToolsHelper.showTextBoxDialog(this@EditorActivity, wx, wy, penColor, existing) { obj ->
-                    if (existing == null) insertObjectOnCurrentPage(obj) else updateObjectOnPage(pIdx, obj)
-                }
+            onObjectSelectedChanged = { sel -> updateObjectPill(sel) }
+            onRequestInlineText = { pIdx, wx, wy, existing ->
+                val target = existing ?: PageObject(
+                    id = UUID.randomUUID().toString(),
+                    kind = PageItemKind.TEXT,
+                    x = wx, y = wy, width = 380f, height = 80f,
+                    text = "",
+                    color = activePreset().color,
+                    fontSize = 30f
+                )
+                inlineTextOverlay.startEditing(pIdx, target, isNew = existing == null)
             }
             onOpenLink = { linkObj -> openHyperlink(linkObj) }
         }
         splitInk = InkView(this).apply {
-            penColor = UiUtils.PEN_COLORS.first()
             applySettings(appSettings)
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
@@ -223,6 +257,30 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         workArea.addView(splitContainer)
 
         addOverlayHuds(workArea)
+
+        // Direct on-canvas inline text & sticky note editor overlay (NO popup dialogs!)
+        inlineTextOverlay = InlineTextEditorOverlay(
+            context = this,
+            ink = ink,
+            onCommit = { pIdx, obj, isNew ->
+                if (isNew) {
+                    if (ink.model.addObject(pIdx, obj)) {
+                        ink.model.selectObject(pIdx, obj)
+                        ink.onHistoryChanged?.invoke()
+                        ink.onDocChanged?.invoke()
+                        ink.onObjectSelectedChanged?.invoke(obj)
+                        ink.invalidate()
+                    }
+                } else {
+                    ink.updateObjectOnPage(pIdx, obj)
+                }
+            },
+            onDelete = { pIdx, objId, isNew ->
+                if (!isNew) ink.deleteObjectById(pIdx, objId)
+            }
+        )
+        workArea.addView(inlineTextOverlay.container)
+
         videoContainer = FrameLayout(this).apply {
             visibility = View.GONE
             setBackgroundColor(surface)
@@ -231,6 +289,50 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         workArea.addView(videoContainer)
         root.addView(workArea)
         return root
+    }
+
+    private fun openPresetPopover(preset: ToolPreset) {
+        val currentList = appSettings.toolPresets.ifEmpty { DefaultPalettes.defaultToolPresets() }
+        BrushConfigPopover.show(
+            context = this,
+            initialPreset = preset,
+            canDeletePreset = currentList.size > 1,
+            hasClipboard = ink.hasLassoClipboard(),
+            onPresetChanged = { updated -> saveMutatedPreset(updated) },
+            onDuplicatePreset = { src ->
+                val dup = src.copy(id = "preset_${UUID.randomUUID().toString().take(8)}")
+                val list = appSettings.toolPresets.ifEmpty { DefaultPalettes.defaultToolPresets() }.toMutableList()
+                val idx = list.indexOfFirst { it.id == src.id }
+                if (idx >= 0) list.add(idx + 1, dup) else list.add(dup)
+                updateAppSettings(appSettings.copy(toolPresets = list, activeToolPresetId = dup.id), refreshToolbar = true)
+                ink.applyPreset(dup)
+                splitInk.applyPreset(dup)
+            },
+            onDeletePreset = { target ->
+                val remaining = appSettings.toolPresets.filterNot { it.id == target.id }
+                if (remaining.isNotEmpty()) {
+                    val nextActive = remaining.first()
+                    updateAppSettings(appSettings.copy(toolPresets = remaining, activeToolPresetId = nextActive.id), refreshToolbar = true)
+                    ink.applyPreset(nextActive)
+                    splitInk.applyPreset(nextActive)
+                }
+            },
+            onShowAllTape = { ink.showAllTape() },
+            onHideAllTape = { ink.hideAllTape() },
+            onClearPage = { confirmClearPage() },
+            onPasteLasso = { ink.pasteLassoSelection() }
+        )
+    }
+
+    private fun saveMutatedPreset(updated: ToolPreset) {
+        val base = appSettings.toolPresets.ifEmpty { DefaultPalettes.defaultToolPresets() }
+        val updatedList = base.map { if (it.id == updated.id) updated else it }
+        updateAppSettings(appSettings.copy(toolPresets = updatedList, activeToolPresetId = updated.id), refreshToolbar = true)
+        ink.applyPreset(updated)
+        splitInk.applyPreset(updated)
+        if (::lassoModeBtn.isInitialized && updated.slot == org.opennote.core.EditorToolSlot.LASSO) {
+            lassoModeBtn.text = if (updated.lassoBoxMode) "Box" else "Free"
+        }
     }
 
     private fun addOverlayHuds(workArea: FrameLayout) {
@@ -260,14 +362,13 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             }
         }
 
-        // Expanded Floating Lasso Action Bar
         val lassoRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; background = pillBg()
             setPadding(UiUtils.dp(context, 6), UiUtils.dp(context, 2), UiUtils.dp(context, 6), UiUtils.dp(context, 2))
         }
         lassoModeBtn = pillBtn("Free") {
-            ink.lassoBoxMode = !ink.lassoBoxMode
-            lassoModeBtn.text = if (ink.lassoBoxMode) "Box" else "Free"
+            val cur = ink.activePreset()
+            saveMutatedPreset(cur.copy(lassoBoxMode = !cur.lassoBoxMode))
         }
         lassoRow.addView(lassoModeBtn)
         lassoRow.addView(pillBtn("Copy") { if (ink.copyLassoSelection()) Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show() })
@@ -276,7 +377,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         lassoRow.addView(pillBtn("Dup") { ink.duplicateLassoSelection() })
         lassoRow.addView(pillBtn("A+") { ink.scaleLassoSelection(1.15f) })
         lassoRow.addView(pillBtn("A-") { ink.scaleLassoSelection(0.87f) })
-        lassoRow.addView(pillBtn("Color") { ColorPickerDialog.show(this, "Recolor Selection", ink.penColor) { ink.recolorLassoSelection(it) } })
+        lassoRow.addView(pillBtn("Color") { ColorPickerDialog.show(this, "Recolor Selection", ink.activePreset().color) { ink.recolorLassoSelection(it) } })
         lassoRow.addView(pillBtn("Delete") { ink.deleteLassoSelection() })
         lassoRow.addView(pillBtn("Done") { ink.clearLassoSelection() })
 
@@ -288,7 +389,6 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             addView(lassoRow)
         }
 
-        // Direct Selected Object Action Bar (Text, Image, Sticker, Sticky Note, Link)
         val objRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; background = pillBg()
             setPadding(UiUtils.dp(context, 6), UiUtils.dp(context, 2), UiUtils.dp(context, 6), UiUtils.dp(context, 2))
@@ -331,8 +431,10 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         val obj = ink.selectedObject() ?: return
         val pIdx = ink.selectedObjectPageIndex()
         when (obj.kind) {
-            PageItemKind.TEXT -> StudyToolsHelper.showTextBoxDialog(this, obj.x, obj.y, obj.color, obj) { ink.updateObjectOnPage(pIdx, it) }
-            PageItemKind.STICKY_NOTE -> StudyToolsHelper.showStickyNoteDialog(this, obj.x, obj.y, obj) { ink.updateObjectOnPage(pIdx, it) }
+            PageItemKind.TEXT, PageItemKind.STICKY_NOTE -> {
+                objectPillContainer.visibility = View.GONE
+                inlineTextOverlay.startEditing(pIdx, obj, isNew = false)
+            }
             PageItemKind.LINK -> StudyToolsHelper.showLinkDialog(this, obj.x, obj.y, doc.pages.size.coerceAtLeast(1), obj) { ink.updateObjectOnPage(pIdx, it) }
             else -> Unit
         }
@@ -468,7 +570,12 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     }
 
     private fun updatePageHud(idx: Int) {
-        val text = if (doc.kind == NoteKind.WHITEBOARD) "∞ Whiteboard" else "${idx + 1} / ${doc.pages.size}"
+        val page = doc.pages.getOrNull(idx)
+        val text = when {
+            doc.kind == NoteKind.WHITEBOARD -> "∞ Whiteboard"
+            page?.isCover == true -> "Cover (${idx + 1} / ${doc.pages.size})"
+            else -> "${idx + 1} / ${doc.pages.size}"
+        }
         pagePill.text = text
     }
 
@@ -526,6 +633,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         doc = updated
         ink.setDocument(updated, preserveViewport = preserveViewport)
         if (scrollTo != null) ink.scrollToPage(scrollTo)
+        updatePageHud(ink.currentPageIndex())
         dirty = true
         refreshTopActions()
         saveAsync(noteId, updated)
@@ -567,7 +675,11 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         }.start()
     }
 
-    override fun onPause() { super.onPause(); persistIfDirty() }
+    override fun onPause() {
+        if (::inlineTextOverlay.isInitialized) inlineTextOverlay.commitAndClose()
+        super.onPause()
+        persistIfDirty()
+    }
 
     // ---- EditorSettingsCallbacks ----
     override fun onExportPdf() = exportPdfLauncher.launch("$noteTitle.pdf")
@@ -575,6 +687,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     override fun onExportOnote() = exportOnoteLauncher.launch("$noteTitle.onote")
     override fun onAddPageToOutline() = EditorActions.promptAddOutline(this, ink.getDocument(), ink.currentPageIndex(), ::applyUpdatedDoc)
     override fun onChangeTemplate() = EditorActions.editTemplate(this, ink, ::applyUpdatedDoc)
+    override fun onManageCover() = EditorActions.manageCover(this, ink.getDocument(), ::applyUpdatedDoc)
     override fun onToggleSplitScreen() {
         if (splitInk.visibility == View.VISIBLE) { splitInk.visibility = View.GONE; splitNoteId = null }
         else pickNoteForTabOrSplit(isSplit = true)
@@ -582,9 +695,10 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     override fun onReadingInDuplicate() { noteId?.let { openSplitNote(it) } }
     override fun onToggleSmartDark(enabled: Boolean) = applyUpdatedDoc(ink.getDocument().copy(smartDarkInversion = enabled), null, true)
     override fun onTogglePinToolbar(enabled: Boolean) = updateAppSettings(appSettings.copy(pinEditorToolbar = enabled))
-    override fun onCustomizeToolbar() = ToolbarCustomizeDialog.show(this, appSettings.toolbarOrder) { updateAppSettings(appSettings.copy(toolbarOrder = it)) }
+    override fun onCustomizeToolbar() = ToolbarCustomizeDialog.show(this, appSettings.toolPresets) { updateAppSettings(appSettings.copy(toolPresets = it)) }
     override fun onOpenAudio() = openAudioDialog()
-    override fun onToggleAllTape(revealed: Boolean) = ink.setAllTapeRevealed(revealed)
+    override fun onShowAllTape() = ink.showAllTape()
+    override fun onHideAllTape() = ink.hideAllTape()
     override fun onOpenTimer() = StudyToolsHelper.showStudyTimerDialog(this)
     override fun onOpenVideo() {
         videoContainer.removeAllViews()
@@ -599,7 +713,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     override fun onToggleTwoPageSpread(enabled: Boolean) = applyUpdatedDoc(ink.getDocument().copy(twoPageSpread = enabled), null, false)
     override fun onCopyCurrentPage() {
         val cur = ink.getDocument(); val idx = ink.currentPageIndex()
-        val list = cur.pages.toMutableList(); list.add(idx + 1, cur.pages[idx].copy())
+        val list = cur.pages.toMutableList(); list.add(idx + 1, cur.pages[idx].copy(isCover = false))
         applyUpdatedDoc(cur.copy(pages = list), idx + 1, false)
     }
     override fun onExpandCurrentPage() {

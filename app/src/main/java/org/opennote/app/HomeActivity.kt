@@ -479,15 +479,25 @@ class HomeActivity : AppCompatActivity() {
     private fun createNotebookPrompt(kind: NoteKind) {
         NotebookDialogs.showCreateNotebook(this, kind) { title, spec, cover ->
             val targetFolder = if (inUnfiledMode) null else navStack.lastOrNull()
+            val pages = if (kind == NoteKind.NOTEBOOK && cover != org.opennote.core.CoverStyle.NONE) {
+                listOf(Page.coverPage(spec, cover), Page.fromTemplate(spec))
+            } else {
+                listOf(Page.fromTemplate(spec))
+            }
             val note = library.createNote(
                 title = title, folderId = targetFolder, kind = kind,
                 template = spec.template, patternSpacing = spec.spacing,
                 patternColor = ColorHex.format(spec.patternColor), paperColor = ColorHex.format(spec.paperColor),
-                pageCount = 1, cover = cover
+                pageCount = pages.size, cover = cover
             )
-            val doc = NotebookDoc(kind = kind, defaultTemplate = spec, cover = cover, pages = listOf(Page.fromTemplate(spec)))
+            val doc = NotebookDoc(kind = kind, defaultTemplate = spec, cover = cover, pages = pages)
             render()
-            Thread { store.saveDoc(note.id, doc); store.save(library); runOnUiThread { openNote(note) } }.start()
+            Thread {
+                store.saveDoc(note.id, doc)
+                ThumbnailCache.renderAndSave(this, note.id, doc)
+                store.save(library)
+                runOnUiThread { openNote(note) }
+            }.start()
         }
     }
 

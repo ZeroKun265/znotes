@@ -13,7 +13,8 @@ data class Stroke(
     val layerId: String = DEFAULT_LAYER_ID,
     val style: StrokeStyle = StrokeStyle.SOLID,
     val opacity: Float = 1f,
-    val revealed: Boolean = false
+    val revealed: Boolean = false,
+    val roundCap: Boolean = true
 )
 
 @Serializable
@@ -84,7 +85,9 @@ data class Page(
     val layers: List<PageLayer> = listOf(PageLayer()),
     val activeLayerId: String = DEFAULT_LAYER_ID,
     val bookmarked: Boolean = false,
-    val extractedText: String = ""
+    val extractedText: String = "",
+    val isCover: Boolean = false,
+    val coverStyle: CoverStyle = CoverStyle.NONE
 ) {
     fun add(stroke: Stroke) = copy(strokes = strokes + stroke)
 
@@ -131,6 +134,21 @@ data class Page(
                 patternColor = spec.patternColor,
                 paperColor = spec.paperColor,
                 backgroundAsset = backgroundAsset
+            )
+        }
+
+        /** Creates a writable cover page as page 0 of a notebook. */
+        fun coverPage(spec: TemplateSpec, cover: CoverStyle): Page {
+            val (dw, dh) = spec.dimensions()
+            return Page(
+                width = dw,
+                height = dh,
+                template = PageTemplate.PLAIN,
+                patternSpacing = spec.spacing,
+                patternColor = spec.patternColor,
+                paperColor = runCatching { ColorHex.parse(cover.colorHex) }.getOrDefault(0xFF1E3A8A.toInt()),
+                isCover = true,
+                coverStyle = cover
             )
         }
     }

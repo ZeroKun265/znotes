@@ -26,7 +26,8 @@ library.json
     pages/1.json ...      numbered from 1, in order
         {"width":1000,"height":1414,"template":"dots","patternSpacing":40.0,
          "patternColor":"#FF808080","paperColor":"#FFFFFFFF","backgroundAsset":null,
-         "bookmarked":false,"extractedText":"","activeLayerId":"layer_1",
+         "bookmarked":false,"extractedText":"","isCover":false,"coverStyle":"none",
+         "activeLayerId":"layer_1",
          "layers":[{"id":"layer_1","name":"Layer 1","visible":true,"locked":false}],
          "objects":[{"id":"uuid","kind":"text|image|sticker|sticky_note|link",
                      "x":100,"y":120,"width":300,"height":140,"layerId":"layer_1",
@@ -34,7 +35,7 @@ library.json
                      "bold":false,"italic":false,"underline":false,"strikethrough":false,
                      "linkUrl":null,"linkPageIndex":null}],
          "strokes":[{"tool":"pen","color":"#FF000000","width":3.0,"layerId":"layer_1",
-                     "style":"solid","opacity":1.0,"revealed":false,
+                     "style":"solid","opacity":1.0,"revealed":false,"roundCap":true,
                      "points":[[10.0,20.0,0.5]]}]}
     assets/               images, rendered document pages, and audio recordings
 
@@ -54,5 +55,7 @@ library.json
                   "strokeSmoothing":2,"laserDurationMs":2200,
                   "eraserAutoDeselect":false,"eraserPrecision":false,
                   "eraserHighlightOnly":false,"eraserTapeOnly":false,
+                  "toolPresets":[{"id":"...","slot":"FOUNTAIN","iconColor":0,"color":-15658735,"width":4.5,"roundCap":true,...}],
+                  "activeToolPresetId":"preset_fountain",
                   "trashRetention":"INSTANT|DAYS_7|DAYS_14|DAYS_30|DAYS_60|DAYS_90|NEVER"}
 - Readers ignore unknown keys and reject a newer version.

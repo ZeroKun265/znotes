@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -13,27 +14,53 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.R as MaterialR
-import org.opennote.core.AppSettings
+import org.opennote.core.EditorToolSlot
 import org.opennote.core.StrokeStyle
+import org.opennote.core.TapeDrawMode
+import org.opennote.core.ToolPreset
 import kotlin.math.roundToInt
 
 /**
- * Context-sensitive Material 3 configuration sheet shown when tapping an
- * already-active editor tool (Pen/Highlighter, Eraser, Study Tape, Laser, Lasso).
+ * Per-tool Material 3 configuration sheet for an individual [ToolPreset].
+ * Supports custom tool icon colors, duplicating/deleting multiple instances
+ * of the same tool, round vs flat caps for highlighter & tape, explicit
+ * Show All / Hide All Study Tape buttons, laser tail/no-tail & fade duration,
+ * and lasso content filters.
  */
 object BrushConfigPopover {
 
+    private val ICON_TINT_SWATCHES = listOf(
+        0, // Theme default
+        Color.parseColor("#FF111827"),
+        Color.parseColor("#FF2563EB"),
+        Color.parseColor("#FFDC2626"),
+        Color.parseColor("#FF059669"),
+        Color.parseColor("#FF7C3AED"),
+        Color.parseColor("#FFD97706"),
+        Color.parseColor("#FFEC4899"),
+        Color.parseColor("#FF06B6D4"),
+        Color.parseColor("#FFF59E0B")
+    )
+
     fun show(
         context: Context,
-        tool: EditorTool,
-        ink: InkView,
-        settings: AppSettings,
-        allTapeRevealed: Boolean,
-        onSettingsChanged: (AppSettings) -> Unit,
-        onToggleAllTape: (Boolean) -> Unit,
+        initialPreset: ToolPreset,
+        canDeletePreset: Boolean,
+        hasClipboard: Boolean,
+        onPresetChanged: (ToolPreset) -> Unit,
+        onDuplicatePreset: (ToolPreset) -> Unit,
+        onDeletePreset: (ToolPreset) -> Unit,
+        onShowAllTape: () -> Unit,
+        onHideAllTape: () -> Unit,
         onClearPage: () -> Unit,
-        onInkVisualChanged: () -> Unit
+        onPasteLasso: () -> Unit
     ) {
+        var preset = initialPreset
+        fun emit(next: ToolPreset) {
+            preset = next
+            onPresetChanged(next)
+        }
+
         val sheet = BottomSheetDialog(context)
         val col = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -41,121 +68,167 @@ object BrushConfigPopover {
             setPadding(p, p, p, UiUtils.dp(context, 24))
         }
 
-        val titleText = when (tool) {
-            EditorTool.FOUNTAIN -> "Fountain Pen Settings"
-            EditorTool.BALLPOINT -> "Ballpoint Pen Settings"
-            EditorTool.PENCIL -> "Pencil Settings"
-            EditorTool.HIGHLIGHTER -> "Highlighter Settings"
-            EditorTool.ERASER -> "Eraser Settings"
-            EditorTool.TAPE -> "Study Tape Settings"
-            EditorTool.LASER -> "Laser Pointer Settings"
-            EditorTool.LASSO -> "Lasso Selection Settings"
-            else -> return
+        // Header with title + Duplicate / Delete tool instance buttons
+        val headerRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, UiUtils.dp(context, 8))
         }
-        col.addView(TextView(context).apply {
-            text = titleText
+        headerRow.addView(TextView(context).apply {
+            text = "${preset.slot.label} Settings"
             textSize = 18f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setPadding(0, 0, 0, UiUtils.dp(context, 12))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        headerRow.addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
+            text = "Duplicate"
+            textSize = 11f
+            setPadding(UiUtils.dp(context, 10), 0, UiUtils.dp(context, 10), 0)
+            setOnClickListener {
+                onDuplicatePreset(preset)
+                sheet.dismiss()
+            }
+        })
+        if (canDeletePreset) {
+            headerRow.addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
+                text = "Remove"
+                textSize = 11f
+                setTextColor(Color.parseColor("#FFDC2626"))
+                setPadding(UiUtils.dp(context, 10), 0, UiUtils.dp(context, 10), 0)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    marginStart = UiUtils.dp(context, 6)
+                }
+                setOnClickListener {
+                    onDeletePreset(preset)
+                    sheet.dismiss()
+                }
+            })
+        }
+        col.addView(headerRow)
+
+        // Custom Tool Icon Color row (to distinguish multiple instances of the same tool!)
+        col.addView(sectionLabel(context, "Toolbar Icon Color (distinguish multiple tools)"))
+        col.addView(iconColorSwatchRow(context, preset.iconColor) { chosen ->
+            emit(preset.copy(iconColor = chosen))
         })
 
-        when (tool) {
-            EditorTool.FOUNTAIN, EditorTool.BALLPOINT, EditorTool.PENCIL, EditorTool.HIGHLIGHTER -> {
-                val isHl = tool == EditorTool.HIGHLIGHTER
-                val maxW = if (isHl) 60 else 32
+        when (preset.slot) {
+            EditorToolSlot.FOUNTAIN, EditorToolSlot.BALLPOINT, EditorToolSlot.PENCIL, EditorToolSlot.HIGHLIGHTER -> {
+                val isHl = preset.slot == EditorToolSlot.HIGHLIGHTER
+                val maxW = if (isHl) 64 else 32
                 val minW = if (isHl) 8 else 1
-                val curW = (if (isHl) ink.highlighterWidth else ink.penWidth).roundToInt().coerceIn(minW, maxW)
+                val curW = preset.width.roundToInt().coerceIn(minW, maxW)
                 col.addView(sliderRow(context, "Width", "${curW}pt", maxW - minW, curW - minW) { v ->
-                    val w = (minW + v).toFloat()
-                    if (isHl) ink.highlighterWidth = w else ink.penWidth = w
-                    onInkVisualChanged()
+                    emit(preset.copy(width = (minW + v).toFloat()))
                     "${minW + v}pt"
                 })
 
-                val curOp = (ink.strokeOpacity * 100f).roundToInt().coerceIn(10, 100)
+                val curOp = (preset.opacity * 100f).roundToInt().coerceIn(10, 100)
                 col.addView(sliderRow(context, "Opacity", "$curOp%", 90, curOp - 10) { v ->
-                    ink.strokeOpacity = (10 + v) / 100f
-                    onInkVisualChanged()
+                    emit(preset.copy(opacity = (10 + v) / 100f))
                     "${10 + v}%"
                 })
 
-                col.addView(sectionLabel(context, "Line Style"))
-                val styleRow = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    setPadding(0, UiUtils.dp(context, 4), 0, UiUtils.dp(context, 10))
+                if (isHl) {
+                    col.addView(switchRow(context, "Round Ends (Off = Flat)", preset.roundCap) {
+                        emit(preset.copy(roundCap = it))
+                    })
                 }
-                val styleBtns = mutableListOf<Pair<StrokeStyle, TextView>>()
-                fun refreshStyles() {
-                    val activeBg = UiUtils.themeColor(context, MaterialR.attr.colorPrimaryContainer, Color.LTGRAY)
-                    val activeFg = UiUtils.themeColor(context, MaterialR.attr.colorOnPrimaryContainer, Color.BLACK)
-                    val normalBg = UiUtils.themeColor(context, MaterialR.attr.colorSurfaceContainerHigh, Color.DKGRAY)
-                    val normalFg = UiUtils.themeColor(context, MaterialR.attr.colorOnSurface, Color.BLACK)
-                    styleBtns.forEach { (st, tv) ->
-                        val sel = st == ink.strokeStyle
-                        tv.setTextColor(if (sel) activeFg else normalFg)
-                        tv.background = GradientDrawable().apply {
-                            shape = GradientDrawable.RECTANGLE
-                            cornerRadius = UiUtils.dpF(context, 14f)
-                            setColor(if (sel) activeBg else normalBg)
-                        }
-                    }
-                }
-                StrokeStyle.entries.forEach { st ->
-                    val chip = TextView(context).apply {
-                        text = st.name.lowercase().replaceFirstChar { it.uppercase() }
-                        textSize = 12f
-                        setPadding(UiUtils.dp(context, 12), UiUtils.dp(context, 6), UiUtils.dp(context, 12), UiUtils.dp(context, 6))
-                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                            marginEnd = UiUtils.dp(context, 6)
-                        }
-                        setOnClickListener {
-                            ink.strokeStyle = st
-                            refreshStyles()
-                            onInkVisualChanged()
-                        }
-                    }
-                    styleBtns.add(st to chip)
-                    styleRow.addView(chip)
-                }
-                refreshStyles()
-                col.addView(android.widget.HorizontalScrollView(context).apply {
-                    isHorizontalScrollBarEnabled = false
-                    addView(styleRow)
-                })
 
-                col.addView(sliderRow(context, "Stability / Smoothing", "${settings.strokeSmoothing}", 5, settings.strokeSmoothing.coerceIn(0, 5)) { v ->
-                    onSettingsChanged(settings.copy(strokeSmoothing = v))
+                col.addView(sectionLabel(context, "Line Style"))
+                col.addView(chipChoiceRow(
+                    context = context,
+                    items = StrokeStyle.entries.map { it to it.name.lowercase().replaceFirstChar { ch -> ch.uppercase() } },
+                    selected = preset.style
+                ) { st -> emit(preset.copy(style = st)) })
+
+                col.addView(sliderRow(context, "Stability / Smoothing", "${preset.smoothing}", 5, preset.smoothing.coerceIn(0, 5)) { v ->
+                    emit(preset.copy(smoothing = v))
                     "$v"
                 })
 
-                col.addView(switchRow(context, "Draw in Straight Line", ink.drawStraightLine) {
-                    ink.drawStraightLine = it
+                col.addView(switchRow(context, "Draw in Straight Line", preset.straightLine) {
+                    emit(preset.copy(straightLine = it))
                 })
 
                 if (isHl) {
-                    col.addView(switchRow(context, "Multiply Blend (Keep Text Crisp)", settings.highlighterProminent) {
-                        onSettingsChanged(settings.copy(highlighterProminent = it))
+                    col.addView(switchRow(context, "Multiply Blend (Keep Text Crisp)", preset.highlighterMultiply) {
+                        emit(preset.copy(highlighterMultiply = it))
                     })
                 }
             }
 
-            EditorTool.ERASER -> {
-                val curSize = ink.eraserSize.roundToInt().coerceIn(10, 64)
+            EditorToolSlot.TAPE -> {
+                val curW = preset.width.roundToInt().coerceIn(20, 76)
+                col.addView(sliderRow(context, "Tape Width", "${curW}pt", 56, curW - 20) { v ->
+                    emit(preset.copy(width = (20 + v).toFloat()))
+                    "${20 + v}pt"
+                })
+                col.addView(switchRow(context, "Round Ends (Off = Flat)", preset.roundCap) {
+                    emit(preset.copy(roundCap = it))
+                })
+                col.addView(sectionLabel(context, "Tape Drawing Mode"))
+                col.addView(chipChoiceRow(
+                    context = context,
+                    items = listOf(
+                        TapeDrawMode.DRAW to "Draw",
+                        TapeDrawMode.STRAIGHT_LINE to "Straight Line",
+                        TapeDrawMode.RECTANGLE to "Rectangle"
+                    ),
+                    selected = preset.tapeDrawMode
+                ) { m -> emit(preset.copy(tapeDrawMode = m)) })
+
+                col.addView(sectionLabel(context, "Tape Color (Tap any strip to toggle)"))
+                val tapeColors = listOf(
+                    Color.parseColor("#FFF59E0B"),
+                    Color.parseColor("#FF10B981"),
+                    Color.parseColor("#FF3B82F6"),
+                    Color.parseColor("#FFEC4899"),
+                    Color.parseColor("#FF8B5CF6"),
+                    Color.parseColor("#FF64748B"),
+                    Color.parseColor("#FFEF4444")
+                )
+                col.addView(swatchRow(context, tapeColors, preset.color) { c ->
+                    emit(preset.copy(color = c))
+                })
+
+                // Explicit Show All & Hide All buttons that overwrite any manual per-strip reveals!
+                val visRow = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(0, UiUtils.dp(context, 8), 0, UiUtils.dp(context, 4))
+                }
+                visRow.addView(MaterialButton(context).apply {
+                    text = "Show All Tape"
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginEnd = UiUtils.dp(context, 8)
+                    }
+                    setOnClickListener { onShowAllTape(); sheet.dismiss() }
+                })
+                visRow.addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
+                    text = "Hide All Tape"
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    setOnClickListener { onHideAllTape(); sheet.dismiss() }
+                })
+                col.addView(visRow)
+            }
+
+            EditorToolSlot.ERASER -> {
+                val curSize = preset.width.roundToInt().coerceIn(10, 64)
                 col.addView(sliderRow(context, "Eraser Size", "${curSize}pt", 54, curSize - 10) { v ->
-                    ink.eraserSize = (10 + v).toFloat()
+                    emit(preset.copy(width = (10 + v).toFloat()))
                     "${10 + v}pt"
                 })
-                col.addView(switchRow(context, "Precision Eraser (Erase Partial Strokes)", settings.eraserPrecision) {
-                    onSettingsChanged(settings.copy(eraserPrecision = it))
+                col.addView(switchRow(context, "Precision Eraser (Erase Partial Strokes)", preset.eraserPrecision) {
+                    emit(preset.copy(eraserPrecision = it))
                 })
-                col.addView(switchRow(context, "Erase Highlighter Only", settings.eraserHighlightOnly) {
-                    onSettingsChanged(settings.copy(eraserHighlightOnly = it, eraserTapeOnly = if (it) false else settings.eraserTapeOnly))
+                col.addView(switchRow(context, "Erase Highlighter Only", preset.eraserHighlightOnly) {
+                    emit(preset.copy(eraserHighlightOnly = it, eraserTapeOnly = if (it) false else preset.eraserTapeOnly))
                 })
-                col.addView(switchRow(context, "Erase Study Tape Only", settings.eraserTapeOnly) {
-                    onSettingsChanged(settings.copy(eraserTapeOnly = it, eraserHighlightOnly = if (it) false else settings.eraserHighlightOnly))
+                col.addView(switchRow(context, "Erase Study Tape Only", preset.eraserTapeOnly) {
+                    emit(preset.copy(eraserTapeOnly = it, eraserHighlightOnly = if (it) false else preset.eraserHighlightOnly))
                 })
-                col.addView(switchRow(context, "Auto-Deselect After Erasing", settings.eraserAutoDeselect) {
-                    onSettingsChanged(settings.copy(eraserAutoDeselect = it))
+                col.addView(switchRow(context, "Auto-Deselect After Erasing", preset.eraserAutoDeselect) {
+                    emit(preset.copy(eraserAutoDeselect = it))
                 })
                 col.addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
                     text = "Clear Entire Page"
@@ -166,32 +239,20 @@ object BrushConfigPopover {
                 })
             }
 
-            EditorTool.TAPE -> {
-                val curW = ink.tapeWidth.roundToInt().coerceIn(22, 72)
-                col.addView(sliderRow(context, "Tape Width", "${curW}pt", 50, curW - 22) { v ->
-                    ink.tapeWidth = (22 + v).toFloat()
-                    "${22 + v}pt"
-                })
-                col.addView(sectionLabel(context, "Tape Color (Tap tape on canvas to reveal/hide)"))
-                val tapeColors = listOf(
-                    Color.parseColor("#FFF59E0B"),
-                    Color.parseColor("#FF10B981"),
-                    Color.parseColor("#FF3B82F6"),
-                    Color.parseColor("#FFEC4899"),
-                    Color.parseColor("#FF8B5CF6"),
-                    Color.parseColor("#FF64748B"),
-                    Color.parseColor("#FFEF4444")
-                )
-                col.addView(swatchRow(context, tapeColors, ink.penColor) { c ->
-                    ink.penColor = c
-                    onInkVisualChanged()
-                })
-                col.addView(switchRow(context, "Reveal All Study Tape on Document", allTapeRevealed) {
-                    onToggleAllTape(it)
-                })
-            }
+            EditorToolSlot.LASER -> {
+                col.addView(sectionLabel(context, "Laser Mode"))
+                col.addView(chipChoiceRow(
+                    context = context,
+                    items = listOf(true to "Tail (Persist while held)", false to "No Tail (Dot)"),
+                    selected = preset.laserTail
+                ) { tail -> emit(preset.copy(laserTail = tail)) })
 
-            EditorTool.LASER -> {
+                val curW = preset.width.roundToInt().coerceIn(3, 16)
+                col.addView(sliderRow(context, "Beam Size", "${curW}pt", 13, curW - 3) { v ->
+                    emit(preset.copy(width = (3 + v).toFloat()))
+                    "${3 + v}pt"
+                })
+
                 col.addView(sectionLabel(context, "Laser Beam Color"))
                 val laserColors = listOf(
                     Color.parseColor("#FFEF4444"),
@@ -201,41 +262,143 @@ object BrushConfigPopover {
                     Color.parseColor("#FFEC4899"),
                     Color.parseColor("#FFA855F7")
                 )
-                col.addView(swatchRow(context, laserColors, ink.laserColor) { c ->
-                    ink.laserColor = c
-                    onInkVisualChanged()
+                col.addView(swatchRow(context, laserColors, preset.color) { c ->
+                    emit(preset.copy(color = c))
                 })
-                val curTenths = ((settings.laserDurationMs / 100L).toInt()).coerceIn(10, 50)
-                col.addView(sliderRow(context, "Fade Duration", "${curTenths / 10f}s", 40, curTenths - 10) { v ->
+                val curTenths = ((preset.laserDurationMs / 100L).toInt()).coerceIn(10, 50)
+                col.addView(sliderRow(context, "Fade Duration (After Lift)", "${curTenths / 10f}s", 40, curTenths - 10) { v ->
                     val ms = (10 + v) * 100L
-                    onSettingsChanged(settings.copy(laserDurationMs = ms))
+                    emit(preset.copy(laserDurationMs = ms))
                     "${(10 + v) / 10f}s"
                 })
             }
 
-            EditorTool.LASSO -> {
-                col.addView(switchRow(context, "Boxed Rectangular Selection (Off = Freeform)", ink.lassoBoxMode) {
-                    ink.lassoBoxMode = it
+            EditorToolSlot.LASSO -> {
+                col.addView(switchRow(context, "Boxed Rectangular Selection (Off = Freeform)", preset.lassoBoxMode) {
+                    emit(preset.copy(lassoBoxMode = it))
                 })
-                if (ink.hasLassoClipboard()) {
+                col.addView(sectionLabel(context, "Select Content Types"))
+                col.addView(switchRow(context, "Handwriting (Pen / Ballpoint / Pencil)", preset.lassoSelectInk) {
+                    emit(preset.copy(lassoSelectInk = it))
+                })
+                col.addView(switchRow(context, "Highlighter", preset.lassoSelectHighlighter) {
+                    emit(preset.copy(lassoSelectHighlighter = it))
+                })
+                col.addView(switchRow(context, "Study Tape", preset.lassoSelectTape) {
+                    emit(preset.copy(lassoSelectTape = it))
+                })
+                col.addView(switchRow(context, "Objects (Text, Images, Stickers, Notes, Links)", preset.lassoSelectObjects) {
+                    emit(preset.copy(lassoSelectObjects = it))
+                })
+                if (hasClipboard) {
                     col.addView(MaterialButton(context).apply {
                         text = "Paste Copied Selection"
                         layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                             topMargin = UiUtils.dp(context, 10)
                         }
-                        setOnClickListener {
-                            ink.pasteLassoSelection()
-                            sheet.dismiss()
-                        }
+                        setOnClickListener { onPasteLasso(); sheet.dismiss() }
                     })
                 }
             }
 
-            EditorTool.TEXT, EditorTool.HAND -> Unit
+            else -> Unit
         }
 
         sheet.setContentView(ScrollView(context).apply { addView(col) })
         sheet.show()
+    }
+
+    private fun <T> chipChoiceRow(
+        context: Context,
+        items: List<Pair<T, String>>,
+        selected: T,
+        onPick: (T) -> Unit
+    ): HorizontalScrollView {
+        var cur = selected
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, UiUtils.dp(context, 4), 0, UiUtils.dp(context, 10))
+        }
+        val views = mutableListOf<Pair<T, TextView>>()
+        fun refresh() {
+            val activeBg = UiUtils.themeColor(context, MaterialR.attr.colorPrimaryContainer, Color.LTGRAY)
+            val activeFg = UiUtils.themeColor(context, MaterialR.attr.colorOnPrimaryContainer, Color.BLACK)
+            val normalBg = UiUtils.themeColor(context, MaterialR.attr.colorSurfaceContainerHigh, Color.DKGRAY)
+            val normalFg = UiUtils.themeColor(context, MaterialR.attr.colorOnSurface, Color.BLACK)
+            views.forEach { (v, tv) ->
+                val sel = v == cur
+                tv.setTextColor(if (sel) activeFg else normalFg)
+                tv.background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = UiUtils.dpF(context, 14f)
+                    setColor(if (sel) activeBg else normalBg)
+                }
+            }
+        }
+        items.forEach { (value, label) ->
+            val tv = TextView(context).apply {
+                text = label; textSize = 12f
+                setPadding(UiUtils.dp(context, 12), UiUtils.dp(context, 6), UiUtils.dp(context, 12), UiUtils.dp(context, 6))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = UiUtils.dp(context, 6)
+                }
+                setOnClickListener { cur = value; refresh(); onPick(value) }
+            }
+            views.add(value to tv)
+            row.addView(tv)
+        }
+        refresh()
+        return HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(row) }
+    }
+
+    private fun iconColorSwatchRow(context: Context, selected: Int, onPick: (Int) -> Unit): HorizontalScrollView {
+        var cur = selected
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, UiUtils.dp(context, 4), 0, UiUtils.dp(context, 10))
+        }
+        val primary = UiUtils.colorPrimary(context)
+        val views = mutableListOf<Pair<Int, TextView>>()
+        fun refresh() {
+            views.forEach { (c, tv) ->
+                val sel = c == cur
+                tv.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(if (c == 0) UiUtils.themeColor(context, MaterialR.attr.colorSurfaceContainerHigh, Color.LTGRAY) else c)
+                    setStroke(UiUtils.dp(context, if (sel) 3 else 1), if (sel) primary else Color.argb(90, 128, 128, 128))
+                }
+            }
+        }
+        val sz = UiUtils.dp(context, 28)
+        ICON_TINT_SWATCHES.forEach { c ->
+            val tv = TextView(context).apply {
+                text = if (c == 0) "A" else ""
+                textSize = 11f; gravity = Gravity.CENTER
+                setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurface, Color.BLACK))
+                layoutParams = LinearLayout.LayoutParams(sz, sz).apply { marginEnd = UiUtils.dp(context, 8) }
+                setOnClickListener { cur = c; refresh(); onPick(c) }
+            }
+            views.add(c to tv)
+            row.addView(tv)
+        }
+        row.addView(TextView(context).apply {
+            text = "+"; textSize = 14f; gravity = Gravity.CENTER
+            setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurface, Color.BLACK))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(UiUtils.themeColor(context, MaterialR.attr.colorSurfaceContainerHigh, Color.LTGRAY))
+                setStroke(UiUtils.dp(context, 1), Color.argb(90, 128, 128, 128))
+            }
+            layoutParams = LinearLayout.LayoutParams(sz, sz)
+            setOnClickListener {
+                ColorPickerDialog.show(context, "Tool Icon Color", if (cur == 0) primary else cur) { picked ->
+                    cur = picked; refresh(); onPick(picked)
+                }
+            }
+        })
+        refresh()
+        return HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(row) }
     }
 
     private fun sectionLabel(context: Context, text: String) = TextView(context).apply {

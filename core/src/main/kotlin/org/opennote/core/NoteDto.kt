@@ -14,7 +14,8 @@ internal data class StrokeDto(
     val layerId: String = DEFAULT_LAYER_ID,
     val style: String = "solid",
     val opacity: Float = 1f,
-    val revealed: Boolean = false
+    val revealed: Boolean = false,
+    val roundCap: Boolean = true
 )
 
 @Serializable
@@ -72,7 +73,9 @@ internal data class PageDto(
     val layers: List<PageLayerDto> = listOf(PageLayerDto()),
     val activeLayerId: String = DEFAULT_LAYER_ID,
     val bookmarked: Boolean = false,
-    val extractedText: String = ""
+    val extractedText: String = "",
+    val isCover: Boolean = false,
+    val coverStyle: String = "none"
 )
 
 @Serializable

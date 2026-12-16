@@ -51,6 +51,41 @@ enum class EditorToolSlot(val label: String) {
 }
 
 @Serializable
+enum class TapeDrawMode { DRAW, STRAIGHT_LINE, RECTANGLE }
+
+/**
+ * Individual saved tool instance in the editor toolbar. Multiple instances of
+ * the same [EditorToolSlot] can coexist with independent ink/size/cap/mode
+ * settings and a custom [iconColor] to distinguish them visually.
+ */
+@Serializable
+data class ToolPreset(
+    val id: String,
+    val slot: EditorToolSlot,
+    val iconColor: Int = 0,
+    val color: Int = 0xFF111827.toInt(),
+    val width: Float = 4.5f,
+    val opacity: Float = 1f,
+    val style: StrokeStyle = StrokeStyle.SOLID,
+    val straightLine: Boolean = false,
+    val roundCap: Boolean = true,
+    val smoothing: Int = 2,
+    val highlighterMultiply: Boolean = true,
+    val tapeDrawMode: TapeDrawMode = TapeDrawMode.DRAW,
+    val eraserPrecision: Boolean = false,
+    val eraserHighlightOnly: Boolean = false,
+    val eraserTapeOnly: Boolean = false,
+    val eraserAutoDeselect: Boolean = false,
+    val laserDurationMs: Long = 2200L,
+    val laserTail: Boolean = true,
+    val lassoBoxMode: Boolean = false,
+    val lassoSelectInk: Boolean = true,
+    val lassoSelectHighlighter: Boolean = true,
+    val lassoSelectTape: Boolean = true,
+    val lassoSelectObjects: Boolean = true
+)
+
+@Serializable
 data class ColorPalette(
     val id: String,
     val name: String,
@@ -114,6 +149,22 @@ object DefaultPalettes {
         EditorToolSlot.RULER,
         EditorToolSlot.HAND
     )
+
+    fun defaultPresetFor(slot: EditorToolSlot, id: String): ToolPreset = when (slot) {
+        EditorToolSlot.FOUNTAIN -> ToolPreset(id, slot, iconColor = 0, color = 0xFF111827.toInt(), width = 4.5f)
+        EditorToolSlot.BALLPOINT -> ToolPreset(id, slot, iconColor = 0xFF2563EB.toInt(), color = 0xFF2563EB.toInt(), width = 3.5f)
+        EditorToolSlot.PENCIL -> ToolPreset(id, slot, iconColor = 0xFF475569.toInt(), color = 0xFF334155.toInt(), width = 4.5f, opacity = 0.9f)
+        EditorToolSlot.HIGHLIGHTER -> ToolPreset(id, slot, iconColor = 0xFFF59E0B.toInt(), color = 0xFFFDE047.toInt(), width = 26f, opacity = 0.45f, roundCap = true)
+        EditorToolSlot.TAPE -> ToolPreset(id, slot, iconColor = 0xFFD97706.toInt(), color = 0xFFF59E0B.toInt(), width = 40f, opacity = 1f, roundCap = false)
+        EditorToolSlot.ERASER -> ToolPreset(id, slot, width = 24f)
+        EditorToolSlot.LASER -> ToolPreset(id, slot, iconColor = 0xFFEF4444.toInt(), color = 0xFFEF4444.toInt(), width = 5f, laserDurationMs = 2200L, laserTail = true)
+        EditorToolSlot.LASSO -> ToolPreset(id, slot)
+        else -> ToolPreset(id, slot)
+    }
+
+    fun defaultToolPresets(): List<ToolPreset> = defaultToolbarOrder().map { slot ->
+        defaultPresetFor(slot, "preset_${slot.name.lowercase()}")
+    }
 }
 
 /** User preferences persisted in settings.json. */
@@ -151,6 +202,8 @@ data class AppSettings(
     val activePaletteId: String = "classic",
     val customPalettes: List<ColorPalette> = emptyList(),
     val toolbarOrder: List<EditorToolSlot> = DefaultPalettes.defaultToolbarOrder(),
+    val toolPresets: List<ToolPreset> = DefaultPalettes.defaultToolPresets(),
+    val activeToolPresetId: String = "preset_fountain",
     val openTabNoteIds: List<String> = emptyList(),
     val videoFavorites: List<String> = emptyList()
 )

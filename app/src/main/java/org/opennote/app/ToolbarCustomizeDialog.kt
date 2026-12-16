@@ -3,13 +3,14 @@ package org.opennote.app
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup
 import android.widget.CheckBox
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -19,24 +20,31 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.R as MaterialR
 import org.opennote.core.DefaultPalettes
 import org.opennote.core.EditorToolSlot
+import org.opennote.core.ToolPreset
 import java.util.Collections
 
 /**
- * Drag-to-reorder + show/hide custom toolbar slot configurator.
+ * Drag-to-reorder + show/hide custom toolbar configurator operating directly
+ * on individual [ToolPreset] instances (including multiple copies of the same
+ * brush with distinct colors/settings).
  */
 object ToolbarCustomizeDialog {
 
     fun show(
         context: Context,
-        currentOrder: List<EditorToolSlot>,
-        onSave: (List<EditorToolSlot>) -> Unit
+        currentPresets: List<ToolPreset>,
+        onSave: (List<ToolPreset>) -> Unit
     ) {
-        val allSlots = EditorToolSlot.entries
-        val activeSet = currentOrder.toMutableSet()
-        val ordered = (currentOrder + allSlots.filterNot { it in activeSet }).toMutableList()
+        val existing = currentPresets.ifEmpty { DefaultPalettes.defaultToolPresets() }
+        val presentSlots = existing.map { it.slot }.toSet()
+        val missingDefaults = EditorToolSlot.entries
+            .filterNot { it in presentSlots }
+            .map { DefaultPalettes.defaultPresetFor(it, "preset_${it.name.lowercase()}") }
+        val ordered = (existing + missingDefaults).toMutableList()
+        val activeIds = existing.map { it.id }.toMutableSet()
 
         lateinit var touchHelper: ItemTouchHelper
-        val adapter = SlotAdapter(ordered, activeSet) { vh -> touchHelper.startDrag(vh) }
+        val adapter = PresetAdapter(ordered, activeIds) { vh -> touchHelper.startDrag(vh) }
         touchHelper = ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(ItemTouchHelper.UP or ItemTouchHelper.DOWN, 0) {
             override fun onMove(rv: RecyclerView, s: RecyclerView.ViewHolder, t: RecyclerView.ViewHolder): Boolean {
                 val from = s.bindingAdapterPosition
@@ -52,7 +60,7 @@ object ToolbarCustomizeDialog {
         val recycler = RecyclerView(context).apply {
             layoutManager = LinearLayoutManager(context)
             this.adapter = adapter
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiUtils.dp(context, 320))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiUtils.dp(context, 340))
         }
         touchHelper.attachToRecyclerView(recycler)
 
@@ -60,21 +68,21 @@ object ToolbarCustomizeDialog {
             .setTitle("Customize Toolbar")
             .setView(recycler)
             .setPositiveButton("Save") { _, _ ->
-                val chosen = ordered.filter { it in activeSet }
-                onSave(if (chosen.isNotEmpty()) chosen else DefaultPalettes.defaultToolbarOrder())
+                val chosen = ordered.filter { it.id in activeIds }
+                onSave(if (chosen.isNotEmpty()) chosen else DefaultPalettes.defaultToolPresets())
             }
-            .setNeutralButton("Reset") { _, _ -> onSave(DefaultPalettes.defaultToolbarOrder()) }
+            .setNeutralButton("Reset") { _, _ -> onSave(DefaultPalettes.defaultToolPresets()) }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
-    private class SlotAdapter(
-        private val items: List<EditorToolSlot>,
-        private val active: MutableSet<EditorToolSlot>,
+    private class PresetAdapter(
+        private val items: List<ToolPreset>,
+        private val activeIds: MutableSet<String>,
         private val onDrag: (RecyclerView.ViewHolder) -> Unit
-    ) : RecyclerView.Adapter<SlotAdapter.Holder>() {
+    ) : RecyclerView.Adapter<PresetAdapter.Holder>() {
 
-        class Holder(val card: MaterialCardView, val handle: ImageView, val check: CheckBox) : RecyclerView.ViewHolder(card)
+        class Holder(val card: MaterialCardView, val handle: ImageView, val dot: View, val check: CheckBox) : RecyclerView.ViewHolder(card)
 
         override fun getItemCount(): Int = items.size
 
@@ -95,25 +103,38 @@ object ToolbarCustomizeDialog {
             }
             val handle = ImageView(ctx).apply {
                 setImageDrawable(ContextCompat.getDrawable(ctx, R.drawable.ic_drag))
-                layoutParams = LinearLayout.LayoutParams(UiUtils.dp(ctx, 24), UiUtils.dp(ctx, 24)).apply { marginEnd = UiUtils.dp(ctx, 10) }
+                layoutParams = LinearLayout.LayoutParams(UiUtils.dp(ctx, 24), UiUtils.dp(ctx, 24)).apply { marginEnd = UiUtils.dp(ctx, 8) }
+            }
+            val dot = View(ctx).apply {
+                val sz = UiUtils.dp(ctx, 14)
+                layoutParams = LinearLayout.LayoutParams(sz, sz).apply { marginEnd = UiUtils.dp(ctx, 8) }
             }
             val check = CheckBox(ctx).apply {
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
             row.addView(handle)
+            row.addView(dot)
             row.addView(check)
             card.addView(row)
-            return Holder(card, handle, check)
+            return Holder(card, handle, dot, check)
         }
 
         @SuppressLint("ClickableViewAccessibility")
         override fun onBindViewHolder(holder: Holder, position: Int) {
-            val slot = items[position]
+            val preset = items[position]
+            val dotColor = if (preset.iconColor != 0) preset.iconColor else preset.color
+            holder.dot.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(dotColor)
+                setStroke(UiUtils.dp(holder.dot.context, 1), Color.argb(90, 128, 128, 128))
+            }
             holder.check.setOnCheckedChangeListener(null)
-            holder.check.text = slot.label
-            holder.check.isChecked = slot in active
+            holder.check.text = "${preset.slot.label} (${preset.width.toInt()}pt)"
+            holder.check.isChecked = preset.id in activeIds
             holder.check.setOnCheckedChangeListener { _, isChecked ->
-                if (isChecked) active.add(slot) else if (active.size > 1) active.remove(slot) else holder.check.isChecked = true
+                if (isChecked) activeIds.add(preset.id)
+                else if (activeIds.size > 1) activeIds.remove(preset.id)
+                else holder.check.isChecked = true
             }
             holder.handle.setOnTouchListener { _, e ->
                 if (e.actionMasked == MotionEvent.ACTION_DOWN) onDrag(holder)

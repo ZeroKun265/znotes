@@ -10,6 +10,14 @@ class SettingsCodecTest {
 
     @Test
     fun roundTripPreservesAllFields() {
+        val customPresets = DefaultPalettes.defaultToolPresets() + ToolPreset(
+            id = "extra_pen_red",
+            slot = EditorToolSlot.FOUNTAIN,
+            iconColor = 0xFFDC2626.toInt(),
+            color = 0xFFDC2626.toInt(),
+            width = 7f,
+            roundCap = false
+        )
         val settings = AppSettings(
             keepScreenOn = false,
             viewMode = ViewMode.OLED,
@@ -24,7 +32,9 @@ class SettingsCodecTest {
             libraryViewStyle = LibraryViewStyle.LIST,
             sortMode = SortMode.CUSTOM,
             pinFolders = false,
-            showFolderTree = true
+            showFolderTree = true,
+            toolPresets = customPresets,
+            activeToolPresetId = "extra_pen_red"
         )
         val out = ByteArrayOutputStream()
         SettingsCodec.write(settings, out)

@@ -63,7 +63,12 @@ class TemplatePickerHelper(
 
     private val patternSwatchViews = mutableListOf<Pair<Int, View>>()
     private val paperSwatchViews = mutableListOf<Pair<Int, View>>()
-    private val coverSwatchViews = mutableListOf<Pair<CoverStyle, View>>()
+    private val coverLabel = TextView(context).apply {
+        textSize = 13f
+        setTypeface(typeface, android.graphics.Typeface.BOLD)
+        setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurface, Color.BLACK))
+    }
+    private val coverSwatchViews = mutableListOf<Pair<CoverStyle, TextView>>()
 
     init {
         if (showSizeAndCover) {
@@ -99,7 +104,7 @@ class TemplatePickerHelper(
             sizeRow.addView(orientBtn)
             view.addView(sizeRow)
 
-            view.addView(label("Cover"))
+            view.addView(coverLabel)
             view.addView(buildCoverRow())
         }
 
@@ -183,8 +188,14 @@ class TemplatePickerHelper(
             setPadding(0, UiUtils.dp(context, 6), 0, UiUtils.dp(context, 8))
         }
         CoverStyle.entries.forEach { cs ->
-            val v = View(context).apply {
-                layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 34), UiUtils.dp(context, 44)).apply { marginEnd = UiUtils.dp(context, 8) }
+            val v = TextView(context).apply {
+                text = if (cs == CoverStyle.NONE) "None" else ""
+                textSize = 10f
+                gravity = Gravity.CENTER
+                setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurfaceVariant, Color.GRAY))
+                layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, if (cs == CoverStyle.NONE) 46 else 36), UiUtils.dp(context, 44)).apply {
+                    marginEnd = UiUtils.dp(context, 8)
+                }
                 setOnClickListener { cover = cs; refreshState() }
             }
             coverSwatchViews.add(cs to v)
@@ -250,8 +261,10 @@ class TemplatePickerHelper(
         paperSwatchViews.forEach { (c, v) -> styleSwatch(v, c, c == spec.paperColor, ring) }
 
         if (showSizeAndCover) {
+            coverLabel.text = "Cover: ${cover.label}"
             val cColor = runCatching { ColorHex.parse(cover.colorHex) }.getOrDefault(Color.TRANSPARENT)
             val aColor = runCatching { ColorHex.parse(cover.accentHex) }.getOrDefault(Color.GRAY)
+            coverPreview.visibility = if (cover == CoverStyle.NONE) View.GONE else View.VISIBLE
             coverPreview.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = UiUtils.dpF(context, 8f)

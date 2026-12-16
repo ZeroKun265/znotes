@@ -49,19 +49,25 @@ object ThumbnailCache {
         val c = Canvas(bmp)
         c.scale(scale, scale)
 
+        val decodedAssets = HashMap<String, Bitmap>()
         val bg = page.backgroundAsset?.let { doc.assets[it] }
             ?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
         PageRenderer.drawPage(
             c,
             page,
             bg,
-            { null },
+            { path ->
+                decodedAssets[path] ?: doc.assets[path]?.let { bytes ->
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { decodedAssets[path] = it }
+                }
+            },
             Paint(Paint.ANTI_ALIAS_FLAG),
             Paint(Paint.ANTI_ALIAS_FLAG),
             Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG),
             scale
         )
         bg?.recycle()
+        decodedAssets.values.forEach { if (!it.isRecycled) it.recycle() }
 
         val file = thumbFile(context, noteId)
         file.parentFile?.mkdirs()

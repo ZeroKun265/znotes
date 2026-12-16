@@ -12,24 +12,28 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.widget.TooltipCompat
 import androidx.core.content.ContextCompat
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.R as MaterialR
 import org.opennote.core.AppSettings
 import org.opennote.core.DefaultPalettes
 import org.opennote.core.EditorToolSlot
+import org.opennote.core.ToolPreset
+import java.util.UUID
 
 /**
- * Compact, reorderable FreeNotes-style editor tool strip supporting all brush
- * types, Study Tape, Eraser, Lasso, Laser, Text, Sticky Note, Hyperlink, Image,
- * Stickers, Ruler, active color palette, custom HSV picker, and stroke widths.
- * Tapping an already-selected configurable tool opens its configuration sheet.
+ * Multi-instance FreeNotes-style editor tool strip.
+ * Each button represents an individual [ToolPreset] with its own ink color,
+ * width, opacity, cap, style, mode, and custom icon color. Users can add
+ * multiple instances of the same tool via the `+` button or duplicate/remove
+ * them from any tool's settings popover.
  */
 class EditorToolbarHelper(
     private val context: Context,
     private var settings: AppSettings,
-    private val onToolChanged: (EditorTool) -> Unit,
-    private val onConfigureTool: (EditorTool) -> Unit,
-    private val onColorChanged: (Int) -> Unit,
-    private val onWidthChanged: (Float) -> Unit,
+    private val onPresetSelected: (ToolPreset) -> Unit,
+    private val onConfigurePreset: (ToolPreset) -> Unit,
+    private val onPresetMutated: (ToolPreset) -> Unit,
+    private val onAddPreset: (ToolPreset) -> Unit,
     private val onToggleRuler: () -> Boolean,
     private val onInsertImage: () -> Unit,
     private val onInsertSticker: () -> Unit,
@@ -38,9 +42,7 @@ class EditorToolbarHelper(
     private val onOpenPalettes: () -> Unit,
     private val onCustomizeToolbar: () -> Unit
 ) {
-    private var selectedTool = EditorTool.FOUNTAIN
-    private var selectedColor = DefaultPalettes.CLASSIC.colors.first()
-    private var selectedWidth = 4.5f
+    private var activePresetId: String = settings.activeToolPresetId
     private var rulerActive = false
 
     private val row = LinearLayout(context).apply {
@@ -48,10 +50,19 @@ class EditorToolbarHelper(
         gravity = Gravity.CENTER_VERTICAL
         setPadding(UiUtils.dp(context, 8), UiUtils.dp(context, 4), UiUtils.dp(context, 8), UiUtils.dp(context, 4))
     }
-    private val toolButtons = mutableMapOf<EditorTool, ImageButton>()
+    private val presetButtons = mutableMapOf<String, Pair<ToolPreset, ImageButton>>()
     private var rulerButton: ImageButton? = null
     private val colorViews = mutableListOf<Pair<Int, View>>()
     private val widthViews = mutableListOf<Pair<Float, View>>()
+
+    fun presets(): List<ToolPreset> = settings.toolPresets.ifEmpty { DefaultPalettes.defaultToolPresets() }
+
+    fun activePreset(): ToolPreset {
+        val list = presets()
+        return list.firstOrNull { it.id == activePresetId && !isActionSlot(it.slot) }
+            ?: list.firstOrNull { !isActionSlot(it.slot) }
+            ?: DefaultPalettes.defaultPresetFor(EditorToolSlot.FOUNTAIN, "preset_fountain")
+    }
 
     fun buildBar(): HorizontalScrollView {
         rebuildContents()
@@ -64,49 +75,63 @@ class EditorToolbarHelper(
 
     fun updateSettings(newSettings: AppSettings) {
         settings = newSettings
+        activePresetId = newSettings.activeToolPresetId
         rebuildContents()
     }
 
-    fun syncSelectedTool(tool: EditorTool) {
-        selectedTool = tool
+    fun syncSelectedPresetId(id: String) {
+        activePresetId = id
         refresh()
     }
 
     private fun rebuildContents() {
         row.removeAllViews()
-        toolButtons.clear()
+        presetButtons.clear()
         colorViews.clear()
         widthViews.clear()
         rulerButton = null
 
-        val order = settings.toolbarOrder.ifEmpty { EditorToolSlot.entries }
-        order.forEach { slot ->
-            when (slot) {
-                EditorToolSlot.FOUNTAIN -> addToolButton(EditorTool.FOUNTAIN, R.drawable.ic_fountain, slot.label)
-                EditorToolSlot.BALLPOINT -> addToolButton(EditorTool.BALLPOINT, R.drawable.ic_pen, slot.label)
-                EditorToolSlot.PENCIL -> addToolButton(EditorTool.PENCIL, R.drawable.ic_pencil, slot.label)
-                EditorToolSlot.HIGHLIGHTER -> addToolButton(EditorTool.HIGHLIGHTER, R.drawable.ic_highlighter, slot.label)
-                EditorToolSlot.TAPE -> addToolButton(EditorTool.TAPE, R.drawable.ic_tape, slot.label)
-                EditorToolSlot.ERASER -> addToolButton(EditorTool.ERASER, R.drawable.ic_eraser, slot.label)
-                EditorToolSlot.LASSO -> addToolButton(EditorTool.LASSO, R.drawable.ic_lasso, slot.label)
-                EditorToolSlot.LASER -> addToolButton(EditorTool.LASER, R.drawable.ic_laser, slot.label)
-                EditorToolSlot.TEXT -> addToolButton(EditorTool.TEXT, R.drawable.ic_text, slot.label)
-                EditorToolSlot.STICKY_NOTE -> addActionButton(R.drawable.ic_sticky_note, slot.label, onInsertStickyNote)
-                EditorToolSlot.LINK -> addActionButton(R.drawable.ic_link, slot.label, onInsertLink)
-                EditorToolSlot.HAND -> addToolButton(EditorTool.HAND, R.drawable.ic_pan, slot.label)
-                EditorToolSlot.IMAGE -> addActionButton(R.drawable.ic_image, slot.label, onInsertImage)
-                EditorToolSlot.STICKER -> addActionButton(R.drawable.ic_sticker, slot.label, onInsertSticker)
+        val list = presets()
+        if (list.none { it.id == activePresetId }) {
+            activePresetId = list.firstOrNull { !isActionSlot(it.slot) }?.id ?: list.first().id
+        }
+
+        list.forEach { preset ->
+            val iconRes = iconFor(preset.slot)
+            when (preset.slot) {
+                EditorToolSlot.IMAGE -> addActionButton(iconRes, preset.slot.label, preset.iconColor, onInsertImage)
+                EditorToolSlot.STICKER -> addActionButton(iconRes, preset.slot.label, preset.iconColor, onInsertSticker)
+                EditorToolSlot.STICKY_NOTE -> addActionButton(iconRes, preset.slot.label, preset.iconColor, onInsertStickyNote)
+                EditorToolSlot.LINK -> addActionButton(iconRes, preset.slot.label, preset.iconColor, onInsertLink)
                 EditorToolSlot.RULER -> {
-                    rulerButton = addActionButton(R.drawable.ic_ruler, slot.label) {
+                    rulerButton = addActionButton(iconRes, preset.slot.label, preset.iconColor) {
                         rulerActive = onToggleRuler()
                         refresh()
                     }
                 }
+                else -> addPresetButton(preset, iconRes)
             }
         }
 
+        // "+" Add another tool preset button (like FreeNotes' multi-brush pen case)
+        row.addView(TextView(context).apply {
+            text = "+"
+            textSize = 17f
+            gravity = Gravity.CENTER
+            TooltipCompat.setTooltipText(this, "Add another tool instance")
+            setTextColor(UiUtils.colorPrimary(context))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(UiUtils.themeColor(context, MaterialR.attr.colorSurfaceContainerHigh, Color.LTGRAY))
+                setStroke(UiUtils.dp(context, 1), Color.argb(80, 128, 128, 128))
+            }
+            val s = UiUtils.dp(context, 28)
+            layoutParams = LinearLayout.LayoutParams(s, s).apply { marginStart = UiUtils.dp(context, 3); marginEnd = UiUtils.dp(context, 4) }
+            setOnClickListener { promptAddToolPreset() }
+        })
+
         row.addView(divider())
-        addActionButton(R.drawable.ic_palette, "Palettes", onOpenPalettes)
+        addActionButton(R.drawable.ic_palette, "Palettes", 0, onOpenPalettes)
 
         val activePalette = (DefaultPalettes.ALL_BUILT_IN + settings.customPalettes)
             .firstOrNull { it.id == settings.activePaletteId } ?: DefaultPalettes.CLASSIC
@@ -115,15 +140,7 @@ class EditorToolbarHelper(
         activePalette.colors.forEach { color ->
             val swatch = View(context).apply {
                 layoutParams = LinearLayout.LayoutParams(swatchSize, swatchSize).apply { marginEnd = UiUtils.dp(context, 6) }
-                setOnClickListener {
-                    selectedColor = color
-                    if (selectedTool == EditorTool.ERASER || selectedTool == EditorTool.HAND) {
-                        selectedTool = EditorTool.FOUNTAIN
-                        onToolChanged(selectedTool)
-                    }
-                    onColorChanged(color)
-                    refresh()
-                }
+                setOnClickListener { applyColorToActivePreset(color) }
             }
             colorViews.add(color to swatch)
             row.addView(swatch)
@@ -139,25 +156,24 @@ class EditorToolbarHelper(
             }
             layoutParams = LinearLayout.LayoutParams(swatchSize, swatchSize).apply { marginEnd = UiUtils.dp(context, 6) }
             setOnClickListener {
-                ColorPickerDialog.show(context, "Ink color", selectedColor) { picked ->
-                    selectedColor = picked
-                    if (selectedTool == EditorTool.ERASER || selectedTool == EditorTool.HAND) {
-                        selectedTool = EditorTool.FOUNTAIN
-                        onToolChanged(selectedTool)
-                    }
-                    onColorChanged(picked)
-                    refresh()
+                ColorPickerDialog.show(context, "Ink color", activePreset().color) { picked ->
+                    applyColorToActivePreset(picked)
                 }
             }
         })
 
         row.addView(divider())
 
-        listOf(2.5f to 7, 4.5f to 12, 8f to 17).forEach { (w, dotDp) ->
+        // 3 quick width dots scaled to active tool's family
+        val widthChoices = widthPresetsFor(activePreset().slot)
+        listOf(widthChoices[0] to 7, widthChoices[1] to 12, widthChoices[2] to 17).forEach { (w, dotDp) ->
             val container = LinearLayout(context).apply {
                 gravity = Gravity.CENTER
                 layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 28), UiUtils.dp(context, 28)).apply { marginEnd = UiUtils.dp(context, 4) }
-                setOnClickListener { selectedWidth = w; onWidthChanged(w); refresh() }
+                setOnClickListener {
+                    val cur = activePreset()
+                    onPresetMutated(cur.copy(width = w))
+                }
             }
             container.addView(View(context).apply {
                 layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, dotDp), UiUtils.dp(context, dotDp))
@@ -167,52 +183,114 @@ class EditorToolbarHelper(
         }
 
         row.addView(divider())
-        addActionButton(R.drawable.ic_sort, "Customize toolbar", onCustomizeToolbar)
+        addActionButton(R.drawable.ic_sort, "Customize toolbar", 0, onCustomizeToolbar)
         refresh()
     }
 
-    private fun isConfigurable(tool: EditorTool): Boolean = tool in setOf(
-        EditorTool.FOUNTAIN, EditorTool.BALLPOINT, EditorTool.PENCIL, EditorTool.HIGHLIGHTER,
-        EditorTool.TAPE, EditorTool.ERASER, EditorTool.LASER, EditorTool.LASSO
+    private fun widthPresetsFor(slot: EditorToolSlot): List<Float> = when (slot) {
+        EditorToolSlot.HIGHLIGHTER -> listOf(16f, 26f, 40f)
+        EditorToolSlot.TAPE -> listOf(28f, 40f, 56f)
+        EditorToolSlot.ERASER -> listOf(16f, 26f, 44f)
+        else -> listOf(2.5f, 4.5f, 8f)
+    }
+
+    private fun applyColorToActivePreset(color: Int) {
+        var cur = activePreset()
+        if (cur.slot == EditorToolSlot.ERASER || cur.slot == EditorToolSlot.HAND || cur.slot == EditorToolSlot.LASSO) {
+            cur = presets().firstOrNull { it.slot == EditorToolSlot.FOUNTAIN || it.slot == EditorToolSlot.BALLPOINT } ?: cur
+            activePresetId = cur.id
+            onPresetSelected(cur)
+        }
+        onPresetMutated(cur.copy(color = color))
+    }
+
+    private fun promptAddToolPreset() {
+        val addable = listOf(
+            EditorToolSlot.FOUNTAIN,
+            EditorToolSlot.BALLPOINT,
+            EditorToolSlot.PENCIL,
+            EditorToolSlot.HIGHLIGHTER,
+            EditorToolSlot.TAPE,
+            EditorToolSlot.ERASER,
+            EditorToolSlot.LASSO,
+            EditorToolSlot.LASER
+        )
+        MaterialAlertDialogBuilder(context)
+            .setTitle("Add Tool to Toolbar")
+            .setItems(addable.map { it.label }.toTypedArray()) { _, idx ->
+                val slot = addable[idx]
+                val newPreset = DefaultPalettes.defaultPresetFor(slot, "preset_${UUID.randomUUID().toString().take(8)}")
+                onAddPreset(newPreset)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun isActionSlot(slot: EditorToolSlot): Boolean = slot in setOf(
+        EditorToolSlot.IMAGE, EditorToolSlot.STICKER, EditorToolSlot.STICKY_NOTE, EditorToolSlot.LINK, EditorToolSlot.RULER
     )
 
-    private fun addToolButton(tool: EditorTool, iconRes: Int, desc: String) {
+    private fun isConfigurable(slot: EditorToolSlot): Boolean = slot in setOf(
+        EditorToolSlot.FOUNTAIN, EditorToolSlot.BALLPOINT, EditorToolSlot.PENCIL, EditorToolSlot.HIGHLIGHTER,
+        EditorToolSlot.TAPE, EditorToolSlot.ERASER, EditorToolSlot.LASER, EditorToolSlot.LASSO
+    )
+
+    private fun iconFor(slot: EditorToolSlot): Int = when (slot) {
+        EditorToolSlot.FOUNTAIN -> R.drawable.ic_fountain
+        EditorToolSlot.BALLPOINT -> R.drawable.ic_pen
+        EditorToolSlot.PENCIL -> R.drawable.ic_pencil
+        EditorToolSlot.HIGHLIGHTER -> R.drawable.ic_highlighter
+        EditorToolSlot.TAPE -> R.drawable.ic_tape
+        EditorToolSlot.ERASER -> R.drawable.ic_eraser
+        EditorToolSlot.LASSO -> R.drawable.ic_lasso
+        EditorToolSlot.LASER -> R.drawable.ic_laser
+        EditorToolSlot.TEXT -> R.drawable.ic_text
+        EditorToolSlot.STICKY_NOTE -> R.drawable.ic_sticky_note
+        EditorToolSlot.IMAGE -> R.drawable.ic_image
+        EditorToolSlot.STICKER -> R.drawable.ic_sticker
+        EditorToolSlot.LINK -> R.drawable.ic_link
+        EditorToolSlot.RULER -> R.drawable.ic_ruler
+        EditorToolSlot.HAND -> R.drawable.ic_pan
+    }
+
+    private fun addPresetButton(preset: ToolPreset, iconRes: Int) {
         val btn = ImageButton(context).apply {
             setImageDrawable(ContextCompat.getDrawable(context, iconRes))
-            contentDescription = desc
-            TooltipCompat.setTooltipText(this, "$desc (tap again for options)")
+            contentDescription = preset.slot.label
+            TooltipCompat.setTooltipText(this, "${preset.slot.label} (tap again for settings)")
             val s = UiUtils.dp(context, 34)
             layoutParams = LinearLayout.LayoutParams(s, s).apply { marginEnd = UiUtils.dp(context, 3) }
             setOnClickListener {
-                if (selectedTool == tool && isConfigurable(tool)) {
-                    onConfigureTool(tool)
+                if (activePresetId == preset.id && isConfigurable(preset.slot)) {
+                    onConfigurePreset(activePreset())
                 } else {
-                    selectedTool = tool
-                    onToolChanged(tool)
-                    refresh()
+                    activePresetId = preset.id
+                    onPresetSelected(preset)
+                    rebuildContents()
                 }
             }
             setOnLongClickListener {
-                if (isConfigurable(tool)) {
-                    selectedTool = tool
-                    onToolChanged(tool)
+                if (isConfigurable(preset.slot)) {
+                    activePresetId = preset.id
+                    onPresetSelected(preset)
                     refresh()
-                    onConfigureTool(tool)
+                    onConfigurePreset(preset)
                     true
                 } else false
             }
         }
-        toolButtons[tool] = btn
+        presetButtons[preset.id] = preset to btn
         row.addView(btn)
     }
 
-    private fun addActionButton(iconRes: Int, desc: String, onClick: () -> Unit): ImageButton {
+    private fun addActionButton(iconRes: Int, desc: String, iconColor: Int, onClick: () -> Unit): ImageButton {
+        val normalFg = UiUtils.themeColor(context, MaterialR.attr.colorOnSurfaceVariant, Color.DKGRAY)
         val btn = ImageButton(context).apply {
             setImageDrawable(ContextCompat.getDrawable(context, iconRes))
             contentDescription = desc
             TooltipCompat.setTooltipText(this, desc)
             background = null
-            imageTintList = ColorStateList.valueOf(UiUtils.themeColor(context, MaterialR.attr.colorOnSurfaceVariant, Color.DKGRAY))
+            imageTintList = ColorStateList.valueOf(if (iconColor != 0) iconColor else normalFg)
             val s = UiUtils.dp(context, 34)
             layoutParams = LinearLayout.LayoutParams(s, s).apply { marginEnd = UiUtils.dp(context, 3) }
             setOnClickListener { onClick() }
@@ -233,14 +311,24 @@ class EditorToolbarHelper(
         val activeFg = UiUtils.themeColor(context, MaterialR.attr.colorOnPrimaryContainer, Color.BLACK)
         val normalFg = UiUtils.themeColor(context, MaterialR.attr.colorOnSurfaceVariant, Color.DKGRAY)
         val primary = UiUtils.colorPrimary(context)
+        val cur = activePreset()
 
-        toolButtons.forEach { (tool, btn) ->
-            val active = tool == selectedTool
-            btn.imageTintList = ColorStateList.valueOf(if (active) activeFg else normalFg)
+        presetButtons.forEach { (id, pair) ->
+            val (preset, btn) = pair
+            val active = id == activePresetId
+            val tint = when {
+                preset.iconColor != 0 -> preset.iconColor
+                active -> activeFg
+                else -> normalFg
+            }
+            btn.imageTintList = ColorStateList.valueOf(tint)
             btn.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = UiUtils.dpF(context, 10f)
                 setColor(if (active) activeBg else Color.TRANSPARENT)
+                if (active && preset.iconColor != 0) {
+                    setStroke(UiUtils.dp(context, 2), preset.iconColor)
+                }
             }
         }
         rulerButton?.let { btn ->
@@ -252,7 +340,7 @@ class EditorToolbarHelper(
         }
 
         colorViews.forEach { (color, v) ->
-            val selected = color == selectedColor
+            val selected = color == cur.color
             v.background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL; setColor(color)
                 setStroke(UiUtils.dp(context, if (selected) 3 else 1), if (selected) primary else Color.argb(70, 128, 128, 128))
@@ -260,7 +348,7 @@ class EditorToolbarHelper(
         }
 
         widthViews.forEach { (w, container) ->
-            val selected = w == selectedWidth
+            val selected = kotlin.math.abs(w - cur.width) < 1.2f
             container.background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL; setColor(if (selected) activeBg else Color.TRANSPARENT)
             }

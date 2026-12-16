@@ -14,14 +14,17 @@ import org.opennote.core.Point
 import org.opennote.core.Stroke
 import org.opennote.core.StrokeSmoother
 import org.opennote.core.StrokeStyle
+import org.opennote.core.TapeDrawMode
 import org.opennote.core.Tool
 import java.util.UUID
+import kotlin.math.abs
 import kotlin.math.hypot
 
 /**
  * In-memory document state, unified per-page undo/redo (covering strokes,
- * live eraser drags, objects, lasso moves/scales/duplicates/pastes, and tape
- * toggles), layer lock enforcement, two-page spread layout, and lazy asset cache.
+ * live eraser drags, objects, 8-handle resizing, lasso moves/scales/duplicates/
+ * pastes, and study tape show/hide), layer lock enforcement, two-page spread
+ * layout, and lazy asset cache.
  */
 class CanvasDocumentModel {
 
@@ -109,12 +112,12 @@ class CanvasDocumentModel {
         tool: EditorTool,
         points: List<Point>,
         penColor: Int,
-        penWidth: Float,
-        highlighterWidth: Float,
-        tapeWidth: Float,
+        width: Float,
         strokeStyle: StrokeStyle,
         opacity: Float,
-        smoothingLevel: Int
+        roundCap: Boolean,
+        smoothingLevel: Int,
+        tapeDrawMode: TapeDrawMode = TapeDrawMode.DRAW
     ): Boolean {
         val page = currentPages.getOrNull(pageIdx) ?: return false
         if (isActiveLayerLocked(pageIdx)) return false
@@ -123,11 +126,33 @@ class CanvasDocumentModel {
         val smoothed = if (smoothingLevel > 0 && points.size > 3) StrokeSmoother.smooth(points, smoothingLevel) else points
 
         val updatedPage = when (tool) {
-            EditorTool.FOUNTAIN -> page.add(Stroke(smoothed, penColor, penWidth, Tool.PEN, layerId, strokeStyle, opacity))
-            EditorTool.BALLPOINT -> page.add(Stroke(smoothed, penColor, penWidth, Tool.BALLPOINT, layerId, strokeStyle, opacity))
-            EditorTool.PENCIL -> page.add(Stroke(smoothed, penColor, penWidth, Tool.PENCIL, layerId, strokeStyle, opacity))
-            EditorTool.HIGHLIGHTER -> page.add(Stroke(smoothed, penColor, highlighterWidth, Tool.HIGHLIGHTER, layerId, strokeStyle, opacity))
-            EditorTool.TAPE -> page.add(Stroke(smoothed, penColor, tapeWidth, Tool.TAPE, layerId, StrokeStyle.SOLID, 1f, revealed = false))
+            EditorTool.FOUNTAIN -> page.add(Stroke(smoothed, penColor, width, Tool.PEN, layerId, strokeStyle, opacity, roundCap = true))
+            EditorTool.BALLPOINT -> page.add(Stroke(smoothed, penColor, width, Tool.BALLPOINT, layerId, strokeStyle, opacity, roundCap = true))
+            EditorTool.PENCIL -> page.add(Stroke(smoothed, penColor, width, Tool.PENCIL, layerId, strokeStyle, opacity, roundCap = true))
+            EditorTool.HIGHLIGHTER -> page.add(Stroke(smoothed, penColor, width, Tool.HIGHLIGHTER, layerId, strokeStyle, opacity, roundCap = roundCap))
+            EditorTool.TAPE -> {
+                val stroke = if (tapeDrawMode == TapeDrawMode.RECTANGLE && points.size >= 2) {
+                    val a = points.first(); val b = points.last()
+                    val left = minOf(a.x, b.x); val right = maxOf(a.x, b.x)
+                    val top = minOf(a.y, b.y); val bottom = maxOf(a.y, b.y)
+                    val midY = (top + bottom) * 0.5f
+                    val rectH = abs(bottom - top).coerceAtLeast(22f)
+                    Stroke(
+                        points = listOf(Point(left, midY), Point(right.coerceAtLeast(left + 8f), midY)),
+                        color = penColor,
+                        width = rectH,
+                        tool = Tool.TAPE,
+                        layerId = layerId,
+                        style = StrokeStyle.SOLID,
+                        opacity = 1f,
+                        revealed = false,
+                        roundCap = roundCap
+                    )
+                } else {
+                    Stroke(smoothed, penColor, width, Tool.TAPE, layerId, StrokeStyle.SOLID, 1f, revealed = false, roundCap = roundCap)
+                }
+                page.add(stroke)
+            }
             EditorTool.ERASER, EditorTool.LASER, EditorTool.LASSO, EditorTool.TEXT, EditorTool.HAND -> return false
         }
 
@@ -137,7 +162,7 @@ class CanvasDocumentModel {
         return true
     }
 
-    // ---- Live Eraser (stroke & precision partial, highlighter-only, tape-only) ----
+    // ---- Live Eraser ----
 
     fun beginLiveErase(pageIdx: Int) {
         val page = currentPages.getOrNull(pageIdx) ?: return
@@ -205,7 +230,7 @@ class CanvasDocumentModel {
         return true
     }
 
-    // ---- Study Tape tap-to-reveal ----
+    // ---- Study Tape tap-to-reveal + Show All / Hide All overwrite ----
 
     fun toggleTapeAt(pageIdx: Int, pt: Point): Boolean {
         val page = currentPages.getOrNull(pageIdx) ?: return false
@@ -224,18 +249,37 @@ class CanvasDocumentModel {
         return true
     }
 
-    fun setAllTapeRevealed(revealed: Boolean) {
-        doc = doc.copy(allTapeRevealed = revealed)
+    /**
+     * Overwrites the revealed/hidden state of EVERY Study Tape strip across all
+     * pages, clearing any manual per-strip overrides.
+     */
+    fun setAllTapeState(revealed: Boolean): Boolean {
+        doc = doc.copy(allTapeRevealed = false)
+        var anyChanged = false
+        for (i in currentPages.indices) {
+            val page = currentPages[i]
+            val hasTape = page.strokes.any { it.tool == Tool.TAPE && it.revealed != revealed }
+            if (!hasTape) continue
+            val before = PageSnapshot(page.strokes, page.objects)
+            val updated = page.copy(strokes = page.strokes.map { s ->
+                if (s.tool == Tool.TAPE) s.copy(revealed = revealed) else s
+            })
+            currentPages[i] = updated
+            recordHistory(i, before, PageSnapshot(updated.strokes, updated.objects))
+            anyChanged = true
+        }
+        return anyChanged
     }
 
     private fun isPointNearStroke(pt: Point, stroke: Stroke, threshold: Float): Boolean {
-        for (p in stroke.points) {
-            if (hypot((p.x - pt.x).toDouble(), (p.y - pt.y).toDouble()) <= threshold) return true
+        if (stroke.points.size == 1) {
+            val p = stroke.points[0]
+            return hypot((p.x - pt.x).toDouble(), (p.y - pt.y).toDouble()) <= threshold
         }
-        return false
+        return Eraser.distanceToPolyline(pt, stroke.points) <= threshold
     }
 
-    // ---- Direct single-object selection & manipulation ----
+    // ---- Direct single-object selection & 8-handle manipulation ----
 
     fun hitTestObject(pageIdx: Int, pt: Point): PageObject? {
         val page = currentPages.getOrNull(pageIdx) ?: return null
@@ -264,16 +308,18 @@ class CanvasDocumentModel {
         selectedObjectId = null
     }
 
-    fun moveSelectedObject(dx: Float, dy: Float): Boolean {
+    fun transformSelectedObject(newX: Float, newY: Float, newWidth: Float, newHeight: Float): Boolean {
         val idx = selectedObjectPageIdx
         val obj = selectedObject() ?: return false
-        return updateObject(idx, obj.copy(x = obj.x + dx, y = obj.y + dy))
-    }
-
-    fun resizeSelectedObject(newWidth: Float, newHeight: Float): Boolean {
-        val idx = selectedObjectPageIdx
-        val obj = selectedObject() ?: return false
-        return updateObject(idx, obj.copy(width = newWidth.coerceAtLeast(48f), height = newHeight.coerceAtLeast(36f)))
+        return updateObject(
+            idx,
+            obj.copy(
+                x = newX,
+                y = newY,
+                width = newWidth.coerceAtLeast(48f),
+                height = newHeight.coerceAtLeast(36f)
+            )
+        )
     }
 
     fun deleteSelectedObject(): Boolean {
@@ -285,6 +331,17 @@ class CanvasDocumentModel {
         currentPages[idx] = updated
         clearObjectSelection()
         recordHistory(idx, before, PageSnapshot(updated.strokes, updated.objects))
+        return true
+    }
+
+    fun deleteObjectById(pageIdx: Int, objId: String): Boolean {
+        val page = currentPages.getOrNull(pageIdx) ?: return false
+        if (page.objects.none { it.id == objId }) return false
+        val before = PageSnapshot(page.strokes, page.objects)
+        val updated = page.copy(objects = page.objects.filterNot { it.id == objId })
+        currentPages[pageIdx] = updated
+        if (selectedObjectId == objId) clearObjectSelection()
+        recordHistory(pageIdx, before, PageSnapshot(updated.strokes, updated.objects))
         return true
     }
 
@@ -310,13 +367,27 @@ class CanvasDocumentModel {
         return true
     }
 
-    // ---- Lasso Selection (Freeform + Boxed + Copy/Cut/Paste/Duplicate/Scale/Recolor/Delete) ----
+    // ---- Filtered Lasso Selection ----
 
-    fun selectByLasso(pageIdx: Int, loop: List<Point>): Boolean {
+    fun selectByLasso(
+        pageIdx: Int,
+        loop: List<Point>,
+        selectInk: Boolean = true,
+        selectHighlighter: Boolean = true,
+        selectTape: Boolean = true,
+        selectObjects: Boolean = true
+    ): Boolean {
         clearObjectSelection()
         val page = currentPages.getOrNull(pageIdx) ?: return false
-        val strokes = LassoSelector.selectStrokes(page.strokes, loop, page.activeLayerId)
-        val objs = LassoSelector.selectObjects(page.objects, loop, page.activeLayerId)
+        val eligibleStrokes = page.strokes.filter { s ->
+            when (s.tool) {
+                Tool.HIGHLIGHTER -> selectHighlighter
+                Tool.TAPE -> selectTape
+                else -> selectInk
+            }
+        }
+        val strokes = LassoSelector.selectStrokes(eligibleStrokes, loop, page.activeLayerId)
+        val objs = if (selectObjects) LassoSelector.selectObjects(page.objects, loop, page.activeLayerId) else emptyList()
         if (strokes.isEmpty() && objs.isEmpty()) {
             clearSelection()
             return false
@@ -327,14 +398,21 @@ class CanvasDocumentModel {
         return true
     }
 
-    fun selectByBox(pageIdx: Int, rect: RectF): Boolean {
+    fun selectByBox(
+        pageIdx: Int,
+        rect: RectF,
+        selectInk: Boolean = true,
+        selectHighlighter: Boolean = true,
+        selectTape: Boolean = true,
+        selectObjects: Boolean = true
+    ): Boolean {
         val loop = listOf(
             Point(rect.left, rect.top),
             Point(rect.right, rect.top),
             Point(rect.right, rect.bottom),
             Point(rect.left, rect.bottom)
         )
-        return selectByLasso(pageIdx, loop)
+        return selectByLasso(pageIdx, loop, selectInk, selectHighlighter, selectTape, selectObjects)
     }
 
     fun selectionBounds(): RectF? {
@@ -506,11 +584,6 @@ class CanvasDocumentModel {
         return true
     }
 
-    fun updatePageDirect(pageIdx: Int, transform: (Page) -> Page) {
-        val page = currentPages.getOrNull(pageIdx) ?: return
-        currentPages[pageIdx] = transform(page)
-    }
-
     fun clearPage(pageIdx: Int): Boolean {
         val page = currentPages.getOrNull(pageIdx) ?: return false
         if (page.strokes.isEmpty() && page.objects.isEmpty()) return false
@@ -539,10 +612,6 @@ class CanvasDocumentModel {
         redoStack.clear()
     }
 
-    /**
-     * World-space bounding rectangles of every page, handling vertical scroll,
-     * horizontal page turn, and side-by-side two-page spread seamlessly.
-     */
     fun pageLayoutRects(gap: Float = PAGE_GAP): List<RectF> {
         val rects = ArrayList<RectF>(currentPages.size)
         if (doc.twoPageSpread && currentPages.size > 1) {

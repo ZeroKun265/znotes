@@ -19,13 +19,15 @@ interface EditorSettingsCallbacks {
     fun onExportOnote()
     fun onAddPageToOutline()
     fun onChangeTemplate()
+    fun onManageCover()
     fun onToggleSplitScreen()
     fun onReadingInDuplicate()
     fun onToggleSmartDark(enabled: Boolean)
     fun onTogglePinToolbar(enabled: Boolean)
     fun onCustomizeToolbar()
     fun onOpenAudio()
-    fun onToggleAllTape(revealed: Boolean)
+    fun onShowAllTape()
+    fun onHideAllTape()
     fun onOpenTimer()
     fun onOpenVideo()
     fun onToggleAutoAddPage(enabled: Boolean)
@@ -91,12 +93,20 @@ object EditorSettingsSheet {
                     contentCol.addView(ui.actionRow("Add Page to Outline", "Bookmark current page in outlines") { dialog.dismiss(); cb.onAddPageToOutline() })
                     contentCol.addView(ui.divider())
                     contentCol.addView(ui.actionRow("Change Template", "Pattern, spacing, paper & line color") { dialog.dismiss(); cb.onChangeTemplate() })
+                    if (doc.kind == NoteKind.NOTEBOOK) {
+                        val hasCover = doc.pages.firstOrNull()?.isCover == true
+                        contentCol.addView(ui.divider())
+                        contentCol.addView(ui.actionRow(
+                            if (hasCover) "Cover Page (Change / Remove)" else "Add Cover Page",
+                            if (hasCover) "Writable first page shown as notebook thumbnail" else "Add a writable cover as the first page"
+                        ) { dialog.dismiss(); cb.onManageCover() })
+                    }
                     contentCol.addView(ui.divider())
                     contentCol.addView(ui.actionRow("Audio Notes", "Record & play lecture audio attached to this note") { dialog.dismiss(); cb.onOpenAudio() })
                     contentCol.addView(ui.divider())
-                    contentCol.addView(ui.switchRow("Reveal All Study Tape", "Temporarily show all covered tape strips", doc.allTapeRevealed) {
-                        cb.onToggleAllTape(it)
-                    })
+                    contentCol.addView(ui.actionRow("Show All Study Tape", "Reveal all tape strips (overwrites manual hiding)") { dialog.dismiss(); cb.onShowAllTape() })
+                    contentCol.addView(ui.divider())
+                    contentCol.addView(ui.actionRow("Hide All Study Tape", "Cover all tape strips (overwrites manual reveals)") { dialog.dismiss(); cb.onHideAllTape() })
                     contentCol.addView(ui.divider())
                     contentCol.addView(ui.actionRow(if (splitActive) "Close Split Screen" else "In-App Split Screen", "View another note side-by-side") {
                         dialog.dismiss(); cb.onToggleSplitScreen()

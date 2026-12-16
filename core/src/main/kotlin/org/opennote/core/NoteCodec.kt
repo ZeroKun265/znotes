@@ -140,7 +140,9 @@ object NoteCodec {
         layers = layers.map { PageLayerDto(it.id, it.name, it.visible, it.locked) },
         activeLayerId = activeLayerId,
         bookmarked = bookmarked,
-        extractedText = extractedText
+        extractedText = extractedText,
+        isCover = isCover,
+        coverStyle = coverStyle.name.lowercase()
     )
 
     private fun Stroke.toDto() = StrokeDto(
@@ -151,7 +153,8 @@ object NoteCodec {
         layerId = layerId,
         style = style.name.lowercase(),
         opacity = opacity,
-        revealed = revealed
+        revealed = revealed,
+        roundCap = roundCap
     )
 
     private fun PageObject.toDto() = PageObjectDto(
@@ -189,7 +192,9 @@ object NoteCodec {
             layers = modelLayers,
             activeLayerId = activeLayerId.ifBlank { modelLayers.first().id },
             bookmarked = bookmarked,
-            extractedText = extractedText
+            extractedText = extractedText,
+            isCover = isCover,
+            coverStyle = parseEnum(coverStyle, CoverStyle.NONE)
         )
     }
 
@@ -201,7 +206,8 @@ object NoteCodec {
         layerId = layerId.ifBlank { DEFAULT_LAYER_ID },
         style = parseEnum(style, StrokeStyle.SOLID),
         opacity = opacity.coerceIn(0.05f, 1f),
-        revealed = revealed
+        revealed = revealed,
+        roundCap = roundCap
     )
 
     private fun PageObjectDto.toModel() = PageObject(
