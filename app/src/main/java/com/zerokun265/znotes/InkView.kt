@@ -152,9 +152,64 @@ class InkView(context: Context) : View(context) {
     private var handMoved = false
     private var handSingleFingerDown = false
     private var fingerLongPressFired = false
+    private var lastTouchPointerCount = 1
+    private var oneFingerQuickScaling = false
     private var lastSingleTapMs = 0L
     private var lastSingleTapX = 0f
     private var lastSingleTapY = 0f
+
+    // Edge auto-pan while dragging a selected object or Lasso selection near screen edges
+    private var dragScreenX = 0f
+    private var dragScreenY = 0f
+    private var edgeAutoPanRunning = false
+    private val edgeAutoPanRunnable = object : Runnable {
+        override fun run() {
+            val draggingObj = objHandle == TransformHandle.MOVE
+            val draggingLasso = lassoHandle == TransformHandle.MOVE
+            if ((!draggingObj && !draggingLasso) || width <= 0 || height <= 0) {
+                edgeAutoPanRunning = false
+                return
+            }
+            val edge = UiUtils.dpF(context, 64f)
+            val maxStep = UiUtils.dpF(context, 18f)
+            var panDx = 0f
+            var panDy = 0f
+            if (dragScreenX < edge) {
+                panDx = maxStep * ((edge - dragScreenX) / edge).coerceIn(0f, 1f)
+            } else if (dragScreenX > width - edge) {
+                panDx = -maxStep * ((dragScreenX - (width - edge)) / edge).coerceIn(0f, 1f)
+            }
+            if (dragScreenY < edge) {
+                panDy = maxStep * ((edge - dragScreenY) / edge).coerceIn(0f, 1f)
+            } else if (dragScreenY > height - edge) {
+                panDy = -maxStep * ((dragScreenY - (height - edge)) / edge).coerceIn(0f, 1f)
+            }
+            if (panDx != 0f || panDy != 0f) {
+                viewport.panX += panDx
+                viewport.panY += panDy
+                val wx = (dragScreenX - viewport.panX) / viewport.zoom
+                val wy = (dragScreenY - viewport.panY) / viewport.zoom
+                if (draggingObj) {
+                    val pIdx = model.selectedObjectPageIdx
+                    if (pIdx in model.pages().indices) {
+                        val pt = toPagePoint(wx, wy, 1f, pIdx)
+                        objPreviewRect = computeEightHandleRect(TransformHandle.MOVE, objOrigRect, pt.x - objDragStartX, pt.y - objDragStartY)
+                    }
+                } else if (draggingLasso) {
+                    val orig = lassoOrigBounds
+                    val pIdx = model.lassoPageIdx
+                    if (orig != null && pIdx in model.pages().indices) {
+                        val pt = toPagePoint(wx, wy, 1f, pIdx)
+                        lassoPreviewRect = computeEightHandleRect(TransformHandle.MOVE, orig, pt.x - lassoDragStartX, pt.y - lassoDragStartY)
+                    }
+                }
+                onActivePageChanged?.invoke(currentPageIndex())
+                onViewportChanged?.invoke()
+                invalidate()
+            }
+            postOnAnimation(this)
+        }
+    }
 
     private val handler = Handler(Looper.getMainLooper())
     private val shapeHoldRunnable = Runnable { trySnapShapeLive() }
@@ -170,6 +225,19 @@ class InkView(context: Context) : View(context) {
     private var lastMotionY = 0f
 
     private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+            if (zoomLocked) return false
+            if (lastTouchPointerCount <= 1) {
+                if (model.selectedObjectId != null || model.selectionBounds() != null) {
+                    return false
+                }
+                oneFingerQuickScaling = true
+                cancelFingerLongPress()
+                viewport.resetPan()
+            }
+            return true
+        }
+
         override fun onScale(detector: ScaleGestureDetector): Boolean {
             if (zoomLocked) return false
             viewport.zoomAround(detector.scaleFactor, detector.focusX, detector.focusY)
@@ -177,6 +245,11 @@ class InkView(context: Context) : View(context) {
             onViewportChanged?.invoke()
             invalidate()
             return true
+        }
+
+        override fun onScaleEnd(detector: ScaleGestureDetector) {
+            oneFingerQuickScaling = false
+            viewport.resetPan()
         }
     })
 
@@ -482,8 +555,13 @@ class InkView(context: Context) : View(context) {
 
         trackMultiFingerTap(event)
 
+        lastTouchPointerCount = event.pointerCount
+        val hasActiveSelection = model.selectedObjectId != null || model.selectionBounds() != null
+        scaleDetector.isQuickScaleEnabled = !hasActiveSelection && !zoomLocked
+
         // Simultaneous 2-finger zoom + pan
         if (event.pointerCount >= 2) {
+            oneFingerQuickScaling = false
             cancelFingerLongPress()
             cancelStroke()
             resetObjDrag()
@@ -498,6 +576,7 @@ class InkView(context: Context) : View(context) {
         }
 
         if (event.actionMasked == MotionEvent.ACTION_UP && multiTapMaxPointers >= 2) {
+            oneFingerQuickScaling = false
             cancelFingerLongPress()
             val dt = SystemClock.uptimeMillis() - multiTapStartMs
             val pointers = multiTapMaxPointers
@@ -514,15 +593,14 @@ class InkView(context: Context) : View(context) {
             return true
         }
 
-        scaleDetector.onTouchEvent(event)
+        // Disable one-finger double-tap quick-scale when an object or Lasso selection is active
+        if (!hasActiveSelection) {
+            scaleDetector.onTouchEvent(event)
+        } else {
+            oneFingerQuickScaling = false
+        }
 
         if (readingMode) {
-            if (event.pointerCount >= 2) {
-                scaleDetector.onTouchEvent(event)
-                if (viewport.handlePan(event) { onActivePageChanged?.invoke(currentPageIndex()); onViewportChanged?.invoke() }) invalidate()
-                return true
-            }
-            scaleDetector.onTouchEvent(event)
             handleHandSingleFinger(event)
             return true
         }
@@ -531,6 +609,14 @@ class InkView(context: Context) : View(context) {
             (router.stylusSeen && router.settings.fingerPanWhenStylus)
 
         if (wantsHand) {
+            if (oneFingerQuickScaling || scaleDetector.isInProgress) {
+                cancelFingerLongPress()
+                viewport.resetPan()
+                if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                    oneFingerQuickScaling = false
+                }
+                return true
+            }
             if (handleSelectedObjectTouch(event.actionMasked, event.x, event.y, deselectOnOutsideDown = false)) {
                 cancelFingerLongPress(); return true
             }
@@ -577,7 +663,15 @@ class InkView(context: Context) : View(context) {
     }
 
     private fun handleHandSingleFinger(event: MotionEvent) {
-        if (event.pointerCount != 1 || scaleDetector.isInProgress) {
+        if (oneFingerQuickScaling || scaleDetector.isInProgress) {
+            cancelFingerLongPress()
+            viewport.resetPan()
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                oneFingerQuickScaling = false
+            }
+            return
+        }
+        if (event.pointerCount != 1) {
             cancelFingerLongPress()
         }
         when (event.actionMasked) {
@@ -607,8 +701,10 @@ class InkView(context: Context) : View(context) {
                     return
                 }
                 if (!handMoved && SystemClock.uptimeMillis() - handDownMs < 400L) {
+                    val hadSelectionBeforeTap = model.selectedObjectId != null || model.selectionBounds() != null
                     val handledTap = tryTapSelectOrReveal(event.x, event.y)
-                    if (!handledTap && appSettings.doubleTapZoom) {
+                    val hasSelectionAfterTap = model.selectedObjectId != null || model.selectionBounds() != null
+                    if (!handledTap && !hadSelectionBeforeTap && !hasSelectionAfterTap && appSettings.doubleTapZoom) {
                         val now = SystemClock.uptimeMillis()
                         if (now - lastSingleTapMs < 300L && hypot(event.x - lastSingleTapX, event.y - lastSingleTapY) < UiUtils.dpF(context, 36f)) {
                             lastSingleTapMs = 0L
@@ -1037,6 +1133,8 @@ class InkView(context: Context) : View(context) {
                     objPreviewRect = RectF(r)
                     objPreviewRotationDeg = if (hit == TransformHandle.ROTATE) obj.rotation else null
                     objDragStartX = pt.x; objDragStartY = pt.y
+                    dragScreenX = sx; dragScreenY = sy
+                    if (hit == TransformHandle.MOVE) startEdgeAutoPan()
                     if (hit == TransformHandle.ROTATE) {
                         objRotateStartTouchAngle = Math.toDegrees(atan2((pt.y - r.centerY()).toDouble(), (pt.x - r.centerX()).toDouble())).toFloat()
                     }
@@ -1047,6 +1145,7 @@ class InkView(context: Context) : View(context) {
             }
 
             MotionEvent.ACTION_MOVE -> if (objHandle != TransformHandle.NONE) {
+                dragScreenX = sx; dragScreenY = sy
                 when (objHandle) {
                     TransformHandle.ROTATE -> {
                         val curAngle = Math.toDegrees(atan2((pt.y - objOrigRect.centerY()).toDouble(), (pt.x - objOrigRect.centerX()).toDouble())).toFloat()
@@ -1131,10 +1230,23 @@ class InkView(context: Context) : View(context) {
         return false
     }
 
+    private fun startEdgeAutoPan() {
+        if (!edgeAutoPanRunning) {
+            edgeAutoPanRunning = true
+            postOnAnimation(edgeAutoPanRunnable)
+        }
+    }
+
+    private fun stopEdgeAutoPan() {
+        edgeAutoPanRunning = false
+        removeCallbacks(edgeAutoPanRunnable)
+    }
+
     private fun resetObjDrag() {
         objHandle = TransformHandle.NONE
         objPreviewRect = null
         objPreviewRotationDeg = null
+        if (lassoHandle != TransformHandle.MOVE) stopEdgeAutoPan()
     }
 
     private fun resetLassoTransform() {
@@ -1142,6 +1254,7 @@ class InkView(context: Context) : View(context) {
         lassoOrigBounds = null
         lassoPreviewRect = null
         lassoPreviewRotationDeg = 0f
+        if (objHandle != TransformHandle.MOVE) stopEdgeAutoPan()
     }
 
     /** Handles moving, rotating, 4-corner aspect-locked scaling, and 4-side stretching for Lasso selections (both stylus & finger). */
@@ -1162,6 +1275,8 @@ class InkView(context: Context) : View(context) {
                     lassoPreviewRect = RectF(bounds)
                     lassoPreviewRotationDeg = 0f
                     lassoDragStartX = pt.x; lassoDragStartY = pt.y
+                    dragScreenX = sx; dragScreenY = sy
+                    if (hit == TransformHandle.MOVE) startEdgeAutoPan()
                     if (hit == TransformHandle.ROTATE) {
                         lassoRotateStartTouchAngle = Math.toDegrees(atan2((pt.y - bounds.centerY()).toDouble(), (pt.x - bounds.centerX()).toDouble())).toFloat()
                     }
@@ -1171,6 +1286,7 @@ class InkView(context: Context) : View(context) {
                 return false
             }
             MotionEvent.ACTION_MOVE -> if (lassoHandle != TransformHandle.NONE) {
+                dragScreenX = sx; dragScreenY = sy
                 val orig = lassoOrigBounds ?: return false
                 if (lassoHandle == TransformHandle.ROTATE) {
                     val curAngle = Math.toDegrees(atan2((pt.y - orig.centerY()).toDouble(), (pt.x - orig.centerX()).toDouble())).toFloat()

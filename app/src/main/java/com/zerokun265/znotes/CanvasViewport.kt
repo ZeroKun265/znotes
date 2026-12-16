@@ -124,6 +124,10 @@ class CanvasViewport {
         zoom = newZoom
     }
 
+    fun resetPan() {
+        isPanning = false
+    }
+
     fun handlePan(event: MotionEvent, onViewportChanged: () -> Unit): Boolean {
         val fx = focus(event, true)
         val fy = focus(event, false)
