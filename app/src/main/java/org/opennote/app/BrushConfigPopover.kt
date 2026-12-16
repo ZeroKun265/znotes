@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
-import android.view.View
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -17,15 +16,15 @@ import com.google.android.material.R as MaterialR
 import org.opennote.core.EditorToolSlot
 import org.opennote.core.StrokeStyle
 import org.opennote.core.TapeDrawMode
+import org.opennote.core.TapePattern
 import org.opennote.core.ToolPreset
 import kotlin.math.roundToInt
 
 /**
  * Per-tool Material 3 configuration sheet for an individual [ToolPreset].
- * Supports custom tool icon colors, duplicating/deleting multiple instances
- * of the same tool, round vs flat caps for highlighter & tape, explicit
- * Show All / Hide All Study Tape buttons, laser tail/no-tail & fade duration,
- * and lasso content filters.
+ * Uses global shared palettes (via `Switch Palette...`) for ALL color-bearing
+ * tools (including Laser & Study Tape), configurable pencil noise feathering,
+ * Study Tape patterns & Show/Hide All, round/flat caps, and lasso filters.
  */
 object BrushConfigPopover {
 
@@ -45,9 +44,11 @@ object BrushConfigPopover {
     fun show(
         context: Context,
         initialPreset: ToolPreset,
+        activePaletteName: String,
         canDeletePreset: Boolean,
         hasClipboard: Boolean,
         onPresetChanged: (ToolPreset) -> Unit,
+        onOpenPalettePicker: (ToolPreset) -> Unit,
         onDuplicatePreset: (ToolPreset) -> Unit,
         onDeletePreset: (ToolPreset) -> Unit,
         onShowAllTape: () -> Unit,
@@ -68,7 +69,6 @@ object BrushConfigPopover {
             setPadding(p, p, p, UiUtils.dp(context, 24))
         }
 
-        // Header with title + Duplicate / Delete tool instance buttons
         val headerRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -106,15 +106,34 @@ object BrushConfigPopover {
         }
         col.addView(headerRow)
 
-        // Custom Tool Icon Color row (to distinguish multiple instances of the same tool!)
         col.addView(sectionLabel(context, "Toolbar Icon Color (distinguish multiple tools)"))
         col.addView(iconColorSwatchRow(context, preset.iconColor) { chosen ->
             emit(preset.copy(iconColor = chosen))
         })
 
+        // Global palette button for every color-bearing tool (Pens, Highlighter, Tape, Laser)
+        val usesColorPalette = preset.slot in setOf(
+            EditorToolSlot.FOUNTAIN, EditorToolSlot.BALLPOINT, EditorToolSlot.PENCIL,
+            EditorToolSlot.HIGHLIGHTER, EditorToolSlot.TAPE, EditorToolSlot.LASER
+        )
+        if (usesColorPalette) {
+            col.addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
+                text = "Active Global Palette: $activePaletteName (Change...)"
+                textSize = 12f
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = UiUtils.dp(context, 8)
+                }
+                setOnClickListener {
+                    sheet.dismiss()
+                    onOpenPalettePicker(preset)
+                }
+            })
+        }
+
         when (preset.slot) {
             EditorToolSlot.FOUNTAIN, EditorToolSlot.BALLPOINT, EditorToolSlot.PENCIL, EditorToolSlot.HIGHLIGHTER -> {
                 val isHl = preset.slot == EditorToolSlot.HIGHLIGHTER
+                val isPencil = preset.slot == EditorToolSlot.PENCIL
                 val maxW = if (isHl) 64 else 32
                 val minW = if (isHl) 8 else 1
                 val curW = preset.width.roundToInt().coerceIn(minW, maxW)
@@ -128,6 +147,14 @@ object BrushConfigPopover {
                     emit(preset.copy(opacity = (10 + v) / 100f))
                     "${10 + v}%"
                 })
+
+                if (isPencil) {
+                    val curFeather = (preset.feather * 100f).roundToInt().coerceIn(0, 100)
+                    col.addView(sliderRow(context, "Noise Feathering / Splotch Grain", "$curFeather%", 100, curFeather) { v ->
+                        emit(preset.copy(feather = v / 100f))
+                        "$v%"
+                    })
+                }
 
                 if (isHl) {
                     col.addView(switchRow(context, "Round Ends (Off = Flat)", preset.roundCap) {
@@ -167,6 +194,13 @@ object BrushConfigPopover {
                 col.addView(switchRow(context, "Round Ends (Off = Flat)", preset.roundCap) {
                     emit(preset.copy(roundCap = it))
                 })
+                col.addView(sectionLabel(context, "Tape Pattern (colored by toolbar palette)"))
+                col.addView(chipChoiceRow(
+                    context = context,
+                    items = TapePattern.entries.map { it to it.label },
+                    selected = preset.tapePattern
+                ) { pat -> emit(preset.copy(tapePattern = pat)) })
+
                 col.addView(sectionLabel(context, "Tape Drawing Mode"))
                 col.addView(chipChoiceRow(
                     context = context,
@@ -178,21 +212,6 @@ object BrushConfigPopover {
                     selected = preset.tapeDrawMode
                 ) { m -> emit(preset.copy(tapeDrawMode = m)) })
 
-                col.addView(sectionLabel(context, "Tape Color (Tap any strip to toggle)"))
-                val tapeColors = listOf(
-                    Color.parseColor("#FFF59E0B"),
-                    Color.parseColor("#FF10B981"),
-                    Color.parseColor("#FF3B82F6"),
-                    Color.parseColor("#FFEC4899"),
-                    Color.parseColor("#FF8B5CF6"),
-                    Color.parseColor("#FF64748B"),
-                    Color.parseColor("#FFEF4444")
-                )
-                col.addView(swatchRow(context, tapeColors, preset.color) { c ->
-                    emit(preset.copy(color = c))
-                })
-
-                // Explicit Show All & Hide All buttons that overwrite any manual per-strip reveals!
                 val visRow = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
                     setPadding(0, UiUtils.dp(context, 8), 0, UiUtils.dp(context, 4))
@@ -240,7 +259,7 @@ object BrushConfigPopover {
             }
 
             EditorToolSlot.LASER -> {
-                col.addView(sectionLabel(context, "Laser Mode"))
+                col.addView(sectionLabel(context, "Laser Mode (beam color comes from toolbar palette)"))
                 col.addView(chipChoiceRow(
                     context = context,
                     items = listOf(true to "Tail (Persist while held)", false to "No Tail (Dot)"),
@@ -253,18 +272,6 @@ object BrushConfigPopover {
                     "${3 + v}pt"
                 })
 
-                col.addView(sectionLabel(context, "Laser Beam Color"))
-                val laserColors = listOf(
-                    Color.parseColor("#FFEF4444"),
-                    Color.parseColor("#FF06B6D4"),
-                    Color.parseColor("#FF22C55E"),
-                    Color.parseColor("#FFF59E0B"),
-                    Color.parseColor("#FFEC4899"),
-                    Color.parseColor("#FFA855F7")
-                )
-                col.addView(swatchRow(context, laserColors, preset.color) { c ->
-                    emit(preset.copy(color = c))
-                })
                 val curTenths = ((preset.laserDurationMs / 100L).toInt()).coerceIn(10, 50)
                 col.addView(sliderRow(context, "Fade Duration (After Lift)", "${curTenths / 10f}s", 40, curTenths - 10) { v ->
                     val ms = (10 + v) * 100L
@@ -453,35 +460,4 @@ object BrushConfigPopover {
             setPadding(0, UiUtils.dp(context, 4), 0, UiUtils.dp(context, 4))
             setOnCheckedChangeListener { _, isChecked -> onToggle(isChecked) }
         }
-
-    private fun swatchRow(context: Context, colors: List<Int>, selected: Int, onPick: (Int) -> Unit): LinearLayout {
-        val row = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, UiUtils.dp(context, 6), 0, UiUtils.dp(context, 10))
-        }
-        var cur = selected
-        val views = mutableListOf<Pair<Int, View>>()
-        val primary = UiUtils.colorPrimary(context)
-        fun refresh() {
-            views.forEach { (c, v) ->
-                v.background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(c)
-                    setStroke(UiUtils.dp(context, if (c == cur) 3 else 1), if (c == cur) primary else Color.argb(90, 128, 128, 128))
-                }
-            }
-        }
-        val sz = UiUtils.dp(context, 32)
-        colors.forEach { c ->
-            val dot = View(context).apply {
-                layoutParams = LinearLayout.LayoutParams(sz, sz).apply { marginEnd = UiUtils.dp(context, 10) }
-                setOnClickListener { cur = c; refresh(); onPick(c) }
-            }
-            views.add(c to dot)
-            row.addView(dot)
-        }
-        refresh()
-        return row
-    }
 }

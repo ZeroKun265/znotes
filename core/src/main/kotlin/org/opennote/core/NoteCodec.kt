@@ -154,7 +154,9 @@ object NoteCodec {
         style = style.name.lowercase(),
         opacity = opacity,
         revealed = revealed,
-        roundCap = roundCap
+        roundCap = roundCap,
+        feather = feather,
+        tapePattern = tapePattern.name.lowercase()
     )
 
     private fun PageObject.toDto() = PageObjectDto(
@@ -207,7 +209,9 @@ object NoteCodec {
         style = parseEnum(style, StrokeStyle.SOLID),
         opacity = opacity.coerceIn(0.05f, 1f),
         revealed = revealed,
-        roundCap = roundCap
+        roundCap = roundCap,
+        feather = feather.coerceIn(0f, 1f),
+        tapePattern = parseEnum(tapePattern, TapePattern.STRIPED)
     )
 
     private fun PageObjectDto.toModel() = PageObject(

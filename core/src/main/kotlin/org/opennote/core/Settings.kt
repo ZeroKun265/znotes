@@ -63,15 +63,18 @@ data class ToolPreset(
     val id: String,
     val slot: EditorToolSlot,
     val iconColor: Int = 0,
+    val paletteId: String = "classic",
     val color: Int = 0xFF111827.toInt(),
     val width: Float = 4.5f,
     val opacity: Float = 1f,
     val style: StrokeStyle = StrokeStyle.SOLID,
     val straightLine: Boolean = false,
     val roundCap: Boolean = true,
+    val feather: Float = 0.5f,
     val smoothing: Int = 2,
     val highlighterMultiply: Boolean = true,
     val tapeDrawMode: TapeDrawMode = TapeDrawMode.DRAW,
+    val tapePattern: TapePattern = TapePattern.STRIPED,
     val eraserPrecision: Boolean = false,
     val eraserHighlightOnly: Boolean = false,
     val eraserTapeOnly: Boolean = false,
@@ -151,13 +154,13 @@ object DefaultPalettes {
     )
 
     fun defaultPresetFor(slot: EditorToolSlot, id: String): ToolPreset = when (slot) {
-        EditorToolSlot.FOUNTAIN -> ToolPreset(id, slot, iconColor = 0, color = 0xFF111827.toInt(), width = 4.5f)
-        EditorToolSlot.BALLPOINT -> ToolPreset(id, slot, iconColor = 0xFF2563EB.toInt(), color = 0xFF2563EB.toInt(), width = 3.5f)
-        EditorToolSlot.PENCIL -> ToolPreset(id, slot, iconColor = 0xFF475569.toInt(), color = 0xFF334155.toInt(), width = 4.5f, opacity = 0.9f)
-        EditorToolSlot.HIGHLIGHTER -> ToolPreset(id, slot, iconColor = 0xFFF59E0B.toInt(), color = 0xFFFDE047.toInt(), width = 26f, opacity = 0.45f, roundCap = true)
-        EditorToolSlot.TAPE -> ToolPreset(id, slot, iconColor = 0xFFD97706.toInt(), color = 0xFFF59E0B.toInt(), width = 40f, opacity = 1f, roundCap = false)
+        EditorToolSlot.FOUNTAIN -> ToolPreset(id, slot, iconColor = 0, paletteId = CLASSIC.id, color = 0xFF111827.toInt(), width = 4.5f)
+        EditorToolSlot.BALLPOINT -> ToolPreset(id, slot, iconColor = 0xFF2563EB.toInt(), paletteId = CLASSIC.id, color = 0xFF2563EB.toInt(), width = 3.5f)
+        EditorToolSlot.PENCIL -> ToolPreset(id, slot, iconColor = 0xFF475569.toInt(), paletteId = CLASSIC.id, color = 0xFF334155.toInt(), width = 5.5f, opacity = 0.9f, feather = 0.55f)
+        EditorToolSlot.HIGHLIGHTER -> ToolPreset(id, slot, iconColor = 0xFFF59E0B.toInt(), paletteId = PASTEL.id, color = 0xFFFDE047.toInt(), width = 26f, opacity = 0.45f, roundCap = true)
+        EditorToolSlot.TAPE -> ToolPreset(id, slot, iconColor = 0xFFD97706.toInt(), paletteId = PASTEL.id, color = 0xFFFDBA74.toInt(), width = 40f, opacity = 1f, roundCap = false, tapePattern = TapePattern.STRIPED)
         EditorToolSlot.ERASER -> ToolPreset(id, slot, width = 24f)
-        EditorToolSlot.LASER -> ToolPreset(id, slot, iconColor = 0xFFEF4444.toInt(), color = 0xFFEF4444.toInt(), width = 5f, laserDurationMs = 2200L, laserTail = true)
+        EditorToolSlot.LASER -> ToolPreset(id, slot, iconColor = 0xFFEF4444.toInt(), paletteId = CLASSIC.id, color = 0xFFDC2626.toInt(), width = 5f, laserDurationMs = 2200L, laserTail = true)
         EditorToolSlot.LASSO -> ToolPreset(id, slot)
         else -> ToolPreset(id, slot)
     }
@@ -200,10 +203,22 @@ data class AppSettings(
     val eraserHighlightOnly: Boolean = false,
     val eraserTapeOnly: Boolean = false,
     val activePaletteId: String = "classic",
+    val palettes: List<ColorPalette> = DefaultPalettes.ALL_BUILT_IN,
     val customPalettes: List<ColorPalette> = emptyList(),
     val toolbarOrder: List<EditorToolSlot> = DefaultPalettes.defaultToolbarOrder(),
     val toolPresets: List<ToolPreset> = DefaultPalettes.defaultToolPresets(),
     val activeToolPresetId: String = "preset_fountain",
     val openTabNoteIds: List<String> = emptyList(),
     val videoFavorites: List<String> = emptyList()
-)
+) {
+    /** Returns the unified global list of editable palettes (merging any legacy customPalettes). */
+    fun allGlobalPalettes(): List<ColorPalette> {
+        val base = palettes.ifEmpty { DefaultPalettes.ALL_BUILT_IN }
+        val existingIds = base.map { it.id }.toSet()
+        return base + customPalettes.filterNot { it.id in existingIds }
+    }
+
+    /** Looks up a global palette by [id], falling back to the first available palette. */
+    fun paletteById(id: String): ColorPalette =
+        allGlobalPalettes().firstOrNull { it.id == id } ?: allGlobalPalettes().first()
+}

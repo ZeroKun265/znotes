@@ -17,28 +17,38 @@ import com.google.android.material.R as MaterialR
 import org.opennote.core.AppSettings
 import org.opennote.core.ColorPalette
 import org.opennote.core.DefaultPalettes
+import org.opennote.core.ToolPreset
 import java.util.UUID
 
 /**
- * Dialog for browsing built-in ink color palettes (Classic, Morandi, Pastel, Matcha),
- * creating custom palettes, and switching the active editor palette.
+ * Global color palette manager where palettes are shared globally across all
+ * tools, while each [ToolPreset] independently chooses which global palette ID
+ * it references. Adding/editing colors in a palette updates every tool that
+ * references it.
  */
 object PaletteDialog {
 
     fun show(
         context: Context,
         settings: AppSettings,
-        onUpdateSettings: (AppSettings) -> Unit
+        activePreset: ToolPreset,
+        onSelectPaletteForTool: (paletteId: String) -> Unit,
+        onUpdateGlobalPalettes: (List<ColorPalette>) -> Unit
     ) {
-        var current = settings
+        var palettes = settings.allGlobalPalettes()
+        var currentPaletteId = activePreset.paletteId
         val listCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         lateinit var dialog: androidx.appcompat.app.AlertDialog
 
+        fun commitPalettes(next: List<ColorPalette>) {
+            palettes = next
+            onUpdateGlobalPalettes(next)
+        }
+
         fun rebuild() {
             listCol.removeAllViews()
-            val all = DefaultPalettes.ALL_BUILT_IN + current.customPalettes
-            all.forEach { pal ->
-                val active = pal.id == current.activePaletteId
+            palettes.forEach { pal ->
+                val active = pal.id == currentPaletteId
                 val card = MaterialCardView(context).apply {
                     radius = UiUtils.dpF(context, 12f)
                     strokeWidth = UiUtils.dp(context, if (active) 2 else 1)
@@ -47,8 +57,8 @@ object PaletteDialog {
                         bottomMargin = UiUtils.dp(context, 8)
                     }
                     setOnClickListener {
-                        current = current.copy(activePaletteId = pal.id)
-                        onUpdateSettings(current)
+                        currentPaletteId = pal.id
+                        onSelectPaletteForTool(pal.id)
                         dialog.dismiss()
                     }
                 }
@@ -62,21 +72,23 @@ object PaletteDialog {
                     gravity = Gravity.CENTER_VERTICAL
                 }
                 top.addView(TextView(context).apply {
-                    text = if (active) "${pal.name} (Active)" else pal.name
-                    textSize = 14f
+                    text = if (active) "${pal.name} · Active for ${activePreset.slot.label}" else pal.name
+                    textSize = 13.5f
                     setTypeface(typeface, android.graphics.Typeface.BOLD)
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 })
-                if (!pal.builtIn) {
+                if (!pal.builtIn && palettes.size > 1) {
                     top.addView(TextView(context).apply {
                         text = "Delete"
                         textSize = 12f
                         setTextColor(Color.parseColor("#FFDC2626"))
                         setOnClickListener {
-                            val nextCustom = current.customPalettes.filterNot { it.id == pal.id }
-                            val nextId = if (current.activePaletteId == pal.id) DefaultPalettes.CLASSIC.id else current.activePaletteId
-                            current = current.copy(customPalettes = nextCustom, activePaletteId = nextId)
-                            onUpdateSettings(current)
+                            val next = palettes.filterNot { it.id == pal.id }
+                            commitPalettes(next)
+                            if (currentPaletteId == pal.id) {
+                                currentPaletteId = next.first().id
+                                onSelectPaletteForTool(currentPaletteId)
+                            }
                             rebuild()
                         }
                     })
@@ -85,9 +97,10 @@ object PaletteDialog {
 
                 val dots = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
                     setPadding(0, UiUtils.dp(context, 8), 0, 0)
                 }
-                pal.colors.forEach { c ->
+                pal.colors.forEachIndexed { cIdx, c ->
                     dots.addView(View(context).apply {
                         background = GradientDrawable().apply {
                             shape = GradientDrawable.OVAL
@@ -97,8 +110,43 @@ object PaletteDialog {
                         layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 24), UiUtils.dp(context, 24)).apply {
                             marginEnd = UiUtils.dp(context, 6)
                         }
+                        setOnClickListener {
+                            ColorPickerDialog.show(context, "Edit Swatch in ${pal.name}", c) { picked ->
+                                val nextCols = pal.colors.toMutableList().also { it[cIdx] = picked }
+                                commitPalettes(palettes.map { if (it.id == pal.id) it.copy(colors = nextCols) else it })
+                                rebuild()
+                            }
+                        }
+                        setOnLongClickListener {
+                            if (pal.colors.size > 1) {
+                                val nextCols = pal.colors.toMutableList().also { it.removeAt(cIdx) }
+                                commitPalettes(palettes.map { if (it.id == pal.id) it.copy(colors = nextCols) else it })
+                                rebuild()
+                            }
+                            true
+                        }
                     })
                 }
+                dots.addView(TextView(context).apply {
+                    text = "+"
+                    textSize = 14f
+                    gravity = Gravity.CENTER
+                    setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurface, Color.BLACK))
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(UiUtils.themeColor(context, MaterialR.attr.colorSurfaceContainerHigh, Color.LTGRAY))
+                        setStroke(UiUtils.dp(context, 1), Color.argb(80, 128, 128, 128))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 24), UiUtils.dp(context, 24))
+                    setOnClickListener {
+                        ColorPickerDialog.show(context, "Add Color to ${pal.name}", activePreset.color) { picked ->
+                            if (picked !in pal.colors) {
+                                commitPalettes(palettes.map { if (it.id == pal.id) it.copy(colors = it.colors + picked) else it })
+                                rebuild()
+                            }
+                        }
+                    }
+                })
                 inner.addView(HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(dots) })
                 card.addView(inner)
                 listCol.addView(card)
@@ -110,19 +158,26 @@ object PaletteDialog {
             orientation = LinearLayout.VERTICAL
             val p = UiUtils.dp(context, 16)
             setPadding(p, UiUtils.dp(context, 8), p, UiUtils.dp(context, 4))
+            addView(TextView(context).apply {
+                text = "Tap a palette to assign it to ${activePreset.slot.label}. Tap any swatch to edit, long-press to remove."
+                textSize = 12f
+                setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurfaceVariant, Color.GRAY))
+                setPadding(0, 0, 0, UiUtils.dp(context, 8))
+            })
             addView(ScrollView(context).apply {
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiUtils.dp(context, 300))
                 addView(listCol)
             })
             addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
-                text = "+ Create Custom Palette"
+                text = "+ Create New Global Palette"
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                     topMargin = UiUtils.dp(context, 8)
                 }
                 setOnClickListener {
                     showCreatePaletteDialog(context) { created ->
-                        current = current.copy(customPalettes = current.customPalettes + created, activePaletteId = created.id)
-                        onUpdateSettings(current)
+                        commitPalettes(palettes + created)
+                        currentPaletteId = created.id
+                        onSelectPaletteForTool(created.id)
                         rebuild()
                     }
                 }
@@ -130,8 +185,12 @@ object PaletteDialog {
         }
 
         dialog = MaterialAlertDialogBuilder(context)
-            .setTitle("Color Palettes")
+            .setTitle("Global Palettes (${activePreset.slot.label})")
             .setView(root)
+            .setNeutralButton("Reset Defaults") { _, _ ->
+                val customOnly = palettes.filterNot { it.builtIn }
+                commitPalettes(DefaultPalettes.ALL_BUILT_IN + customOnly)
+            }
             .setNegativeButton("Close", null)
             .show()
     }
@@ -159,7 +218,7 @@ object PaletteDialog {
                     }
                 })
             }
-            if (colors.size < 10) {
+            if (colors.size < 14) {
                 row.addView(TextView(context).apply {
                     text = "+"; textSize = 16f; gravity = Gravity.CENTER
                     background = GradientDrawable().apply {
@@ -186,7 +245,7 @@ object PaletteDialog {
         }
 
         MaterialAlertDialogBuilder(context)
-            .setTitle("New Palette")
+            .setTitle("New Global Palette")
             .setView(body)
             .setPositiveButton("Create") { _, _ ->
                 val name = nameInput.text.toString().trim().ifEmpty { "My Palette" }

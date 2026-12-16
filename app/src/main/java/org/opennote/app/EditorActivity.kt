@@ -169,6 +169,20 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             onPresetMutated = { updated ->
                 saveMutatedPreset(updated)
             },
+            onAddColorToPalette = { paletteId, color ->
+                val all = appSettings.allGlobalPalettes()
+                val next = all.map { pal ->
+                    if (pal.id == paletteId && color !in pal.colors) pal.copy(colors = pal.colors + color) else pal
+                }
+                updateAppSettings(appSettings.copy(palettes = next, customPalettes = emptyList()), refreshToolbar = true)
+            },
+            onRemoveColorFromPalette = { paletteId, color ->
+                val all = appSettings.allGlobalPalettes()
+                val next = all.map { pal ->
+                    if (pal.id == paletteId && pal.colors.size > 1) pal.copy(colors = pal.colors.filterNot { it == color }) else pal
+                }
+                updateAppSettings(appSettings.copy(palettes = next, customPalettes = emptyList()), refreshToolbar = true)
+            },
             onAddPreset = { added ->
                 val list = appSettings.toolPresets.ifEmpty { DefaultPalettes.defaultToolPresets() } + added
                 updateAppSettings(appSettings.copy(toolPresets = list, activeToolPresetId = added.id), refreshToolbar = true)
@@ -197,7 +211,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
                 inlineTextOverlay.commitAndClose()
                 StudyToolsHelper.showLinkDialog(this, 180f, 220f, doc.pages.size.coerceAtLeast(1), null) { ink.insertObjectOnCurrentPage(it) }
             },
-            onOpenPalettes = { PaletteDialog.show(this, appSettings) { updateAppSettings(it) } },
+            onOpenPalettes = { targetPreset -> openGlobalPaletteDialog(targetPreset) },
             onCustomizeToolbar = {
                 ToolbarCustomizeDialog.show(this, appSettings.toolPresets) { updatedList ->
                     updateAppSettings(appSettings.copy(toolPresets = updatedList))
@@ -291,14 +305,31 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         return root
     }
 
+    private fun openGlobalPaletteDialog(targetPreset: ToolPreset) {
+        PaletteDialog.show(
+            context = this,
+            settings = appSettings,
+            activePreset = targetPreset,
+            onSelectPaletteForTool = { palId ->
+                saveMutatedPreset(targetPreset.copy(paletteId = palId))
+            },
+            onUpdateGlobalPalettes = { nextPalettes ->
+                updateAppSettings(appSettings.copy(palettes = nextPalettes, customPalettes = emptyList()), refreshToolbar = true)
+            }
+        )
+    }
+
     private fun openPresetPopover(preset: ToolPreset) {
         val currentList = appSettings.toolPresets.ifEmpty { DefaultPalettes.defaultToolPresets() }
+        val activePalName = appSettings.paletteById(preset.paletteId).name
         BrushConfigPopover.show(
             context = this,
             initialPreset = preset,
+            activePaletteName = activePalName,
             canDeletePreset = currentList.size > 1,
             hasClipboard = ink.hasLassoClipboard(),
             onPresetChanged = { updated -> saveMutatedPreset(updated) },
+            onOpenPalettePicker = { target -> openGlobalPaletteDialog(target) },
             onDuplicatePreset = { src ->
                 val dup = src.copy(id = "preset_${UUID.randomUUID().toString().take(8)}")
                 val list = appSettings.toolPresets.ifEmpty { DefaultPalettes.defaultToolPresets() }.toMutableList()
@@ -375,8 +406,6 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         lassoRow.addView(pillBtn("Cut") { ink.cutLassoSelection() })
         lassoRow.addView(pillBtn("Paste") { ink.pasteLassoSelection() })
         lassoRow.addView(pillBtn("Dup") { ink.duplicateLassoSelection() })
-        lassoRow.addView(pillBtn("A+") { ink.scaleLassoSelection(1.15f) })
-        lassoRow.addView(pillBtn("A-") { ink.scaleLassoSelection(0.87f) })
         lassoRow.addView(pillBtn("Color") { ColorPickerDialog.show(this, "Recolor Selection", ink.activePreset().color) { ink.recolorLassoSelection(it) } })
         lassoRow.addView(pillBtn("Delete") { ink.deleteLassoSelection() })
         lassoRow.addView(pillBtn("Done") { ink.clearLassoSelection() })

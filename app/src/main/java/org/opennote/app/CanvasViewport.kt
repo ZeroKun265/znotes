@@ -12,6 +12,7 @@ import org.opennote.core.PageObject
 import org.opennote.core.Point
 import org.opennote.core.StrokeStyle
 import org.opennote.core.TapeDrawMode
+import org.opennote.core.TapePattern
 import org.opennote.core.Tool
 import kotlin.math.abs
 import kotlin.math.cos
@@ -224,11 +225,13 @@ class CanvasViewport {
         val strokeStyle: StrokeStyle,
         val strokeOpacity: Float,
         val roundCap: Boolean,
+        val pencilFeather: Float,
         val tapeDrawMode: TapeDrawMode,
+        val tapePattern: TapePattern,
         val highlighterMultiply: Boolean,
         val lassoBoxMode: Boolean,
-        val lassoDragDx: Float,
-        val lassoDragDy: Float,
+        val lassoOrigBounds: RectF?,
+        val lassoPreviewRect: RectF?,
         val eraserCursor: Point?,
         val eraserRadiusWorld: Float,
         val objPreviewRect: RectF?,
@@ -260,11 +263,14 @@ class CanvasViewport {
         canvas.drawRect(wl, wt, wr, wb, patternPaint)
         PageRenderer.drawPattern(canvas, page.template, page.patternSpacing, page.patternColor, wl, wt, wr, wb, patternPaint, zoom)
         val visibleLayers = page.layers.filter { it.visible }.map { it.id }.toSet()
-        page.objects.filter { it.layerId in visibleLayers && it.id != p.editingObjectId }.forEach { obj ->
+        val liveLassoTransform = p.model.lassoPageIdx == 0 && p.lassoOrigBounds != null && p.lassoPreviewRect != null
+        val lassoStrokeSet = if (liveLassoTransform) p.model.selectedStrokes.toHashSet() else emptySet()
+        val lassoObjIds = if (liveLassoTransform) p.model.selectedObjects.map { it.id }.toHashSet() else emptySet()
+        page.objects.filter { it.layerId in visibleLayers && it.id != p.editingObjectId && it.id !in lassoObjIds }.forEach { obj ->
             val adjusted = applySelectedObjectPreview(obj, 0, p)
             PageRenderer.drawObject(canvas, adjusted, { k -> p.model.assetBitmap(k) }, strokePaint, bitmapPaint, p.model.doc.smartDarkInversion)
         }
-        page.strokes.filter { it.layerId in visibleLayers }.forEach {
+        page.strokes.filter { it.layerId in visibleLayers && it !in lassoStrokeSet }.forEach {
             PageRenderer.drawStroke(
                 canvas, it, strokePaint, p.model.doc.smartDarkInversion,
                 allTapeRevealed = p.model.doc.allTapeRevealed,
@@ -288,9 +294,20 @@ class CanvasViewport {
             canvas.save()
             canvas.translate(r.left, r.top)
             canvas.drawRect(6f, 8f, page.width + 6f, page.height + 8f, shadowPaint)
-            val displayPage = if (p.model.selectedObjectPageIdx == i && p.objPreviewRect != null) {
-                page.copy(objects = page.objects.map { applySelectedObjectPreview(it, i, p) })
-            } else page
+            val liveLassoTransform = p.model.lassoPageIdx == i && p.lassoOrigBounds != null && p.lassoPreviewRect != null
+            val displayPage = when {
+                liveLassoTransform -> {
+                    val sSet = p.model.selectedStrokes.toHashSet()
+                    val oIds = p.model.selectedObjects.map { it.id }.toHashSet()
+                    page.copy(
+                        strokes = page.strokes.filterNot { it in sSet },
+                        objects = page.objects.filterNot { it.id in oIds }
+                    )
+                }
+                p.model.selectedObjectPageIdx == i && p.objPreviewRect != null ->
+                    page.copy(objects = page.objects.map { applySelectedObjectPreview(it, i, p) })
+                else -> page
+            }
 
             PageRenderer.drawPage(
                 canvas, displayPage, p.model.assetBitmap(page.backgroundAsset),
@@ -315,11 +332,34 @@ class CanvasViewport {
 
     private fun drawPageOverlays(canvas: Canvas, pageIdx: Int, p: DrawParams) {
         if (p.model.lassoPageIdx == pageIdx) {
-            drawLassoSelection(canvas, p.model.selectionBounds(), p.lassoDragDx, p.lassoDragDy)
+            val orig = p.lassoOrigBounds
+            val prev = p.lassoPreviewRect
+            if (orig != null && prev != null) {
+                // Live transformed preview of Lasso-selected strokes & objects during drag/resize/stretch!
+                canvas.save()
+                canvas.translate(prev.left, prev.top)
+                canvas.scale(prev.width() / orig.width().coerceAtLeast(1f), prev.height() / orig.height().coerceAtLeast(1f))
+                canvas.translate(-orig.left, -orig.top)
+                p.model.selectedObjects.forEach { obj ->
+                    PageRenderer.drawObject(canvas, obj, { k -> p.model.assetBitmap(k) }, strokePaint, bitmapPaint, p.model.doc.smartDarkInversion)
+                }
+                p.model.selectedStrokes.forEach { s ->
+                    PageRenderer.drawStroke(
+                        canvas, s, strokePaint, p.model.doc.smartDarkInversion,
+                        allTapeRevealed = p.model.doc.allTapeRevealed,
+                        highlighterMultiply = p.highlighterMultiply
+                    )
+                }
+                canvas.restore()
+                drawEightHandleFrame(canvas, prev, dashed = true)
+            } else {
+                p.model.selectionBounds()?.let { drawEightHandleFrame(canvas, it, dashed = true) }
+            }
         }
         if (p.model.selectedObjectPageIdx == pageIdx && p.model.selectedObjectId != p.editingObjectId) {
             p.model.selectedObject()?.let { obj ->
-                drawSelectedObjectFrame(canvas, applySelectedObjectPreview(obj, pageIdx, p))
+                val adjusted = applySelectedObjectPreview(obj, pageIdx, p)
+                drawEightHandleFrame(canvas, RectF(adjusted.x, adjusted.y, adjusted.x + adjusted.width, adjusted.y + adjusted.height), dashed = false)
             }
         }
         if (p.activePageIdx == pageIdx) {
@@ -330,13 +370,13 @@ class CanvasViewport {
         }
     }
 
-    /** Draws selection rectangle + 4 aspect-locked corner circles + 4 side stretch pills. */
-    private fun drawSelectedObjectFrame(canvas: Canvas, obj: PageObject) {
-        val rect = RectF(obj.x, obj.y, obj.x + obj.width, obj.y + obj.height)
+    /** Unified 8-handle selection frame used for BOTH objects (images/text/stickers/sticky notes) AND Lasso selections! */
+    private fun drawEightHandleFrame(canvas: Canvas, rect: RectF, dashed: Boolean) {
+        val framePaint = if (dashed) lassoPaint else objSelPaint
+        framePaint.strokeWidth = (2.4f / zoom).coerceIn(1.4f, 6f)
+        canvas.drawRect(rect, framePaint)
         objSelPaint.strokeWidth = (2.4f / zoom).coerceIn(1.4f, 6f)
-        canvas.drawRect(rect, objSelPaint)
 
-        // 4 circular corner handles (aspect-ratio locked)
         val cornerR = (10f / zoom).coerceIn(5.5f, 22f)
         val corners = listOf(
             rect.left to rect.top,
@@ -349,10 +389,8 @@ class CanvasViewport {
             canvas.drawCircle(cx, cy, cornerR, objSelPaint)
         }
 
-        // 4 pill side handles (independent horizontal / vertical stretch)
         val pillLong = (16f / zoom).coerceIn(9f, 34f)
         val pillShort = (6.5f / zoom).coerceIn(3.5f, 14f)
-        val rad = pillShort
         val sideRects = listOf(
             RectF(rect.centerX() - pillLong, rect.top - pillShort, rect.centerX() + pillLong, rect.top + pillShort),
             RectF(rect.centerX() - pillLong, rect.bottom - pillShort, rect.centerX() + pillLong, rect.bottom + pillShort),
@@ -360,16 +398,9 @@ class CanvasViewport {
             RectF(rect.right - pillShort, rect.centerY() - pillLong, rect.right + pillShort, rect.centerY() + pillLong)
         )
         for (sr in sideRects) {
-            canvas.drawRoundRect(sr, rad, rad, objHandleFill)
-            canvas.drawRoundRect(sr, rad, rad, objSelPaint)
+            canvas.drawRoundRect(sr, pillShort, pillShort, objHandleFill)
+            canvas.drawRoundRect(sr, pillShort, pillShort, objSelPaint)
         }
-    }
-
-    private fun drawLassoSelection(canvas: Canvas, bounds: RectF?, dx: Float, dy: Float) {
-        if (bounds == null) return
-        val shifted = RectF(bounds.left + dx, bounds.top + dy, bounds.right + dx, bounds.bottom + dy)
-        lassoPaint.strokeWidth = (2.5f / zoom).coerceIn(1.5f, 8f)
-        canvas.drawRoundRect(shifted, 10f, 10f, lassoPaint)
     }
 
     private fun drawPreview(canvas: Canvas, p: DrawParams) {
@@ -384,7 +415,7 @@ class CanvasViewport {
         when (p.activeTool) {
             EditorTool.FOUNTAIN -> PageRenderer.drawPoints(canvas, p.current, p.penColor, p.penWidth, Tool.PEN, strokePaint, p.strokeStyle, p.strokeOpacity)
             EditorTool.BALLPOINT -> PageRenderer.drawPoints(canvas, p.current, p.penColor, p.penWidth, Tool.BALLPOINT, strokePaint, p.strokeStyle, p.strokeOpacity)
-            EditorTool.PENCIL -> PageRenderer.drawPoints(canvas, p.current, p.penColor, p.penWidth, Tool.PENCIL, strokePaint, p.strokeStyle, p.strokeOpacity)
+            EditorTool.PENCIL -> PageRenderer.drawPoints(canvas, p.current, p.penColor, p.penWidth, Tool.PENCIL, strokePaint, p.strokeStyle, p.strokeOpacity, feather = p.pencilFeather)
             EditorTool.HIGHLIGHTER -> PageRenderer.drawPoints(
                 canvas, p.current, p.penColor, p.penWidth, Tool.HIGHLIGHTER, strokePaint,
                 p.strokeStyle, p.strokeOpacity, roundCap = p.roundCap, highlighterMultiply = p.highlighterMultiply
@@ -398,10 +429,10 @@ class CanvasViewport {
                     val h = abs(bottom - top).coerceAtLeast(22f)
                     PageRenderer.drawPoints(
                         canvas, listOf(Point(left, midY), Point(right.coerceAtLeast(left + 8f), midY)),
-                        p.penColor, h, Tool.TAPE, strokePaint, roundCap = p.roundCap
+                        p.penColor, h, Tool.TAPE, strokePaint, roundCap = p.roundCap, tapePattern = p.tapePattern
                     )
                 } else {
-                    PageRenderer.drawPoints(canvas, p.current, p.penColor, p.penWidth, Tool.TAPE, strokePaint, roundCap = p.roundCap)
+                    PageRenderer.drawPoints(canvas, p.current, p.penColor, p.penWidth, Tool.TAPE, strokePaint, roundCap = p.roundCap, tapePattern = p.tapePattern)
                 }
             }
             EditorTool.LASER -> Unit

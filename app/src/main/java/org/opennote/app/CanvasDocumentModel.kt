@@ -15,10 +15,12 @@ import org.opennote.core.Stroke
 import org.opennote.core.StrokeSmoother
 import org.opennote.core.StrokeStyle
 import org.opennote.core.TapeDrawMode
+import org.opennote.core.TapePattern
 import org.opennote.core.Tool
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.sqrt
 
 /**
  * In-memory document state, unified per-page undo/redo (covering strokes,
@@ -117,7 +119,9 @@ class CanvasDocumentModel {
         opacity: Float,
         roundCap: Boolean,
         smoothingLevel: Int,
-        tapeDrawMode: TapeDrawMode = TapeDrawMode.DRAW
+        feather: Float = 0.5f,
+        tapeDrawMode: TapeDrawMode = TapeDrawMode.DRAW,
+        tapePattern: TapePattern = TapePattern.STRIPED
     ): Boolean {
         val page = currentPages.getOrNull(pageIdx) ?: return false
         if (isActiveLayerLocked(pageIdx)) return false
@@ -128,7 +132,7 @@ class CanvasDocumentModel {
         val updatedPage = when (tool) {
             EditorTool.FOUNTAIN -> page.add(Stroke(smoothed, penColor, width, Tool.PEN, layerId, strokeStyle, opacity, roundCap = true))
             EditorTool.BALLPOINT -> page.add(Stroke(smoothed, penColor, width, Tool.BALLPOINT, layerId, strokeStyle, opacity, roundCap = true))
-            EditorTool.PENCIL -> page.add(Stroke(smoothed, penColor, width, Tool.PENCIL, layerId, strokeStyle, opacity, roundCap = true))
+            EditorTool.PENCIL -> page.add(Stroke(smoothed, penColor, width, Tool.PENCIL, layerId, strokeStyle, opacity, roundCap = true, feather = feather))
             EditorTool.HIGHLIGHTER -> page.add(Stroke(smoothed, penColor, width, Tool.HIGHLIGHTER, layerId, strokeStyle, opacity, roundCap = roundCap))
             EditorTool.TAPE -> {
                 val stroke = if (tapeDrawMode == TapeDrawMode.RECTANGLE && points.size >= 2) {
@@ -146,10 +150,11 @@ class CanvasDocumentModel {
                         style = StrokeStyle.SOLID,
                         opacity = 1f,
                         revealed = false,
-                        roundCap = roundCap
+                        roundCap = roundCap,
+                        tapePattern = tapePattern
                     )
                 } else {
-                    Stroke(smoothed, penColor, width, Tool.TAPE, layerId, StrokeStyle.SOLID, 1f, revealed = false, roundCap = roundCap)
+                    Stroke(smoothed, penColor, width, Tool.TAPE, layerId, StrokeStyle.SOLID, 1f, revealed = false, roundCap = roundCap, tapePattern = tapePattern)
                 }
                 page.add(stroke)
             }
@@ -450,6 +455,56 @@ class CanvasDocumentModel {
         currentPages[idx] = updated
         selectedStrokes = newSelectedStrokes
         selectedObjects = newSelectedObjects
+        recordHistory(idx, before, PageSnapshot(updated.strokes, updated.objects))
+        return true
+    }
+
+    /**
+     * Maps all Lasso-selected strokes and objects linearly from [origBounds]
+     * into [targetBounds], supporting both aspect-locked corner resizing and
+     * independent horizontal/vertical side stretching.
+     */
+    fun transformSelection(origBounds: RectF, targetBounds: RectF): Boolean {
+        val idx = lassoPageIdx
+        val page = currentPages.getOrNull(idx) ?: return false
+        if (selectedStrokes.isEmpty() && selectedObjects.isEmpty()) return false
+        val ow = origBounds.width().coerceAtLeast(1f)
+        val oh = origBounds.height().coerceAtLeast(1f)
+        val sx = targetBounds.width().coerceAtLeast(16f) / ow
+        val sy = targetBounds.height().coerceAtLeast(16f) / oh
+        val wScale = sqrt((sx * sy).toDouble()).toFloat()
+
+        val before = PageSnapshot(page.strokes, page.objects)
+        val strokeSet = selectedStrokes.toHashSet()
+        val objIds = selectedObjects.map { it.id }.toHashSet()
+
+        val nextStrokes = selectedStrokes.map { s ->
+            s.copy(
+                points = s.points.map { p ->
+                    val nx = targetBounds.left + (p.x - origBounds.left) * sx
+                    val ny = targetBounds.top + (p.y - origBounds.top) * sy
+                    Point(nx, ny, p.pressure)
+                },
+                width = (s.width * wScale).coerceIn(1f, 96f)
+            )
+        }
+        val nextObjects = selectedObjects.map { o ->
+            val nx = targetBounds.left + (o.x - origBounds.left) * sx
+            val ny = targetBounds.top + (o.y - origBounds.top) * sy
+            o.copy(
+                x = nx,
+                y = ny,
+                width = (o.width * sx).coerceAtLeast(36f),
+                height = (o.height * sy).coerceAtLeast(28f)
+            )
+        }
+        val updated = page.copy(
+            strokes = page.strokes.filterNot { it in strokeSet } + nextStrokes,
+            objects = page.objects.filterNot { it.id in objIds } + nextObjects
+        )
+        currentPages[idx] = updated
+        selectedStrokes = nextStrokes
+        selectedObjects = nextObjects
         recordHistory(idx, before, PageSnapshot(updated.strokes, updated.objects))
         return true
     }

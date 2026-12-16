@@ -13,6 +13,17 @@ enum class Tool { PEN, BALLPOINT, PENCIL, HIGHLIGHTER, TAPE, ERASER, LASER }
 @Serializable
 enum class StrokeStyle { SOLID, DASHED, DOTTED, WAVY, ZIGZAG, DOUBLE }
 
+/** Visual pattern for Study Tape strips, tinted by the selected palette color. */
+@Serializable
+enum class TapePattern(val label: String) {
+    SOLID("Solid"),
+    STRIPED("Stripes"),
+    DOTS("Dots"),
+    GRID("Grid"),
+    CHECKER("Checker"),
+    WAVY("Waves")
+}
+
 /** Page background pattern templates. */
 @Serializable
 enum class PageTemplate { PLAIN, DOTS, GRID, RULE, CORNELL_RULE, CORNELL_GRID, STAFF, WEEKLY }

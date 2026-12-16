@@ -24,23 +24,28 @@ import org.opennote.core.PageTemplate
 import org.opennote.core.Point
 import org.opennote.core.Stroke
 import org.opennote.core.StrokeStyle
+import org.opennote.core.TapePattern
 import org.opennote.core.Tool
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
  * Renders writable cover pages, regular pages, infinite whiteboards, all 8
- * template patterns, procedural graphite pencil texture, rich brush styles,
- * round/flat caps for highlighter & study tape, uniform glowing laser beams,
- * layers, sticky notes, hyperlinks, and rich text objects.
+ * template patterns, noise-feathered splotchy graphite pencil stamps, rich
+ * brush styles, palette-colored patterned study tape (round/flat caps),
+ * uniform glowing laser beams, layers, sticky notes, hyperlinks, and rich text.
  */
 object PageRenderer {
 
-    private val pencilShaderCache = object : LruCache<Int, BitmapShader>(24) {}
+    private val pencilStampCache = object : LruCache<Long, Array<Bitmap>>(32) {}
+    private val tapeShaderCache = object : LruCache<Long, BitmapShader>(48) {}
     private val multiplyXfermode = PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)
+    private val stampPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
     fun drawPage(
         canvas: Canvas,
@@ -93,7 +98,6 @@ object PageRenderer {
         }
     }
 
-    /** Renders a writable notebook cover page (spine, subtle binding groove, and label plate). */
     private fun drawCoverBackdrop(canvas: Canvas, page: Page, paint: Paint) {
         val mainColor = runCatching { ColorHex.parse(page.coverStyle.colorHex) }.getOrDefault(page.paperColor)
         val accentColor = runCatching { ColorHex.parse(page.coverStyle.accentHex) }.getOrDefault(darkenColor(mainColor, 0.72f))
@@ -103,18 +107,15 @@ object PageRenderer {
         paint.color = mainColor
         canvas.drawRect(0f, 0f, page.width, page.height, paint)
 
-        // Binding spine strip on the left
         val spineW = (page.width * 0.085f).coerceIn(50f, 110f)
         paint.color = accentColor
         canvas.drawRect(0f, 0f, spineW, page.height, paint)
 
-        // Subtle binding crease shadow
         paint.color = Color.argb(45, 0, 0, 0)
         canvas.drawRect(spineW, 0f, spineW + 6f, page.height, paint)
         paint.color = Color.argb(45, 255, 255, 255)
         canvas.drawRect(spineW + 6f, 0f, spineW + 10f, page.height, paint)
 
-        // Decorative title label frame (users can write or place text right inside it!)
         val plateL = spineW + (page.width - spineW) * 0.14f
         val plateR = page.width - (page.width - spineW) * 0.14f
         val plateT = page.height * 0.22f
@@ -271,15 +272,15 @@ object PageRenderer {
                 canvas.drawRoundRect(rect, 14f, 14f, paint)
                 val headerColor = darkenColor(bg, 0.88f)
                 paint.color = headerColor
-                canvas.drawRoundRect(RectF(rect.left, rect.top, rect.right, rect.top + 28f), 14f, 14f, paint)
-                canvas.drawRect(rect.left, rect.top + 14f, rect.right, rect.top + 28f, paint)
+                canvas.drawRoundRect(RectF(rect.left, rect.top, rect.right, rect.top + 26f), 14f, 14f, paint)
+                canvas.drawRect(rect.left, rect.top + 13f, rect.right, rect.top + 26f, paint)
                 paint.style = Paint.Style.STROKE; paint.strokeWidth = 1.6f; paint.color = darkenColor(bg, 0.72f)
                 canvas.drawRoundRect(rect, 14f, 14f, paint)
-                val tp = makeTextPaint(obj.color, obj.fontSize.coerceAtLeast(18f), obj.bold, obj.italic, obj.underline, obj.strikethrough)
+                val tp = makeTextPaint(obj.color, obj.fontSize.coerceAtLeast(14f), obj.bold, obj.italic, obj.underline, obj.strikethrough)
                 val layout = StaticLayout.Builder.obtain(obj.text, 0, obj.text.length, tp, (obj.width - 28f).toInt().coerceAtLeast(40)).build()
                 canvas.save()
-                canvas.clipRect(RectF(rect.left + 10f, rect.top + 32f, rect.right - 10f, rect.bottom - 10f))
-                canvas.translate(rect.left + 14f, rect.top + 36f)
+                canvas.clipRect(RectF(rect.left + 10f, rect.top + 30f, rect.right - 10f, rect.bottom - 10f))
+                canvas.translate(rect.left + 14f, rect.top + 34f)
                 layout.draw(canvas)
                 canvas.restore()
             }
@@ -346,6 +347,8 @@ object PageRenderer {
             opacity = stroke.opacity,
             revealed = stroke.revealed || allTapeRevealed,
             roundCap = stroke.roundCap,
+            feather = stroke.feather,
+            tapePattern = stroke.tapePattern,
             highlighterMultiply = highlighterMultiply
         )
     }
@@ -361,6 +364,8 @@ object PageRenderer {
         opacity: Float = 1f,
         revealed: Boolean = false,
         roundCap: Boolean = true,
+        feather: Float = 0.5f,
+        tapePattern: TapePattern = TapePattern.STRIPED,
         highlighterMultiply: Boolean = false
     ) {
         if (points.isEmpty()) return
@@ -369,7 +374,7 @@ object PageRenderer {
         paint.xfermode = null
 
         if (tool == Tool.TAPE) {
-            drawTapeStroke(canvas, points, color, width, revealed, roundCap, paint)
+            drawTapeStroke(canvas, points, color, width, revealed, roundCap, tapePattern, paint)
             return
         }
 
@@ -377,6 +382,12 @@ object PageRenderer {
         val isHighlighter = tool == Tool.HIGHLIGHTER
         val isPencil = tool == Tool.PENCIL
         val isLaser = tool == Tool.LASER
+
+        // Feathered splotchy graphite pencil rendering (organic broken edges, no clean border!)
+        if (isPencil && style == StrokeStyle.SOLID) {
+            drawFeatheredPencil(canvas, points, color, width, clampedOp, feather.coerceIn(0f, 1f))
+            return
+        }
 
         paint.style = Paint.Style.STROKE
         paint.strokeCap = when {
@@ -396,9 +407,6 @@ object PageRenderer {
 
         if (isHighlighter && highlighterMultiply) {
             paint.xfermode = multiplyXfermode
-        }
-        if (isPencil) {
-            paint.shader = getPencilShader(effectiveColor)
         }
 
         when (style) {
@@ -434,23 +442,9 @@ object PageRenderer {
             return
         }
 
-        if (isHighlighter || tool == Tool.BALLPOINT || isLaser || style != StrokeStyle.SOLID || points.size == 2) {
+        if (isHighlighter || tool == Tool.BALLPOINT || isLaser || isPencil || style != StrokeStyle.SOLID || points.size == 2) {
             val path = buildSmoothPath(points)
             paint.strokeWidth = if (isLaser) width * 1.4f else width
-            canvas.drawPath(path, paint)
-            clearPaintEffects(paint)
-            return
-        }
-
-        if (isPencil) {
-            val path = buildSmoothPath(points)
-            val avgPressure = points.map { it.pressure }.average().toFloat().coerceIn(0.2f, 1f)
-            paint.strokeWidth = width * (0.68f + avgPressure * 0.52f)
-            canvas.drawPath(path, paint)
-            val coreColor = Color.argb((baseAlpha * 0.55f).toInt().coerceIn(15, 190), Color.red(color), Color.green(color), Color.blue(color))
-            paint.color = coreColor
-            paint.shader = getPencilShader(coreColor)
-            paint.strokeWidth = (paint.strokeWidth * 0.58f).coerceAtLeast(1.2f)
             canvas.drawPath(path, paint)
             clearPaintEffects(paint)
             return
@@ -479,9 +473,126 @@ object PageRenderer {
     }
 
     /**
+     * Stamps deterministic procedural graphite splotch dabs along the stroke
+     * with configurable [feather] (`0f..1f`) so edges organically break into
+     * papery pencil speckles and splotches instead of a clean vector border.
+     */
+    private fun drawFeatheredPencil(
+        canvas: Canvas,
+        points: List<Point>,
+        color: Int,
+        width: Float,
+        opacity: Float,
+        feather: Float
+    ) {
+        val alpha = (210f * opacity).toInt().coerceIn(28, 235)
+        val stamps = getPencilStamps(Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color)), feather)
+        val step = (width * (0.34f - feather * 0.08f)).coerceIn(1.8f, 12f)
+        val dest = RectF()
+        var stampIdx = ((points[0].x.toInt() * 31) xor (points[0].y.toInt() * 17)) and 0x7fffffff
+
+        fun drawDab(x: Float, y: Float, pressure: Float, seed: Int) {
+            val diam = width * (0.78f + pressure * 0.55f) * (1.15f + feather * 0.95f)
+            val half = diam * 0.5f
+            val jitterAmp = width * feather * 0.24f
+            val jx = (hash1d(seed * 3 + 1) - 0.5f) * 2f * jitterAmp
+            val jy = (hash1d(seed * 3 + 2) - 0.5f) * 2f * jitterAmp
+            dest.set(x + jx - half, y + jy - half, x + jx + half, y + jy + half)
+            canvas.drawBitmap(stamps[seed and 3], null, dest, stampPaint)
+        }
+
+        if (points.size == 1) {
+            drawDab(points[0].x, points[0].y, points[0].pressure, stampIdx)
+            return
+        }
+
+        var carry = 0f
+        drawDab(points[0].x, points[0].y, points[0].pressure, stampIdx++)
+        for (i in 1 until points.size) {
+            val a = points[i - 1]
+            val b = points[i]
+            val dx = b.x - a.x
+            val dy = b.y - a.y
+            val dist = hypot(dx, dy)
+            if (dist < 0.25f) continue
+            var pos = step - carry
+            while (pos <= dist) {
+                val t = pos / dist
+                drawDab(a.x + dx * t, a.y + dy * t, a.pressure + (b.pressure - a.pressure) * t, stampIdx++)
+                pos += step
+            }
+            carry = dist - (pos - step)
+        }
+    }
+
+    /** Generates 4 distinct 48x48 organic graphite splotch variants with feathered noisy edges. */
+    private fun getPencilStamps(argbColor: Int, feather: Float): Array<Bitmap> {
+        val fBucket = (feather * 10f).roundToInt().coerceIn(0, 10)
+        val key = (argbColor.toLong() shl 8) or fBucket.toLong()
+        pencilStampCache.get(key)?.let { return it }
+
+        val f = fBucket / 10f
+        val size = 48
+        val half = (size - 1) * 0.5f
+        val r = Color.red(argbColor)
+        val g = Color.green(argbColor)
+        val b = Color.blue(argbColor)
+        val baseA = Color.alpha(argbColor)
+
+        val variants = Array(4) { v ->
+            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val pixels = IntArray(size * size)
+            val ox = v * 97
+            val oy = v * 53
+            val coreR = (0.76f - f * 0.48f).coerceIn(0.24f, 0.80f)
+            for (y in 0 until size) {
+                for (x in 0 until size) {
+                    val nx = (x - half) / half
+                    val ny = (y - half) / half
+                    val d = hypot(nx, ny)
+                    if (d >= 1f) {
+                        pixels[y * size + x] = 0
+                        continue
+                    }
+                    // Multi-scale organic blotch + paper-tooth noise
+                    val fine = hash2d(x + ox, y + oy)
+                    val med = hash2d((x + ox) / 2, (y + oy) / 2)
+                    val coarse = hash2d((x + ox) / 4, (y + oy) / 4)
+                    val grain = fine * 0.48f + med * 0.34f + coarse * 0.18f
+
+                    // Distort radial silhouette organically so border is splotchy, never a clean circle
+                    val warpedD = d + (coarse - 0.5f) * (0.18f + f * 0.36f)
+                    if (warpedD >= 1f) {
+                        pixels[y * size + x] = 0
+                        continue
+                    }
+                    val radialMask = if (warpedD <= coreR) {
+                        1f
+                    } else {
+                        ((1f - warpedD) / (1f - coreR).coerceAtLeast(0.08f)).coerceIn(0f, 1f)
+                    }
+
+                    // Splotchy threshold: outer region breaks into isolated graphite marks & specks
+                    val threshold = 1f - radialMask * (0.90f - f * 0.18f)
+                    val a = if (grain < threshold) {
+                        0
+                    } else {
+                        val intensity = ((grain - threshold) / (1f - threshold).coerceAtLeast(0.08f)).coerceIn(0f, 1f)
+                        (baseA * radialMask * (0.35f + 0.65f * intensity)).toInt().coerceIn(0, baseA)
+                    }
+                    pixels[y * size + x] = if (a > 0) Color.argb(a, r, g, b) else 0
+                }
+            }
+            bmp.setPixels(pixels, 0, size, 0, 0, size, size)
+            bmp
+        }
+        pencilStampCache.put(key, variants)
+        return variants
+    }
+
+    /**
      * Draws one or more laser strokes as UNIFORM continuous smooth paths with
-     * glowing neon bloom (no dotted segments!). All strokes fade smoothly
-     * together according to [life] (1.0 while held down -> 0.0 after lift).
+     * glowing neon bloom (no dotted segments!).
      */
     fun drawLaserStrokes(
         canvas: Canvas,
@@ -510,29 +621,24 @@ object PageRenderer {
                 if (pts.size >= 2) buildSmoothPath(pts) else null
             }
             if (paths.isNotEmpty()) {
-                // Pass 1: Wide outer bloom halo
                 paint.color = Color.argb((44 * ease).toInt().coerceIn(0, 255), r, g, b)
                 paint.strokeWidth = w * 4.2f
                 paths.forEach { canvas.drawPath(it, paint) }
 
-                // Pass 2: Mid neon bloom
                 paint.color = Color.argb((105 * ease).toInt().coerceIn(0, 255), r, g, b)
                 paint.strokeWidth = w * 2.4f
                 paths.forEach { canvas.drawPath(it, paint) }
 
-                // Pass 3: Solid uniform neon beam
                 paint.color = Color.argb((225 * life).toInt().coerceIn(0, 255), r, g, b)
                 paint.strokeWidth = w * 1.35f
                 paths.forEach { canvas.drawPath(it, paint) }
 
-                // Pass 4: Uniform white-hot inner laser core
                 paint.color = Color.argb((245 * life).toInt().coerceIn(0, 255), 255, 255, 255)
                 paint.strokeWidth = w * 0.55f
                 paths.forEach { canvas.drawPath(it, paint) }
             }
         }
 
-        // Glowing tip orb at the newest laser point
         val tip = strokes.lastOrNull()?.lastOrNull() ?: return
         paint.style = Paint.Style.FILL
         paint.color = Color.argb((68 * ease).toInt().coerceIn(0, 255), r, g, b)
@@ -550,6 +656,7 @@ object PageRenderer {
         width: Float,
         revealed: Boolean,
         roundCap: Boolean,
+        tapePattern: TapePattern,
         paint: Paint
     ) {
         val path = buildSmoothPath(points)
@@ -570,18 +677,83 @@ object PageRenderer {
             return
         }
 
-        // Solid opaque masking tape body
-        paint.color = Color.argb(246, Color.red(color), Color.green(color), Color.blue(color))
+        paint.color = Color.argb(248, Color.red(color), Color.green(color), Color.blue(color))
+        paint.shader = getTapeShader(color, tapePattern)
         paint.strokeWidth = tapeW
         canvas.drawPath(path, paint)
-
-        // Subtle contrasting dashed center stripe so tape reads clearly as study cover
-        val lum = (Color.red(color) * 299 + Color.green(color) * 587 + Color.blue(color) * 114) / 1000
-        paint.color = if (lum > 140) Color.argb(65, 0, 0, 0) else Color.argb(75, 255, 255, 255)
-        paint.strokeWidth = (tapeW * 0.14f).coerceIn(2f, 6f)
-        paint.pathEffect = DashPathEffect(floatArrayOf(14f, 12f), 0f)
-        canvas.drawPath(path, paint)
         clearPaintEffects(paint)
+    }
+
+    /** Generates a tileable 64x64 Study Tape pattern tinted directly from the chosen palette color. */
+    private fun getTapeShader(color: Int, pattern: TapePattern): BitmapShader {
+        val key = (color.toLong() shl 8) or pattern.ordinal.toLong()
+        tapeShaderCache.get(key)?.let { return it }
+
+        val size = 64
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val base = Color.argb(248, Color.red(color), Color.green(color), Color.blue(color))
+        c.drawColor(base)
+
+        val lum = (Color.red(color) * 299 + Color.green(color) * 587 + Color.blue(color) * 114) / 1000
+        val motifColor = if (lum > 155) {
+            darkenColor(base, 0.78f)
+        } else {
+            Color.argb(248, (Color.red(color) + 68).coerceAtMost(255), (Color.green(color) + 68).coerceAtMost(255), (Color.blue(color) + 68).coerceAtMost(255))
+        }
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = motifColor }
+
+        when (pattern) {
+            TapePattern.SOLID -> Unit
+            TapePattern.STRIPED -> {
+                p.style = Paint.Style.STROKE; p.strokeWidth = 10f
+                for (offset in -size..size * 2 step 22) {
+                    c.drawLine(offset.toFloat(), 0f, (offset + size).toFloat(), size.toFloat(), p)
+                }
+            }
+            TapePattern.DOTS -> {
+                p.style = Paint.Style.FILL
+                for (row in 0 until 4) {
+                    for (col in 0 until 4) {
+                        val cx = col * 16f + if (row % 2 == 1) 8f else 0f
+                        val cy = row * 16f + 8f
+                        c.drawCircle(cx, cy, 4.2f, p)
+                    }
+                }
+            }
+            TapePattern.GRID -> {
+                p.style = Paint.Style.STROKE; p.strokeWidth = 2.6f
+                for (k in 0 until size step 16) {
+                    c.drawLine(k.toFloat(), 0f, k.toFloat(), size.toFloat(), p)
+                    c.drawLine(0f, k.toFloat(), size.toFloat(), k.toFloat(), p)
+                }
+            }
+            TapePattern.CHECKER -> {
+                p.style = Paint.Style.FILL
+                val cell = 16f
+                for (row in 0 until 4) {
+                    for (col in 0 until 4) {
+                        if ((row + col) % 2 == 0) {
+                            c.drawRect(col * cell, row * cell, (col + 1) * cell, (row + 1) * cell, p)
+                        }
+                    }
+                }
+            }
+            TapePattern.WAVY -> {
+                p.style = Paint.Style.STROKE; p.strokeWidth = 4f
+                for (baseY in listOf(16f, 48f)) {
+                    val wave = Path()
+                    for (x in 0..size step 2) {
+                        val y = baseY + sin(x / size.toFloat() * 2.0 * PI).toFloat() * 7f
+                        if (x == 0) wave.moveTo(x.toFloat(), y) else wave.lineTo(x.toFloat(), y)
+                    }
+                    c.drawPath(wave, p)
+                }
+            }
+        }
+        return BitmapShader(bmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).also {
+            tapeShaderCache.put(key, it)
+        }
     }
 
     private fun buildSmoothPath(points: List<Point>): Path = Path().apply {
@@ -653,32 +825,11 @@ object PageRenderer {
         return p1 to p2
     }
 
-    private fun getPencilShader(argbColor: Int): BitmapShader {
-        pencilShaderCache.get(argbColor)?.let { return it }
-        val size = 64
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val r = Color.red(argbColor)
-        val g = Color.green(argbColor)
-        val b = Color.blue(argbColor)
-        val baseA = Color.alpha(argbColor)
-        val pixels = IntArray(size * size)
-        for (y in 0 until size) {
-            for (x in 0 until size) {
-                val h1 = hash2d(x, y)
-                val h2 = hash2d(x / 2, y / 2)
-                val tooth = (h1 * 0.62f + h2 * 0.38f)
-                val grainAlpha = when {
-                    tooth < 0.24f -> (baseA * 0.14f).toInt()
-                    tooth < 0.45f -> (baseA * 0.52f).toInt()
-                    else -> (baseA * (0.72f + (tooth - 0.45f) * 0.5f)).toInt().coerceAtMost(baseA)
-                }
-                pixels[y * size + x] = Color.argb(grainAlpha.coerceIn(0, 255), r, g, b)
-            }
-        }
-        bmp.setPixels(pixels, 0, size, 0, 0, size, size)
-        return BitmapShader(bmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).also {
-            pencilShaderCache.put(argbColor, it)
-        }
+    private fun hash1d(seed: Int): Float {
+        var n = seed * 374761393 + 668265263
+        n = (n xor (n ushr 13)) * 1274126177
+        n = n xor (n ushr 16)
+        return ((n and 0x7fffffff) % 10000) / 10000f
     }
 
     private fun hash2d(x: Int, y: Int): Float {

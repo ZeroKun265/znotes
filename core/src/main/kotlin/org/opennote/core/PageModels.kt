@@ -14,7 +14,9 @@ data class Stroke(
     val style: StrokeStyle = StrokeStyle.SOLID,
     val opacity: Float = 1f,
     val revealed: Boolean = false,
-    val roundCap: Boolean = true
+    val roundCap: Boolean = true,
+    val feather: Float = 0.5f,
+    val tapePattern: TapePattern = TapePattern.STRIPED
 )
 
 @Serializable

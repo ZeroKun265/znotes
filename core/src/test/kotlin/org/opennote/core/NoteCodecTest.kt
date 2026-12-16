@@ -153,8 +153,8 @@ class NoteCodecTest {
             id = "lk1", kind = PageItemKind.LINK, x = 90f, y = 300f, width = 240f, height = 64f,
             text = "See page 2", linkPageIndex = 1
         )
-        val wavy = Stroke(listOf(Point(0f, 0f), Point(50f, 50f)), 0xFF2563EB.toInt(), 5f, Tool.PEN, style = StrokeStyle.WAVY, opacity = 0.65f)
-        val tape = Stroke(listOf(Point(10f, 10f), Point(200f, 10f)), 0xFFF59E0B.toInt(), 40f, Tool.TAPE, revealed = true, roundCap = false)
+        val wavy = Stroke(listOf(Point(0f, 0f), Point(50f, 50f)), 0xFF2563EB.toInt(), 5f, Tool.PENCIL, style = StrokeStyle.WAVY, opacity = 0.65f, feather = 0.8f)
+        val tape = Stroke(listOf(Point(10f, 10f), Point(200f, 10f)), 0xFFF59E0B.toInt(), 40f, Tool.TAPE, revealed = true, roundCap = false, tapePattern = TapePattern.CHECKER)
         val cover = Page.coverPage(TemplateSpec(), CoverStyle.SAGE).add(wavy)
         val doc = NotebookDoc(
             cover = CoverStyle.SAGE,
@@ -173,9 +173,11 @@ class NoteCodecTest {
         val p = back.pages[1]
         assertEquals(StrokeStyle.WAVY, p.strokes[0].style)
         assertEquals(0.65f, p.strokes[0].opacity, 0.01f)
+        assertEquals(0.8f, p.strokes[0].feather, 0.01f)
         assertEquals(Tool.TAPE, p.strokes[1].tool)
         assertTrue(p.strokes[1].revealed)
         assertEquals(false, p.strokes[1].roundCap)
+        assertEquals(TapePattern.CHECKER, p.strokes[1].tapePattern)
         assertEquals(PageItemKind.TEXT, p.objects[0].kind)
         assertTrue(p.objects[0].bold && p.objects[0].italic && p.objects[0].underline)
         assertEquals(PageItemKind.STICKY_NOTE, p.objects[1].kind)

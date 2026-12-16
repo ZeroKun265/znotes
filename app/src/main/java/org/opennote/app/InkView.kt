@@ -96,16 +96,18 @@ class InkView(context: Context) : View(context) {
     private var rulerStartAngle = 0f
     private var rulerStartTouchAngle = 0f
 
-    // Lasso drag state
-    private var draggingLasso = false
+    // Unified 8-handle transform enum (used for BOTH objects AND Lasso selections!)
+    private enum class TransformHandle { NONE, MOVE, TL, TR, BL, BR, TOP, BOTTOM, LEFT, RIGHT }
+
+    // Lasso 8-handle transform state
+    private var lassoHandle = TransformHandle.NONE
+    private var lassoOrigBounds: RectF? = null
+    private var lassoPreviewRect: RectF? = null
     private var lassoDragStartX = 0f
     private var lassoDragStartY = 0f
-    private var lassoDragDx = 0f
-    private var lassoDragDy = 0f
 
     // 8-handle object move / aspect-locked corner resize / side stretch state
-    private enum class ObjHandle { NONE, MOVE, TL, TR, BL, BR, TOP, BOTTOM, LEFT, RIGHT }
-    private var objHandle = ObjHandle.NONE
+    private var objHandle = TransformHandle.NONE
     private var objOrigRect = RectF()
     private var objPreviewRect: RectF? = null
     private var objDragStartX = 0f
@@ -255,7 +257,7 @@ class InkView(context: Context) : View(context) {
     }
     fun clearLassoSelection() {
         model.clearSelection()
-        lassoDragDx = 0f; lassoDragDy = 0f; draggingLasso = false
+        resetLassoTransform()
         onLassoStateChanged?.invoke(false)
         invalidate()
     }
@@ -566,7 +568,7 @@ class InkView(context: Context) : View(context) {
         val action = event.actionMasked
 
         if (handleSelectedObjectTouch(action, rawSx, rawSy)) return
-        if (effTool == EditorTool.LASSO && handleLassoDragIfInside(action, rawSx, rawSy)) return
+        if (effTool == EditorTool.LASSO && handleLassoTransformTouch(action, rawSx, rawSy)) return
 
         when (action) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> if (pIdx == event.actionIndex || action == MotionEvent.ACTION_DOWN) {
@@ -724,6 +726,62 @@ class InkView(context: Context) : View(context) {
         invalidate()
     }
 
+    private fun hitTestEightHandle(r: RectF, pt: Point): TransformHandle {
+        val tol = (26f / viewport.zoom).coerceIn(14f, 50f)
+        return when {
+            hypot(pt.x - r.left, pt.y - r.top) <= tol -> TransformHandle.TL
+            hypot(pt.x - r.right, pt.y - r.top) <= tol -> TransformHandle.TR
+            hypot(pt.x - r.left, pt.y - r.bottom) <= tol -> TransformHandle.BL
+            hypot(pt.x - r.right, pt.y - r.bottom) <= tol -> TransformHandle.BR
+            hypot(pt.x - r.centerX(), pt.y - r.top) <= tol -> TransformHandle.TOP
+            hypot(pt.x - r.centerX(), pt.y - r.bottom) <= tol -> TransformHandle.BOTTOM
+            hypot(pt.x - r.left, pt.y - r.centerY()) <= tol -> TransformHandle.LEFT
+            hypot(pt.x - r.right, pt.y - r.centerY()) <= tol -> TransformHandle.RIGHT
+            pt.x in (r.left - 8f)..(r.right + 8f) && pt.y in (r.top - 8f)..(r.bottom + 8f) -> TransformHandle.MOVE
+            else -> TransformHandle.NONE
+        }
+    }
+
+    private fun computeEightHandleRect(handle: TransformHandle, o: RectF, dx: Float, dy: Float): RectF {
+        val aspect = (o.width() / o.height().coerceAtLeast(1f)).coerceIn(0.1f, 10f)
+        val minW = 48f; val minH = 36f
+        return when (handle) {
+            TransformHandle.MOVE -> RectF(o.left + dx, o.top + dy, o.right + dx, o.bottom + dy)
+            TransformHandle.BR -> {
+                val rawW = (o.width() + dx).coerceAtLeast(minW)
+                val rawH = (o.height() + dy).coerceAtLeast(minH)
+                val scale = maxOf(rawW / o.width(), rawH / o.height()).coerceAtLeast(maxOf(minW / o.width(), minH / o.height()))
+                RectF(o.left, o.top, o.left + o.width() * scale, o.top + o.height() * scale)
+            }
+            TransformHandle.TL -> {
+                val rawW = (o.width() - dx).coerceAtLeast(minW)
+                val rawH = (o.height() - dy).coerceAtLeast(minH)
+                val scale = maxOf(rawW / o.width(), rawH / o.height()).coerceAtLeast(maxOf(minW / o.width(), minH / o.height()))
+                val nw = o.width() * scale; val nh = o.height() * scale
+                RectF(o.right - nw, o.bottom - nh, o.right, o.bottom)
+            }
+            TransformHandle.TR -> {
+                val rawW = (o.width() + dx).coerceAtLeast(minW)
+                val rawH = (o.height() - dy).coerceAtLeast(minH)
+                val scale = maxOf(rawW / o.width(), rawH / o.height()).coerceAtLeast(maxOf(minW / o.width(), minH / o.height()))
+                val nw = o.width() * scale; val nh = nw / aspect
+                RectF(o.left, o.bottom - nh, o.left + nw, o.bottom)
+            }
+            TransformHandle.BL -> {
+                val rawW = (o.width() - dx).coerceAtLeast(minW)
+                val rawH = (o.height() + dy).coerceAtLeast(minH)
+                val scale = maxOf(rawW / o.width(), rawH / o.height()).coerceAtLeast(maxOf(minW / o.width(), minH / o.height()))
+                val nw = o.width() * scale; val nh = nw / aspect
+                RectF(o.right - nw, o.top, o.right, o.top + nh)
+            }
+            TransformHandle.LEFT -> RectF((o.left + dx).coerceAtMost(o.right - minW), o.top, o.right, o.bottom)
+            TransformHandle.RIGHT -> RectF(o.left, o.top, (o.right + dx).coerceAtLeast(o.left + minW), o.bottom)
+            TransformHandle.TOP -> RectF(o.left, (o.top + dy).coerceAtMost(o.bottom - minH), o.right, o.bottom)
+            TransformHandle.BOTTOM -> RectF(o.left, o.top, o.right, (o.bottom + dy).coerceAtLeast(o.top + minH))
+            TransformHandle.NONE -> RectF(o)
+        }
+    }
+
     /**
      * Handles moving OR resizing any selected object via all 8 handles:
      * - 4 corners (`TL`, `TR`, `BL`, `BR`): maintains aspect ratio while anchoring opposite corner.
@@ -739,21 +797,9 @@ class InkView(context: Context) : View(context) {
 
         when (action) {
             MotionEvent.ACTION_DOWN -> {
-                val tol = (26f / viewport.zoom).coerceIn(14f, 50f)
                 val r = RectF(obj.x, obj.y, obj.x + obj.width, obj.y + obj.height)
-                val hit = when {
-                    hypot(pt.x - r.left, pt.y - r.top) <= tol -> ObjHandle.TL
-                    hypot(pt.x - r.right, pt.y - r.top) <= tol -> ObjHandle.TR
-                    hypot(pt.x - r.left, pt.y - r.bottom) <= tol -> ObjHandle.BL
-                    hypot(pt.x - r.right, pt.y - r.bottom) <= tol -> ObjHandle.BR
-                    hypot(pt.x - r.centerX(), pt.y - r.top) <= tol -> ObjHandle.TOP
-                    hypot(pt.x - r.centerX(), pt.y - r.bottom) <= tol -> ObjHandle.BOTTOM
-                    hypot(pt.x - r.left, pt.y - r.centerY()) <= tol -> ObjHandle.LEFT
-                    hypot(pt.x - r.right, pt.y - r.centerY()) <= tol -> ObjHandle.RIGHT
-                    pt.x in (r.left - 8f)..(r.right + 8f) && pt.y in (r.top - 8f)..(r.bottom + 8f) -> ObjHandle.MOVE
-                    else -> ObjHandle.NONE
-                }
-                if (hit != ObjHandle.NONE) {
+                val hit = hitTestEightHandle(r, pt)
+                if (hit != TransformHandle.NONE) {
                     objHandle = hit
                     objOrigRect.set(r)
                     objPreviewRect = RectF(r)
@@ -764,56 +810,13 @@ class InkView(context: Context) : View(context) {
                 return false
             }
 
-            MotionEvent.ACTION_MOVE -> if (objHandle != ObjHandle.NONE) {
-                val dx = pt.x - objDragStartX
-                val dy = pt.y - objDragStartY
-                val o = objOrigRect
-                val aspect = (o.width() / o.height().coerceAtLeast(1f)).coerceIn(0.1f, 10f)
-                val minW = 48f; val minH = 36f
-
-                val next = when (objHandle) {
-                    ObjHandle.MOVE -> RectF(o.left + dx, o.top + dy, o.right + dx, o.bottom + dy)
-                    // 4 corners: proportional aspect-locked scaling anchored on opposite corner
-                    ObjHandle.BR -> {
-                        val rawW = (o.width() + dx).coerceAtLeast(minW)
-                        val rawH = (o.height() + dy).coerceAtLeast(minH)
-                        val scale = maxOf(rawW / o.width(), rawH / o.height()).coerceAtLeast(maxOf(minW / o.width(), minH / o.height()))
-                        RectF(o.left, o.top, o.left + o.width() * scale, o.top + o.height() * scale)
-                    }
-                    ObjHandle.TL -> {
-                        val rawW = (o.width() - dx).coerceAtLeast(minW)
-                        val rawH = (o.height() - dy).coerceAtLeast(minH)
-                        val scale = maxOf(rawW / o.width(), rawH / o.height()).coerceAtLeast(maxOf(minW / o.width(), minH / o.height()))
-                        val nw = o.width() * scale; val nh = o.height() * scale
-                        RectF(o.right - nw, o.bottom - nh, o.right, o.bottom)
-                    }
-                    ObjHandle.TR -> {
-                        val rawW = (o.width() + dx).coerceAtLeast(minW)
-                        val rawH = (o.height() - dy).coerceAtLeast(minH)
-                        val scale = maxOf(rawW / o.width(), rawH / o.height()).coerceAtLeast(maxOf(minW / o.width(), minH / o.height()))
-                        val nw = o.width() * scale; val nh = nw / aspect
-                        RectF(o.left, o.bottom - nh, o.left + nw, o.bottom)
-                    }
-                    ObjHandle.BL -> {
-                        val rawW = (o.width() - dx).coerceAtLeast(minW)
-                        val rawH = (o.height() + dy).coerceAtLeast(minH)
-                        val scale = maxOf(rawW / o.width(), rawH / o.height()).coerceAtLeast(maxOf(minW / o.width(), minH / o.height()))
-                        val nw = o.width() * scale; val nh = nw / aspect
-                        RectF(o.right - nw, o.top, o.right, o.top + nh)
-                    }
-                    // 4 sides: independent single-axis stretching
-                    ObjHandle.LEFT -> RectF((o.left + dx).coerceAtMost(o.right - minW), o.top, o.right, o.bottom)
-                    ObjHandle.RIGHT -> RectF(o.left, o.top, (o.right + dx).coerceAtLeast(o.left + minW), o.bottom)
-                    ObjHandle.TOP -> RectF(o.left, (o.top + dy).coerceAtMost(o.bottom - minH), o.right, o.bottom)
-                    ObjHandle.BOTTOM -> RectF(o.left, o.top, o.right, (o.bottom + dy).coerceAtLeast(o.top + minH))
-                    ObjHandle.NONE -> RectF(o)
-                }
-                objPreviewRect = next
+            MotionEvent.ACTION_MOVE -> if (objHandle != TransformHandle.NONE) {
+                objPreviewRect = computeEightHandleRect(objHandle, objOrigRect, pt.x - objDragStartX, pt.y - objDragStartY)
                 invalidate()
                 return true
             }
 
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (objHandle != ObjHandle.NONE) {
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (objHandle != TransformHandle.NONE) {
                 val mode = objHandle
                 val finalRect = objPreviewRect
                 val moved = finalRect != null && (
@@ -826,7 +829,7 @@ class InkView(context: Context) : View(context) {
                 if (moved && finalRect != null) {
                     model.transformSelectedObject(finalRect.left, finalRect.top, finalRect.width(), finalRect.height())
                     onHistoryChanged?.invoke(); onDocChanged?.invoke()
-                } else if (mode == ObjHandle.MOVE) {
+                } else if (mode == TransformHandle.MOVE) {
                     when (obj.kind) {
                         PageItemKind.LINK -> onOpenLink?.invoke(obj)
                         PageItemKind.TEXT, PageItemKind.STICKY_NOTE -> onRequestInlineText?.invoke(pageIdx, obj.x, obj.y, obj)
@@ -841,8 +844,66 @@ class InkView(context: Context) : View(context) {
     }
 
     private fun resetObjDrag() {
-        objHandle = ObjHandle.NONE
+        objHandle = TransformHandle.NONE
         objPreviewRect = null
+    }
+
+    private fun resetLassoTransform() {
+        lassoHandle = TransformHandle.NONE
+        lassoOrigBounds = null
+        lassoPreviewRect = null
+    }
+
+    /** Handles moving, 4-corner aspect-locked scaling, and 4-side stretching for Lasso selections. */
+    private fun handleLassoTransformTouch(action: Int, sx: Float, sy: Float): Boolean {
+        val bounds = lassoOrigBounds ?: model.selectionBounds() ?: return false
+        val pageIdx = model.lassoPageIdx
+        if (pageIdx !in model.pages().indices) return false
+        val wx = (sx - viewport.panX) / viewport.zoom
+        val wy = (sy - viewport.panY) / viewport.zoom
+        val pt = toPagePoint(wx, wy, 1f, pageIdx)
+
+        when (action) {
+            MotionEvent.ACTION_DOWN -> {
+                val hit = hitTestEightHandle(bounds, pt)
+                if (hit != TransformHandle.NONE) {
+                    lassoHandle = hit
+                    lassoOrigBounds = RectF(bounds)
+                    lassoPreviewRect = RectF(bounds)
+                    lassoDragStartX = pt.x; lassoDragStartY = pt.y
+                    return true
+                }
+            }
+            MotionEvent.ACTION_MOVE -> if (lassoHandle != TransformHandle.NONE) {
+                val orig = lassoOrigBounds ?: return false
+                lassoPreviewRect = computeEightHandleRect(lassoHandle, orig, pt.x - lassoDragStartX, pt.y - lassoDragStartY)
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (lassoHandle != TransformHandle.NONE) {
+                val orig = lassoOrigBounds
+                val finalRect = lassoPreviewRect
+                val mode = lassoHandle
+                resetLassoTransform()
+                if (orig != null && finalRect != null) {
+                    val changed = abs(finalRect.left - orig.left) > 2f ||
+                        abs(finalRect.top - orig.top) > 2f ||
+                        abs(finalRect.width() - orig.width()) > 2f ||
+                        abs(finalRect.height() - orig.height()) > 2f
+                    if (changed) {
+                        if (mode == TransformHandle.MOVE) {
+                            model.moveSelection(finalRect.left - orig.left, finalRect.top - orig.top)
+                        } else {
+                            model.transformSelection(orig, finalRect)
+                        }
+                        onHistoryChanged?.invoke(); onDocChanged?.invoke()
+                    }
+                }
+                invalidate()
+                return true
+            }
+        }
+        return false
     }
 
     private fun tryTapSelectOrReveal(sx: Float, sy: Float): Boolean {
@@ -864,35 +925,6 @@ class InkView(context: Context) : View(context) {
             return true
         }
         clearObjectSelection()
-        return false
-    }
-
-    private fun handleLassoDragIfInside(action: Int, sx: Float, sy: Float): Boolean {
-        val bounds = model.selectionBounds() ?: return false
-        val pageIdx = model.lassoPageIdx
-        if (pageIdx !in model.pages().indices) return false
-        val wx = (sx - viewport.panX) / viewport.zoom
-        val wy = (sy - viewport.panY) / viewport.zoom
-        val pt = toPagePoint(wx, wy, 1f, pageIdx)
-
-        when (action) {
-            MotionEvent.ACTION_DOWN -> if (bounds.contains(pt.x, pt.y)) {
-                draggingLasso = true; lassoDragStartX = pt.x; lassoDragStartY = pt.y
-                lassoDragDx = 0f; lassoDragDy = 0f; return true
-            }
-            MotionEvent.ACTION_MOVE -> if (draggingLasso) {
-                lassoDragDx = pt.x - lassoDragStartX; lassoDragDy = pt.y - lassoDragStartY
-                invalidate(); return true
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (draggingLasso) {
-                draggingLasso = false
-                if (abs(lassoDragDx) > 2f || abs(lassoDragDy) > 2f) {
-                    model.moveSelection(lassoDragDx, lassoDragDy)
-                    onHistoryChanged?.invoke(); onDocChanged?.invoke()
-                }
-                lassoDragDx = 0f; lassoDragDy = 0f; invalidate(); return true
-            }
-        }
         return false
     }
 
@@ -956,7 +988,9 @@ class InkView(context: Context) : View(context) {
                     opacity = if (tool == EditorTool.TAPE) 1f else currentPreset.opacity,
                     roundCap = currentPreset.roundCap,
                     smoothingLevel = if (currentPreset.straightLine || shapeSnapped || tool == EditorTool.TAPE) 0 else currentPreset.smoothing,
-                    tapeDrawMode = currentPreset.tapeDrawMode
+                    feather = currentPreset.feather,
+                    tapeDrawMode = currentPreset.tapeDrawMode,
+                    tapePattern = currentPreset.tapePattern
                 )
                 if (committed) {
                     onHistoryChanged?.invoke()
@@ -1010,7 +1044,7 @@ class InkView(context: Context) : View(context) {
             laserPenDown -> 1f
             else -> (1f - (now - laserLiftMs).coerceAtLeast(0L) / dur).coerceIn(0f, 1f)
         }
-        if (!laserPenDown && laserLife <= 0.01f && laserStrokes.isNotEmpty()) {
+        if (!laserPenDown && laserLife <= 0.01f) {
             laserStrokes.clear()
         }
 
@@ -1035,11 +1069,13 @@ class InkView(context: Context) : View(context) {
                 strokeStyle = currentPreset.style,
                 strokeOpacity = currentPreset.opacity,
                 roundCap = currentPreset.roundCap,
+                pencilFeather = currentPreset.feather,
                 tapeDrawMode = currentPreset.tapeDrawMode,
+                tapePattern = currentPreset.tapePattern,
                 highlighterMultiply = currentPreset.highlighterMultiply,
                 lassoBoxMode = currentPreset.lassoBoxMode,
-                lassoDragDx = lassoDragDx,
-                lassoDragDy = lassoDragDy,
+                lassoOrigBounds = lassoOrigBounds,
+                lassoPreviewRect = lassoPreviewRect,
                 eraserCursor = eraserCursor,
                 eraserRadiusWorld = eraserRadiusWorld,
                 objPreviewRect = objPreviewRect,

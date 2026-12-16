@@ -16,7 +16,6 @@ import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
-import com.google.android.material.R as MaterialR
 import org.opennote.core.PageItemKind
 import org.opennote.core.PageObject
 import kotlin.math.roundToInt
@@ -202,8 +201,15 @@ class InlineTextEditorOverlay(
     private fun applyVisualStyle() {
         val obj = workingObj ?: return
         val primary = UiUtils.colorPrimary(context)
-        val pad = UiUtils.dp(context, if (obj.kind == PageItemKind.STICKY_NOTE) 10 else 6)
-        editText.setPadding(pad, if (obj.kind == PageItemKind.STICKY_NOTE) UiUtils.dp(context, 16) else pad, pad, pad)
+        val zoom = ink.currentZoom().coerceAtLeast(0.2f)
+        if (obj.kind == PageItemKind.STICKY_NOTE) {
+            val hPad = (14f * zoom).roundToInt().coerceIn(UiUtils.dp(context, 6), UiUtils.dp(context, 28))
+            val topPad = (34f * zoom).roundToInt().coerceIn(UiUtils.dp(context, 14), UiUtils.dp(context, 48))
+            editText.setPadding(hPad, topPad, hPad, hPad)
+        } else {
+            val pad = UiUtils.dp(context, 6)
+            editText.setPadding(pad, pad, pad, pad)
+        }
 
         val bg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE

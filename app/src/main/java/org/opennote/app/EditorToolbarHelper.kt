@@ -10,6 +10,7 @@ import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.widget.TooltipCompat
 import androidx.core.content.ContextCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -22,10 +23,9 @@ import java.util.UUID
 
 /**
  * Multi-instance FreeNotes-style editor tool strip.
- * Each button represents an individual [ToolPreset] with its own ink color,
- * width, opacity, cap, style, mode, and custom icon color. Users can add
- * multiple instances of the same tool via the `+` button or duplicate/remove
- * them from any tool's settings popover.
+ * Each button is an individual [ToolPreset] referencing a global shared palette
+ * via [ToolPreset.paletteId]. Adding a custom color via `+` appends that color
+ * directly into the active global palette so every tool using that palette sees it.
  */
 class EditorToolbarHelper(
     private val context: Context,
@@ -33,13 +33,15 @@ class EditorToolbarHelper(
     private val onPresetSelected: (ToolPreset) -> Unit,
     private val onConfigurePreset: (ToolPreset) -> Unit,
     private val onPresetMutated: (ToolPreset) -> Unit,
+    private val onAddColorToPalette: (paletteId: String, color: Int) -> Unit,
+    private val onRemoveColorFromPalette: (paletteId: String, color: Int) -> Unit,
     private val onAddPreset: (ToolPreset) -> Unit,
     private val onToggleRuler: () -> Boolean,
     private val onInsertImage: () -> Unit,
     private val onInsertSticker: () -> Unit,
     private val onInsertStickyNote: () -> Unit,
     private val onInsertLink: () -> Unit,
-    private val onOpenPalettes: () -> Unit,
+    private val onOpenPalettes: (ToolPreset) -> Unit,
     private val onCustomizeToolbar: () -> Unit
 ) {
     private var activePresetId: String = settings.activeToolPresetId
@@ -81,7 +83,7 @@ class EditorToolbarHelper(
 
     fun syncSelectedPresetId(id: String) {
         activePresetId = id
-        refresh()
+        rebuildContents()
     }
 
     private fun rebuildContents() {
@@ -113,7 +115,7 @@ class EditorToolbarHelper(
             }
         }
 
-        // "+" Add another tool preset button (like FreeNotes' multi-brush pen case)
+        // "+" Add another tool preset instance
         row.addView(TextView(context).apply {
             text = "+"
             textSize = 17f
@@ -131,23 +133,38 @@ class EditorToolbarHelper(
         })
 
         row.addView(divider())
-        addActionButton(R.drawable.ic_palette, "Palettes", 0, onOpenPalettes)
 
-        val activePalette = (DefaultPalettes.ALL_BUILT_IN + settings.customPalettes)
-            .firstOrNull { it.id == settings.activePaletteId } ?: DefaultPalettes.CLASSIC
+        // Per-tool Global Palette switcher + swatches (shared globally across tools!)
+        val curPreset = activePreset()
+        val activePalette = settings.paletteById(curPreset.paletteId)
+        addActionButton(R.drawable.ic_palette, "Palette: ${activePalette.name}", 0) {
+            onOpenPalettes(activePreset())
+        }
 
         val swatchSize = UiUtils.dp(context, 24)
         activePalette.colors.forEach { color ->
             val swatch = View(context).apply {
                 layoutParams = LinearLayout.LayoutParams(swatchSize, swatchSize).apply { marginEnd = UiUtils.dp(context, 6) }
                 setOnClickListener { applyColorToActivePreset(color) }
+                setOnLongClickListener {
+                    if (activePalette.colors.size > 1) {
+                        MaterialAlertDialogBuilder(context)
+                            .setTitle("Remove color from ${activePalette.name}?")
+                            .setPositiveButton("Remove") { _, _ -> onRemoveColorFromPalette(activePalette.id, color) }
+                            .setNegativeButton("Cancel", null)
+                            .show()
+                    }
+                    true
+                }
             }
             colorViews.add(color to swatch)
             row.addView(swatch)
         }
 
+        // "+" Picks a custom color AND appends it directly to this tool's global palette!
         row.addView(TextView(context).apply {
             text = "+"; textSize = 14f; gravity = Gravity.CENTER
+            TooltipCompat.setTooltipText(this, "Add color to ${activePalette.name}")
             setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurface, Color.BLACK))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -156,16 +173,19 @@ class EditorToolbarHelper(
             }
             layoutParams = LinearLayout.LayoutParams(swatchSize, swatchSize).apply { marginEnd = UiUtils.dp(context, 6) }
             setOnClickListener {
-                ColorPickerDialog.show(context, "Ink color", activePreset().color) { picked ->
-                    applyColorToActivePreset(picked)
+                ColorPickerDialog.show(context, "Add color to ${activePalette.name}", activePreset().color) { picked ->
+                    val targetPreset = resolveColorTargetPreset()
+                    val palId = targetPreset.paletteId
+                    onAddColorToPalette(palId, picked)
+                    onPresetMutated(targetPreset.copy(color = picked))
+                    Toast.makeText(context, "Added to ${settings.paletteById(palId).name}", Toast.LENGTH_SHORT).show()
                 }
             }
         })
 
         row.addView(divider())
 
-        // 3 quick width dots scaled to active tool's family
-        val widthChoices = widthPresetsFor(activePreset().slot)
+        val widthChoices = widthPresetsFor(curPreset.slot)
         listOf(widthChoices[0] to 7, widthChoices[1] to 12, widthChoices[2] to 17).forEach { (w, dotDp) ->
             val container = LinearLayout(context).apply {
                 gravity = Gravity.CENTER
@@ -191,17 +211,23 @@ class EditorToolbarHelper(
         EditorToolSlot.HIGHLIGHTER -> listOf(16f, 26f, 40f)
         EditorToolSlot.TAPE -> listOf(28f, 40f, 56f)
         EditorToolSlot.ERASER -> listOf(16f, 26f, 44f)
+        EditorToolSlot.LASER -> listOf(4f, 6f, 10f)
         else -> listOf(2.5f, 4.5f, 8f)
     }
 
-    private fun applyColorToActivePreset(color: Int) {
+    private fun resolveColorTargetPreset(): ToolPreset {
         var cur = activePreset()
         if (cur.slot == EditorToolSlot.ERASER || cur.slot == EditorToolSlot.HAND || cur.slot == EditorToolSlot.LASSO) {
             cur = presets().firstOrNull { it.slot == EditorToolSlot.FOUNTAIN || it.slot == EditorToolSlot.BALLPOINT } ?: cur
             activePresetId = cur.id
             onPresetSelected(cur)
         }
-        onPresetMutated(cur.copy(color = color))
+        return cur
+    }
+
+    private fun applyColorToActivePreset(color: Int) {
+        val target = resolveColorTargetPreset()
+        onPresetMutated(target.copy(color = color))
     }
 
     private fun promptAddToolPreset() {
@@ -273,7 +299,7 @@ class EditorToolbarHelper(
                 if (isConfigurable(preset.slot)) {
                     activePresetId = preset.id
                     onPresetSelected(preset)
-                    refresh()
+                    rebuildContents()
                     onConfigurePreset(preset)
                     true
                 } else false

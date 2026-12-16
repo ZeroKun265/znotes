@@ -36,6 +36,7 @@ library.json
                      "linkUrl":null,"linkPageIndex":null}],
          "strokes":[{"tool":"pen","color":"#FF000000","width":3.0,"layerId":"layer_1",
                      "style":"solid","opacity":1.0,"revealed":false,"roundCap":true,
+                     "feather":0.5,"tapePattern":"striped",
                      "points":[[10.0,20.0,0.5]]}]}
     assets/               images, rendered document pages, and audio recordings
 
@@ -55,7 +56,8 @@ library.json
                   "strokeSmoothing":2,"laserDurationMs":2200,
                   "eraserAutoDeselect":false,"eraserPrecision":false,
                   "eraserHighlightOnly":false,"eraserTapeOnly":false,
-                  "toolPresets":[{"id":"...","slot":"FOUNTAIN","iconColor":0,"color":-15658735,"width":4.5,"roundCap":true,...}],
+                  "palettes":[{"id":"classic","name":"Classic","colors":[...]}],
+                  "toolPresets":[{"id":"...","slot":"FOUNTAIN","iconColor":0,"paletteId":"classic","color":-15658735,"width":4.5,"roundCap":true,"feather":0.5,"tapePattern":"striped",...}],
                   "activeToolPresetId":"preset_fountain",
                   "trashRetention":"INSTANT|DAYS_7|DAYS_14|DAYS_30|DAYS_60|DAYS_90|NEVER"}
 - Readers ignore unknown keys and reject a newer version.
