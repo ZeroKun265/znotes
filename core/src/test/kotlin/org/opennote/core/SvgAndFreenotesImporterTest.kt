@@ -17,28 +17,27 @@ class SvgAndFreenotesImporterTest {
             width = 36f,
             tool = Tool.HIGHLIGHTER,
             opacity = 0.45f,
-            roundCap = true
+            roundCap = true,
+            masks = listOf(
+                EraserMask(listOf(Point(130f, 100f), Point(170f, 120f), Point(130f, 140f)), width = 24f)
+            )
         )
-        val eraserMask = Stroke(
-            points = listOf(Point(130f, 100f), Point(170f, 120f), Point(130f, 140f)),
-            color = 0,
-            width = 24f,
-            tool = Tool.ERASER,
-            eraserTarget = EraserTarget.HIGHLIGHTER
-        )
-        val txt = PageObject("t1", PageItemKind.TEXT, 60f, 300f, 220f, 60f, text = "Hello SVG", fontSize = 30f, bold = true)
-        val doc = NotebookDoc(pages = listOf(Page(strokes = listOf(hl, eraserMask), objects = listOf(txt))))
+        val txt = PageObject("t1", PageItemKind.TEXT, 60f, 300f, 220f, 60f, text = "Hello SVG", fontSize = 30f, bold = true, rotation = 15f)
+        val doc = NotebookDoc(pages = listOf(Page(strokes = listOf(hl), objects = listOf(txt))))
 
         val svg = SvgExporter.exportPage(doc, 0, HighlighterBlendMode.NORMAL)
         assertTrue(svg.contains("""<mask id="erase_mask_0""""), "Expected SVG <mask> for precision eraser")
         assertTrue(svg.contains("""mask="url(#erase_mask_0)""""))
+        assertTrue(svg.contains("""rotate(15"""), "Expected rotated object transform in SVG")
 
         val imported = SvgImporter.importSvg(svg)
         assertEquals(1, imported.pages.size)
         val p = imported.pages[0]
-        assertTrue(p.strokes.any { it.tool == Tool.HIGHLIGHTER }, "Highlighter stroke should import")
-        assertTrue(p.strokes.any { it.tool == Tool.ERASER }, "SVG <mask> should import back as Tool.ERASER mask stroke")
+        val importedHl = p.strokes.firstOrNull { it.tool == Tool.HIGHLIGHTER }
+        assertTrue(importedHl != null, "Highlighter stroke should import")
+        assertTrue(importedHl.masks.isNotEmpty(), "SVG <mask> should import back as attached EraserMask on stroke")
         assertEquals("Hello SVG", p.objects.first().text)
+        assertEquals(15f, p.objects.first().rotation, 0.1f)
     }
 
     @Test

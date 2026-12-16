@@ -6,6 +6,9 @@ import kotlinx.serialization.Serializable
 internal data class PointDto(val x: Float, val y: Float, val pressure: Float)
 
 @Serializable
+internal data class EraserMaskDto(val points: List<PointDto>, val width: Float)
+
+@Serializable
 internal data class StrokeDto(
     val tool: String,
     val color: String,
@@ -18,7 +21,8 @@ internal data class StrokeDto(
     val roundCap: Boolean = true,
     val feather: Float = 0.5f,
     val tapePattern: String = "striped",
-    val eraserTarget: String = "all"
+    val eraserTarget: String = "all",
+    val masks: List<EraserMaskDto> = emptyList()
 )
 
 @Serializable
@@ -43,6 +47,7 @@ internal data class PageObjectDto(
     val linkPageIndex: Int? = null,
     val collapsed: Boolean = false,
     val isBookmark: Boolean = false,
+    val rotation: Float = 0f,
     val layerId: String = DEFAULT_LAYER_ID
 )
 

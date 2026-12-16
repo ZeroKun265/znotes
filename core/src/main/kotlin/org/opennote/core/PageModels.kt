@@ -4,6 +4,12 @@ import kotlinx.serialization.Serializable
 
 const val DEFAULT_LAYER_ID = "layer_1"
 
+/** Non-destructive precision-eraser cutout path attached to a [Stroke]. */
+data class EraserMask(
+    val points: List<Point>,
+    val width: Float
+)
+
 /** color is ARGB, width is in page units. */
 data class Stroke(
     val points: List<Point>,
@@ -17,7 +23,8 @@ data class Stroke(
     val roundCap: Boolean = true,
     val feather: Float = 0.5f,
     val tapePattern: TapePattern = TapePattern.STRIPED,
-    val eraserTarget: EraserTarget = EraserTarget.ALL
+    val eraserTarget: EraserTarget = EraserTarget.ALL,
+    val masks: List<EraserMask> = emptyList()
 )
 
 @Serializable
@@ -54,6 +61,7 @@ data class PageObject(
     val linkPageIndex: Int? = null,
     val collapsed: Boolean = false,
     val isBookmark: Boolean = false,
+    val rotation: Float = 0f,
     val layerId: String = DEFAULT_LAYER_ID
 ) {
     /** Effective visual/hit-test width (compact badge when a sticky note is collapsed). */
@@ -119,10 +127,23 @@ data class Page(
 
     fun rotate90(): Page {
         val rotStrokes = strokes.map { s ->
-            s.copy(points = s.points.map { p -> Point(height - p.y, p.x, p.pressure) })
+            s.copy(
+                points = s.points.map { p -> Point(height - p.y, p.x, p.pressure) },
+                masks = s.masks.map { m ->
+                    m.copy(points = m.points.map { p -> Point(height - p.y, p.x, p.pressure) })
+                }
+            )
         }
         val rotObjects = objects.map { o ->
-            o.copy(x = height - (o.y + o.height), y = o.x, width = o.height, height = o.width)
+            val cx = o.x + o.width * 0.5f
+            val cy = o.y + o.height * 0.5f
+            val ncx = height - cy
+            val ncy = cx
+            o.copy(
+                x = ncx - o.width * 0.5f,
+                y = ncy - o.height * 0.5f,
+                rotation = (o.rotation + 90f) % 360f
+            )
         }
         return copy(width = height, height = width, strokes = rotStrokes, objects = rotObjects)
     }

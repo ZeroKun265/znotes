@@ -41,6 +41,7 @@ app/src/main/java/org/opennote/app/SettingsUiBuilder.kt: Material 3 card/switch/
 app/src/main/java/org/opennote/app/StickerPickerDialog.kt: FOSS procedural vector sticker picker dialog
 app/src/main/java/org/opennote/app/StickerRenderer.kt: procedural FOSS study, arrow, math, and badge sticker vector renderer
 app/src/main/java/org/opennote/app/StudyToolsHelper.kt: study timer, in-doc search, go-to-page, rich text box, sticky note, hyperlink, expand page
+app/src/main/java/org/opennote/app/StylusInputHandler.kt: multi-brand stylus key, hover button, and scroll swipe recognizer (Huawei/Honor/OPPO/vivo/Xiaomi/Lenovo/Samsung)
 app/src/main/java/org/opennote/app/TagDialogs.kt: colored tag creator with contrast-aware dots, note/batch tag assignment, and tag filter dropdown
 app/src/main/java/org/opennote/app/TemplatePickerHelper.kt: reusable size, orientation, cover, template, spacing, and color picker
 app/src/main/java/org/opennote/app/ThemeHelper.kt: applies Light/Dark/OLED, 12 color themes, keep-screen-on, and locale
@@ -70,6 +71,7 @@ core/src/main/kotlin/org/opennote/core/SmartDarkColors.kt: HSL Smart Dark color 
 core/src/main/kotlin/org/opennote/core/StrokeSmoother.kt: Chaikin stroke stabilization and precision partial-stroke eraser splitting
 core/src/main/kotlin/org/opennote/core/SvgExporter.kt: pure-Kotlin SVG exporter with unified <g id="background"> layer, pattern defs, and <mask> eraser cutouts
 core/src/main/kotlin/org/opennote/core/SvgImporter.kt: pure-Kotlin SVG importer supporting vector strokes, <mask> eraser cutouts, text, and embedded images
+core/src/main/kotlin/org/opennote/core/ToolPresetSwitcher.kt: per-slot latest-used tool history and stylus gesture switch resolver
 core/src/test/kotlin/org/opennote/core/DocumentExtractorTest.kt: unit tests for PPTX, DOCX, and EPUB extraction
 core/src/test/kotlin/org/opennote/core/EraserTest.kt: distance-to-segment erasing
 core/src/test/kotlin/org/opennote/core/LassoSelectorTest.kt: point-in-polygon lasso selection and translation tests
@@ -84,3 +86,4 @@ core/src/test/kotlin/org/opennote/core/ShapeRecognizerTest.kt: straight line and
 core/src/test/kotlin/org/opennote/core/StrokeSmootherTest.kt: stroke smoothing and partial-stroke splitting tests
 core/src/test/kotlin/org/opennote/core/SvgAndFreenotesImporterTest.kt: SVG mask round-trip and FreeNotes ZIP/JSON/PDF importer tests
 core/src/test/kotlin/org/opennote/core/SvgExporterTest.kt: SVG background group unification and Smart Dark export tests
+core/src/test/kotlin/org/opennote/core/ToolPresetSwitcherTest.kt: latest-used preset switching and toggle-back tests for stylus gestures

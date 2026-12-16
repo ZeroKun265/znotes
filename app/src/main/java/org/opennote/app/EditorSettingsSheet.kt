@@ -178,6 +178,10 @@ object EditorSettingsSheet {
                         dialog.dismiss(); cb.onPickPalmRejection()
                     })
                     contentCol.addView(ui.divider())
+                    contentCol.addView(ui.actionRow("Stylus Button Mapping", "Configure double-tap, long press, clicks & swipe") {
+                        dialog.dismiss(); cb.onOpenAppSettings()
+                    })
+                    contentCol.addView(ui.divider())
                     contentCol.addView(ui.switchRow("Finger Panning (Stylus Active)", "Use stylus to write and 1 finger to pan", settings.fingerPanWhenStylus) {
                         cb.onToggleFingerPan(it)
                     })

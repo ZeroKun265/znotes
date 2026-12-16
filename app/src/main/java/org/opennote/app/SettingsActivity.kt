@@ -1,11 +1,15 @@
 package org.opennote.app
 
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
@@ -21,7 +25,7 @@ import org.opennote.core.AppLanguage
 import org.opennote.core.AppSettings
 import org.opennote.core.ColorTheme
 import org.opennote.core.PalmRejectionMode
-import org.opennote.core.StylusButtonAction
+import org.opennote.core.StylusGestureAction
 import org.opennote.core.TrashRetention
 import org.opennote.core.ViewMode
 
@@ -33,6 +37,8 @@ class SettingsActivity : AppCompatActivity() {
 
     private lateinit var store: SettingsStore
     private lateinit var settings: AppSettings
+    private lateinit var stylusTester: StylusInputHandler
+    private var stylusTestStatusView: TextView? = null
 
     private val exportBackupLauncher = registerForActivityResult(CreateDocument("application/zip")) { uri ->
         if (uri != null) runBackupExport(uri)
@@ -49,7 +55,37 @@ class SettingsActivity : AppCompatActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         ThemeHelper.applyWindowFlags(this, settings)
 
+        stylusTester = StylusInputHandler { trigger, action, src ->
+            val actName = SettingsDialogs.stylusGestureLabel(action)
+            stylusTestStatusView?.text = "Detected: ${trigger.label} ($src) → $actName"
+        }.apply {
+            this.settings = this@SettingsActivity.settings
+            captureAllForTesting = true
+        }
+
         setContentView(buildContent())
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (::stylusTester.isInitialized) {
+            if (stylusTester.onKeyEvent(event)) return true
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && StylusInputHandler.isStylusDevice(event.device)) {
+                stylusTestStatusView?.text = "Raw stylus key: ${KeyEvent.keyCodeToString(event.keyCode)} (code=${event.keyCode}, scan=${event.scanCode})"
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        if (::stylusTester.isInitialized && stylusTester.onGenericMotionEvent(ev)) {
+            return true
+        }
+        return super.dispatchGenericMotionEvent(ev)
+    }
+
+    override fun onDestroy() {
+        if (::stylusTester.isInitialized) stylusTester.release()
+        super.onDestroy()
     }
 
     private fun buildContent(): View {
@@ -179,20 +215,6 @@ class SettingsActivity : AppCompatActivity() {
                 updateSettings(settings.copy(rejectTouchDuringHover = it), recreateUi = false)
             })
             addView(ui.divider())
-            addView(ui.actionRow(getString(R.string.stylus_primary), SettingsDialogs.stylusActionLabel(settings.stylusPrimaryAction)) {
-                SettingsDialogs.pickEnum(this@SettingsActivity, getString(R.string.stylus_primary),
-                    StylusButtonAction.entries.map { it to SettingsDialogs.stylusActionLabel(it) }, settings.stylusPrimaryAction) {
-                    updateSettings(settings.copy(stylusPrimaryAction = it), recreateUi = true)
-                }
-            })
-            addView(ui.divider())
-            addView(ui.actionRow(getString(R.string.stylus_secondary), SettingsDialogs.stylusActionLabel(settings.stylusSecondaryAction)) {
-                SettingsDialogs.pickEnum(this@SettingsActivity, getString(R.string.stylus_secondary),
-                    StylusButtonAction.entries.map { it to SettingsDialogs.stylusActionLabel(it) }, settings.stylusSecondaryAction) {
-                    updateSettings(settings.copy(stylusSecondaryAction = it), recreateUi = true)
-                }
-            })
-            addView(ui.divider())
             addView(ui.switchRow("2-Finger Tap to Undo", "Quickly tap canvas with two fingers to undo", settings.twoFingerTapUndo) {
                 updateSettings(settings.copy(twoFingerTapUndo = it), recreateUi = false)
             })
@@ -205,6 +227,67 @@ class SettingsActivity : AppCompatActivity() {
                 updateSettings(settings.copy(doubleTapZoom = it), recreateUi = false)
             })
         })
+
+        // Brand-grouped Stylus Button & Gesture Mapping
+        val gestureOptions = StylusGestureAction.entries.map { it to SettingsDialogs.stylusGestureLabel(it) }
+
+        col.addView(brandSubheader("Huawei / Honor / OPPO / vivo / Xiaomi Stylus"))
+        col.addView(ui.sectionCard {
+            addView(ui.actionRow("Stylus (Double Tap)", SettingsDialogs.stylusGestureLabel(settings.stylusDoubleTapAction)) {
+                SettingsDialogs.pickEnum(this@SettingsActivity, "Stylus (Double Tap)", gestureOptions, settings.stylusDoubleTapAction) {
+                    updateSettings(settings.copy(stylusDoubleTapAction = it), recreateUi = true)
+                }
+            })
+        })
+
+        col.addView(brandSubheader("Lenovo Stylus / vivo First Generation Pen / Samsung S-Pen"))
+        col.addView(ui.sectionCard {
+            addView(ui.actionRow("Button (Long Press)", SettingsDialogs.stylusGestureLabel(settings.stylusLongPressAction)) {
+                SettingsDialogs.pickEnum(this@SettingsActivity, "Button (Long Press)", gestureOptions, settings.stylusLongPressAction) {
+                    updateSettings(settings.copy(stylusLongPressAction = it), recreateUi = true)
+                }
+            })
+        })
+
+        col.addView(brandSubheader("Xiaomi Stylus / vivo Pencil 2S / USI 2.0"))
+        col.addView(ui.sectionCard {
+            addView(ui.actionRow("Main Button (Single Click)", SettingsDialogs.stylusGestureLabel(settings.stylusMainClickAction)) {
+                SettingsDialogs.pickEnum(this@SettingsActivity, "Main Button (Single Click)", gestureOptions, settings.stylusMainClickAction) {
+                    updateSettings(settings.copy(stylusMainClickAction = it), recreateUi = true)
+                }
+            })
+            addView(ui.divider())
+            addView(ui.actionRow("Secondary Button (Single Click)", SettingsDialogs.stylusGestureLabel(settings.stylusSecondaryClickAction)) {
+                SettingsDialogs.pickEnum(this@SettingsActivity, "Secondary Button (Single Click)", gestureOptions, settings.stylusSecondaryClickAction) {
+                    updateSettings(settings.copy(stylusSecondaryClickAction = it), recreateUi = true)
+                }
+            })
+        })
+
+        col.addView(brandSubheader("Xiaomi Focus Pen Pro"))
+        col.addView(ui.sectionCard {
+            addView(ui.actionRow("Up/Down Swipe", SettingsDialogs.stylusGestureLabel(settings.stylusSwipeAction)) {
+                SettingsDialogs.pickEnum(this@SettingsActivity, "Up/Down Swipe", gestureOptions, settings.stylusSwipeAction) {
+                    updateSettings(settings.copy(stylusSwipeAction = it), recreateUi = true)
+                }
+            })
+            addView(ui.divider())
+            val testText = TextView(this@SettingsActivity).apply {
+                text = "Stylus Test: press, double-tap, long-press, or swipe your stylus here"
+                textSize = 12f
+                setTextColor(UiUtils.themeColor(context, com.google.android.material.R.attr.colorOnSurfaceVariant, Color.GRAY))
+                setPadding(UiUtils.dp(context, 16), UiUtils.dp(context, 12), UiUtils.dp(context, 16), UiUtils.dp(context, 12))
+            }
+            stylusTestStatusView = testText
+            addView(testText)
+        })
+    }
+
+    private fun brandSubheader(label: String): TextView = TextView(this).apply {
+        text = label
+        textSize = 12f
+        setTextColor(UiUtils.themeColor(this@SettingsActivity, com.google.android.material.R.attr.colorOnSurfaceVariant, Color.GRAY))
+        setPadding(UiUtils.dp(context, 6), UiUtils.dp(context, 12), UiUtils.dp(context, 6), UiUtils.dp(context, 4))
     }
 
     private fun addLanguageSection(col: LinearLayout, ui: SettingsUiBuilder) {
@@ -226,6 +309,7 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun updateSettings(updated: AppSettings, recreateUi: Boolean) {
         settings = updated
+        if (::stylusTester.isInitialized) stylusTester.settings = updated
         ThemeHelper.applyWindowFlags(this, settings)
         Thread { store.save(updated) }.start()
         if (recreateUi) {

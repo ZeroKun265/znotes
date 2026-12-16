@@ -15,6 +15,7 @@ import org.opennote.core.AppSettings
 import org.opennote.core.DefaultPalettes
 import org.opennote.core.EditorToolSlot
 import org.opennote.core.EraserTarget
+import org.opennote.core.LassoSelector
 import org.opennote.core.NoteKind
 import org.opennote.core.NotebookDoc
 import org.opennote.core.PageItemKind
@@ -63,6 +64,7 @@ class InkView(context: Context) : View(context) {
     var onPresetAutoChanged: ((ToolPreset) -> Unit)? = null
     var onRequestInlineText: ((pageIdx: Int, wx: Float, wy: Float, existing: PageObject?) -> Unit)? = null
     var onOpenLink: ((PageObject) -> Unit)? = null
+    var stylusInputHandler: StylusInputHandler? = null
 
     val model = CanvasDocumentModel()
     private val viewport = CanvasViewport()
@@ -100,20 +102,25 @@ class InkView(context: Context) : View(context) {
     private var rulerStartAngle = 0f
     private var rulerStartTouchAngle = 0f
 
-    // Unified 8-handle transform enum (used for BOTH objects AND Lasso selections!)
-    private enum class TransformHandle { NONE, MOVE, TL, TR, BL, BR, TOP, BOTTOM, LEFT, RIGHT }
+    // Unified 8-handle + rotate transform enum (used for BOTH objects AND Lasso selections!)
+    private enum class TransformHandle { NONE, MOVE, ROTATE, TL, TR, BL, BR, TOP, BOTTOM, LEFT, RIGHT }
 
-    // Lasso 8-handle transform state
+    // Lasso 8-handle + rotate transform state
     private var lassoHandle = TransformHandle.NONE
     private var lassoOrigBounds: RectF? = null
     private var lassoPreviewRect: RectF? = null
+    private var lassoPreviewRotationDeg = 0f
+    private var lassoRotateStartTouchAngle = 0f
     private var lassoDragStartX = 0f
     private var lassoDragStartY = 0f
 
-    // 8-handle object move / aspect-locked corner resize / side stretch state
+    // 8-handle + rotate object move / aspect-locked corner resize / side stretch / rotate state
     private var objHandle = TransformHandle.NONE
     private var objOrigRect = RectF()
+    private var objOrigRotation = 0f
     private var objPreviewRect: RectF? = null
+    private var objPreviewRotationDeg: Float? = null
+    private var objRotateStartTouchAngle = 0f
     private var objDragStartX = 0f
     private var objDragStartY = 0f
 
@@ -407,6 +414,7 @@ class InkView(context: Context) : View(context) {
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         router.onGenericHover(event)
+        if (stylusInputHandler?.onGenericMotionEvent(event) == true) return true
         return super.onGenericMotionEvent(event)
     }
 
@@ -422,6 +430,8 @@ class InkView(context: Context) : View(context) {
         // Simultaneous 2-finger zoom + pan
         if (event.pointerCount >= 2) {
             cancelStroke()
+            resetObjDrag()
+            resetLassoTransform()
             scaleDetector.onTouchEvent(event)
             val panned = viewport.handlePan(event) {
                 onActivePageChanged?.invoke(currentPageIndex())
@@ -453,7 +463,8 @@ class InkView(context: Context) : View(context) {
             (router.stylusSeen && router.settings.fingerPanWhenStylus)
 
         if (wantsHand) {
-            if (handleSelectedObjectTouch(event.actionMasked, event.x, event.y)) return true
+            if (handleSelectedObjectTouch(event.actionMasked, event.x, event.y, deselectOnOutsideDown = false)) return true
+            if (handleLassoTransformTouch(event.actionMasked, event.x, event.y, deselectOnOutsideDown = false)) return true
             cancelStroke()
             handleHandSingleFinger(event)
             return true
@@ -499,7 +510,7 @@ class InkView(context: Context) : View(context) {
                     handMoved = true
                 }
             }
-            MotionEvent.ACTION_UP -> if (!handMoved && SystemClock.uptimeMillis() - handDownMs < 260L) {
+            MotionEvent.ACTION_UP -> if (!handMoved && SystemClock.uptimeMillis() - handDownMs < 400L) {
                 val handledTap = tryTapSelectOrReveal(event.x, event.y)
                 if (!handledTap && appSettings.doubleTapZoom) {
                     val now = SystemClock.uptimeMillis()
@@ -590,6 +601,7 @@ class InkView(context: Context) : View(context) {
     }
 
     private fun handleStylusTouch(event: MotionEvent, stylusIdx: Int): Boolean {
+        stylusInputHandler?.onStylusTouchEvent(event)
         val effTool = router.resolveStylusTool(event, stylusIdx, activeTool) { undo() }
         if (effTool == EditorTool.HAND) {
             cancelStroke()
@@ -613,8 +625,8 @@ class InkView(context: Context) : View(context) {
         val pressure = event.getPressure(pIdx)
         val action = event.actionMasked
 
-        if (handleSelectedObjectTouch(action, rawSx, rawSy)) return
-        if (effTool == EditorTool.LASSO && handleLassoTransformTouch(action, rawSx, rawSy)) return
+        if (handleSelectedObjectTouch(action, rawSx, rawSy, deselectOnOutsideDown = true)) return
+        if (handleLassoTransformTouch(action, rawSx, rawSy, deselectOnOutsideDown = true)) return
 
         when (action) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> if (pIdx == event.actionIndex || action == MotionEvent.ACTION_DOWN) {
@@ -781,18 +793,27 @@ class InkView(context: Context) : View(context) {
         invalidate()
     }
 
-    private fun hitTestEightHandle(r: RectF, pt: Point): TransformHandle {
-        val tol = (26f / viewport.zoom).coerceIn(14f, 50f)
+    private fun hitTestEightHandle(r: RectF, pt: Point, rotationDeg: Float = 0f, includeRotate: Boolean = true): TransformHandle {
+        val localPt = if (abs(rotationDeg) > 0.05f) {
+            LassoSelector.rotatePoint(pt, r.centerX(), r.centerY(), -rotationDeg)
+        } else pt
+        val tol = (34f / viewport.zoom).coerceIn(18f, 64f)
+        if (includeRotate) {
+            val rotCy = r.bottom + viewport.rotateHandleOffsetWorld()
+            if (hypot(localPt.x - r.centerX(), localPt.y - rotCy) <= tol * 1.15f) {
+                return TransformHandle.ROTATE
+            }
+        }
         return when {
-            hypot(pt.x - r.left, pt.y - r.top) <= tol -> TransformHandle.TL
-            hypot(pt.x - r.right, pt.y - r.top) <= tol -> TransformHandle.TR
-            hypot(pt.x - r.left, pt.y - r.bottom) <= tol -> TransformHandle.BL
-            hypot(pt.x - r.right, pt.y - r.bottom) <= tol -> TransformHandle.BR
-            hypot(pt.x - r.centerX(), pt.y - r.top) <= tol -> TransformHandle.TOP
-            hypot(pt.x - r.centerX(), pt.y - r.bottom) <= tol -> TransformHandle.BOTTOM
-            hypot(pt.x - r.left, pt.y - r.centerY()) <= tol -> TransformHandle.LEFT
-            hypot(pt.x - r.right, pt.y - r.centerY()) <= tol -> TransformHandle.RIGHT
-            pt.x in (r.left - 8f)..(r.right + 8f) && pt.y in (r.top - 8f)..(r.bottom + 8f) -> TransformHandle.MOVE
+            hypot(localPt.x - r.left, localPt.y - r.top) <= tol -> TransformHandle.TL
+            hypot(localPt.x - r.right, localPt.y - r.top) <= tol -> TransformHandle.TR
+            hypot(localPt.x - r.left, localPt.y - r.bottom) <= tol -> TransformHandle.BL
+            hypot(localPt.x - r.right, localPt.y - r.bottom) <= tol -> TransformHandle.BR
+            hypot(localPt.x - r.centerX(), localPt.y - r.top) <= tol -> TransformHandle.TOP
+            hypot(localPt.x - r.centerX(), localPt.y - r.bottom) <= tol -> TransformHandle.BOTTOM
+            hypot(localPt.x - r.left, localPt.y - r.centerY()) <= tol -> TransformHandle.LEFT
+            hypot(localPt.x - r.right, localPt.y - r.centerY()) <= tol -> TransformHandle.RIGHT
+            localPt.x in (r.left - 8f)..(r.right + 8f) && localPt.y in (r.top - 8f)..(r.bottom + 8f) -> TransformHandle.MOVE
             else -> TransformHandle.NONE
         }
     }
@@ -833,16 +854,17 @@ class InkView(context: Context) : View(context) {
             TransformHandle.RIGHT -> RectF(o.left, o.top, (o.right + dx).coerceAtLeast(o.left + minW), o.bottom)
             TransformHandle.TOP -> RectF(o.left, (o.top + dy).coerceAtMost(o.bottom - minH), o.right, o.bottom)
             TransformHandle.BOTTOM -> RectF(o.left, o.top, o.right, (o.bottom + dy).coerceAtLeast(o.top + minH))
-            TransformHandle.NONE -> RectF(o)
+            TransformHandle.ROTATE, TransformHandle.NONE -> RectF(o)
         }
     }
 
     /**
-     * Handles moving OR resizing any selected object via all 8 handles:
+     * Handles moving, rotating, OR resizing any selected object via all 8 handles + rotate knob:
      * - 4 corners (`TL`, `TR`, `BL`, `BR`): maintains aspect ratio while anchoring opposite corner.
      * - 4 sides (`TOP`, `BOTTOM`, `LEFT`, `RIGHT`): stretches independently along that axis.
+     * - `ROTATE`: rotates smoothly around center with gentle cardinal/45° snapping.
      */
-    private fun handleSelectedObjectTouch(action: Int, sx: Float, sy: Float): Boolean {
+    private fun handleSelectedObjectTouch(action: Int, sx: Float, sy: Float, deselectOnOutsideDown: Boolean): Boolean {
         val obj = model.selectedObject() ?: return false
         val pageIdx = model.selectedObjectPageIdx
         if (pageIdx !in model.pages().indices) return false
@@ -854,23 +876,53 @@ class InkView(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN -> {
                 val r = RectF(obj.x, obj.y, obj.x + obj.effectiveWidth(), obj.y + obj.effectiveHeight())
                 val hit = if (obj.collapsed) {
-                    if (pt.x in (r.left - 10f)..(r.right + 10f) && pt.y in (r.top - 10f)..(r.bottom + 10f)) TransformHandle.MOVE else TransformHandle.NONE
+                    val localPt = if (abs(obj.rotation) > 0.05f) LassoSelector.rotatePoint(pt, r.centerX(), r.centerY(), -obj.rotation) else pt
+                    if (localPt.x in (r.left - 10f)..(r.right + 10f) && localPt.y in (r.top - 10f)..(r.bottom + 10f)) TransformHandle.MOVE else TransformHandle.NONE
                 } else {
-                    hitTestEightHandle(r, pt)
+                    hitTestEightHandle(r, pt, rotationDeg = obj.rotation, includeRotate = true)
                 }
                 if (hit != TransformHandle.NONE) {
                     objHandle = hit
                     objOrigRect.set(r)
+                    objOrigRotation = obj.rotation
                     objPreviewRect = RectF(r)
+                    objPreviewRotationDeg = if (hit == TransformHandle.ROTATE) obj.rotation else null
                     objDragStartX = pt.x; objDragStartY = pt.y
+                    if (hit == TransformHandle.ROTATE) {
+                        objRotateStartTouchAngle = Math.toDegrees(atan2((pt.y - r.centerY()).toDouble(), (pt.x - r.centerX()).toDouble())).toFloat()
+                    }
                     return true
                 }
-                clearObjectSelection()
+                if (deselectOnOutsideDown) clearObjectSelection()
                 return false
             }
 
             MotionEvent.ACTION_MOVE -> if (objHandle != TransformHandle.NONE) {
-                objPreviewRect = computeEightHandleRect(objHandle, objOrigRect, pt.x - objDragStartX, pt.y - objDragStartY)
+                when (objHandle) {
+                    TransformHandle.ROTATE -> {
+                        val curAngle = Math.toDegrees(atan2((pt.y - objOrigRect.centerY()).toDouble(), (pt.x - objOrigRect.centerX()).toDouble())).toFloat()
+                        objPreviewRotationDeg = viewport.snapRulerAngle(objOrigRotation + (curAngle - objRotateStartTouchAngle))
+                    }
+                    TransformHandle.MOVE -> {
+                        objPreviewRect = computeEightHandleRect(TransformHandle.MOVE, objOrigRect, pt.x - objDragStartX, pt.y - objDragStartY)
+                    }
+                    else -> {
+                        if (abs(objOrigRotation) > 0.05f) {
+                            val localPt = LassoSelector.rotatePoint(pt, objOrigRect.centerX(), objOrigRect.centerY(), -objOrigRotation)
+                            val localStart = LassoSelector.rotatePoint(Point(objDragStartX, objDragStartY), objOrigRect.centerX(), objOrigRect.centerY(), -objOrigRotation)
+                            val localRect = computeEightHandleRect(objHandle, objOrigRect, localPt.x - localStart.x, localPt.y - localStart.y)
+                            val worldCenter = LassoSelector.rotatePoint(
+                                Point(localRect.centerX(), localRect.centerY()),
+                                objOrigRect.centerX(), objOrigRect.centerY(),
+                                objOrigRotation
+                            )
+                            val hw = localRect.width() * 0.5f; val hh = localRect.height() * 0.5f
+                            objPreviewRect = RectF(worldCenter.x - hw, worldCenter.y - hh, worldCenter.x + hw, worldCenter.y + hh)
+                        } else {
+                            objPreviewRect = computeEightHandleRect(objHandle, objOrigRect, pt.x - objDragStartX, pt.y - objDragStartY)
+                        }
+                    }
+                }
                 invalidate()
                 return true
             }
@@ -878,14 +930,19 @@ class InkView(context: Context) : View(context) {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (objHandle != TransformHandle.NONE) {
                 val mode = objHandle
                 val finalRect = objPreviewRect
+                val finalRot = objPreviewRotationDeg
                 val moved = finalRect != null && (
                     abs(finalRect.left - objOrigRect.left) > 2f ||
                         abs(finalRect.top - objOrigRect.top) > 2f ||
                         abs(finalRect.width() - objOrigRect.width()) > 2f ||
                         abs(finalRect.height() - objOrigRect.height()) > 2f
                     )
+                val rotated = finalRot != null && abs(finalRot - objOrigRotation) > 0.25f
                 resetObjDrag()
-                if (moved && finalRect != null) {
+                if (rotated && finalRot != null) {
+                    model.transformSelectedObject(obj.x, obj.y, obj.width, obj.height, newRotation = finalRot)
+                    onHistoryChanged?.invoke(); onDocChanged?.invoke()
+                } else if (moved && finalRect != null) {
                     if (obj.collapsed) {
                         model.transformSelectedObject(finalRect.left, finalRect.top, obj.width, obj.height)
                     } else {
@@ -909,16 +966,18 @@ class InkView(context: Context) : View(context) {
     private fun resetObjDrag() {
         objHandle = TransformHandle.NONE
         objPreviewRect = null
+        objPreviewRotationDeg = null
     }
 
     private fun resetLassoTransform() {
         lassoHandle = TransformHandle.NONE
         lassoOrigBounds = null
         lassoPreviewRect = null
+        lassoPreviewRotationDeg = 0f
     }
 
-    /** Handles moving, 4-corner aspect-locked scaling, and 4-side stretching for Lasso selections. */
-    private fun handleLassoTransformTouch(action: Int, sx: Float, sy: Float): Boolean {
+    /** Handles moving, rotating, 4-corner aspect-locked scaling, and 4-side stretching for Lasso selections (both stylus & finger). */
+    private fun handleLassoTransformTouch(action: Int, sx: Float, sy: Float, deselectOnOutsideDown: Boolean): Boolean {
         val bounds = lassoOrigBounds ?: model.selectionBounds() ?: return false
         val pageIdx = model.lassoPageIdx
         if (pageIdx !in model.pages().indices) return false
@@ -928,27 +987,44 @@ class InkView(context: Context) : View(context) {
 
         when (action) {
             MotionEvent.ACTION_DOWN -> {
-                val hit = hitTestEightHandle(bounds, pt)
+                val hit = hitTestEightHandle(bounds, pt, rotationDeg = 0f, includeRotate = true)
                 if (hit != TransformHandle.NONE) {
                     lassoHandle = hit
                     lassoOrigBounds = RectF(bounds)
                     lassoPreviewRect = RectF(bounds)
+                    lassoPreviewRotationDeg = 0f
                     lassoDragStartX = pt.x; lassoDragStartY = pt.y
+                    if (hit == TransformHandle.ROTATE) {
+                        lassoRotateStartTouchAngle = Math.toDegrees(atan2((pt.y - bounds.centerY()).toDouble(), (pt.x - bounds.centerX()).toDouble())).toFloat()
+                    }
                     return true
                 }
+                if (deselectOnOutsideDown) clearLassoSelection()
+                return false
             }
             MotionEvent.ACTION_MOVE -> if (lassoHandle != TransformHandle.NONE) {
                 val orig = lassoOrigBounds ?: return false
-                lassoPreviewRect = computeEightHandleRect(lassoHandle, orig, pt.x - lassoDragStartX, pt.y - lassoDragStartY)
+                if (lassoHandle == TransformHandle.ROTATE) {
+                    val curAngle = Math.toDegrees(atan2((pt.y - orig.centerY()).toDouble(), (pt.x - orig.centerX()).toDouble())).toFloat()
+                    lassoPreviewRotationDeg = viewport.snapRulerAngle(curAngle - lassoRotateStartTouchAngle)
+                } else {
+                    lassoPreviewRect = computeEightHandleRect(lassoHandle, orig, pt.x - lassoDragStartX, pt.y - lassoDragStartY)
+                }
                 invalidate()
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (lassoHandle != TransformHandle.NONE) {
                 val orig = lassoOrigBounds
                 val finalRect = lassoPreviewRect
+                val finalRot = lassoPreviewRotationDeg
                 val mode = lassoHandle
                 resetLassoTransform()
-                if (orig != null && finalRect != null) {
+                if (orig != null && mode == TransformHandle.ROTATE) {
+                    if (abs(finalRot) > 0.25f) {
+                        model.rotateSelection(orig.centerX(), orig.centerY(), finalRot)
+                        onHistoryChanged?.invoke(); onDocChanged?.invoke()
+                    }
+                } else if (orig != null && finalRect != null) {
                     val changed = abs(finalRect.left - orig.left) > 2f ||
                         abs(finalRect.top - orig.top) > 2f ||
                         abs(finalRect.width() - orig.width()) > 2f ||
@@ -970,10 +1046,18 @@ class InkView(context: Context) : View(context) {
     }
 
     private fun tryTapSelectOrReveal(sx: Float, sy: Float): Boolean {
+        val hadSelection = model.selectedObjectId != null || model.selectionBounds() != null
         val wx = (sx - viewport.panX) / viewport.zoom
         val wy = (sy - viewport.panY) / viewport.zoom
         val pIdx = model.hitTestPage(wx, wy)
-        if (pIdx < 0) return false
+        if (pIdx < 0) {
+            if (hadSelection) {
+                clearObjectSelection()
+                clearLassoSelection()
+                return true
+            }
+            return false
+        }
         val pt = toPagePoint(wx, wy, 1f, pIdx)
 
         if (model.toggleTapeAt(pIdx, pt)) {
@@ -982,12 +1066,17 @@ class InkView(context: Context) : View(context) {
         }
         val hit = model.hitTestObject(pIdx, pt)
         if (hit != null) {
+            clearLassoSelection()
             model.selectObject(pIdx, hit)
             onObjectSelectedChanged?.invoke(hit)
             invalidate()
             return true
         }
-        clearObjectSelection()
+        if (hadSelection) {
+            clearObjectSelection()
+            clearLassoSelection()
+            return true
+        }
         return false
     }
 
@@ -1169,10 +1258,12 @@ class InkView(context: Context) : View(context) {
                 lassoBoxMode = currentPreset.lassoBoxMode,
                 lassoOrigBounds = lassoOrigBounds,
                 lassoPreviewRect = lassoPreviewRect,
+                lassoPreviewRotationDeg = lassoPreviewRotationDeg,
                 eraserCursor = eraserCursor,
                 eraserRadiusWorld = eraserRadiusWorld,
                 liveEraseMask = activeLiveMask,
                 objPreviewRect = objPreviewRect,
+                objPreviewRotationDeg = objPreviewRotationDeg,
                 editingObjectId = editingObjectId
             )
         )

@@ -157,7 +157,8 @@ object NoteCodec {
         roundCap = roundCap,
         feather = feather,
         tapePattern = tapePattern.name.lowercase(),
-        eraserTarget = eraserTarget.name.lowercase()
+        eraserTarget = eraserTarget.name.lowercase(),
+        masks = masks.map { m -> EraserMaskDto(m.points.map { PointDto(it.x, it.y, it.pressure) }, m.width) }
     )
 
     private fun PageObject.toDto() = PageObjectDto(
@@ -178,6 +179,7 @@ object NoteCodec {
         linkPageIndex = linkPageIndex,
         collapsed = collapsed,
         isBookmark = isBookmark,
+        rotation = rotation,
         layerId = layerId
     )
 
@@ -215,7 +217,8 @@ object NoteCodec {
         roundCap = roundCap,
         feather = feather.coerceIn(0f, 1f),
         tapePattern = parseEnum(tapePattern, TapePattern.STRIPED),
-        eraserTarget = parseEnum(eraserTarget, EraserTarget.ALL)
+        eraserTarget = parseEnum(eraserTarget, EraserTarget.ALL),
+        masks = masks.map { m -> EraserMask(m.points.map { Point(it.x, it.y, it.pressure) }, m.width) }
     )
 
     private fun PageObjectDto.toModel() = PageObject(
@@ -236,6 +239,7 @@ object NoteCodec {
         linkPageIndex = linkPageIndex,
         collapsed = collapsed,
         isBookmark = isBookmark,
+        rotation = rotation,
         layerId = layerId.ifBlank { DEFAULT_LAYER_ID }
     )
 

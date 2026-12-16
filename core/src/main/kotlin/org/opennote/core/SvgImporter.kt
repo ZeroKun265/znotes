@@ -54,8 +54,8 @@ object SvgImporter {
             if (maskStrokes.isNotEmpty()) masks[id] = maskStrokes
         }
 
-        // Pass 2: Walk visible content nodes in document order
-        fun walk(node: Node, inheritedOpacity: Float = 1f) {
+                // Pass 2: Walk visible content nodes in document order
+        fun walk(node: Node, inheritedOpacity: Float = 1f, inheritedRotation: Float = 0f) {
             val children = node.childNodes
             for (i in 0 until children.length) {
                 val child = children.item(i) as? Element ?: continue
@@ -78,11 +78,12 @@ object SvgImporter {
                 }
 
                 val elemOpacity = (styleOrAttr(child, "opacity").toFloatOrNull() ?: 1f) * inheritedOpacity
+                val elemRotation = inheritedRotation + parseRotateDeg(child.getAttribute("transform"))
                 val maskId = extractUrlId(styleOrAttr(child, "mask"))
                 val startStrokeIdx = strokes.size
 
                 when (tag) {
-                    "g", "svg" -> walk(child, elemOpacity)
+                    "g", "svg" -> walk(child, elemOpacity, elemRotation)
                     "path" -> {
                         val subPaths = parsePathData(child.getAttribute("d"))
                         subPaths.forEach { pts ->
@@ -152,7 +153,8 @@ object SvgImporter {
                                     text = txt, color = color, fontSize = fontSize,
                                     bold = bold, italic = italic,
                                     underline = deco.contains("underline", true),
-                                    strikethrough = deco.contains("line-through", true)
+                                    strikethrough = deco.contains("line-through", true),
+                                    rotation = elemRotation
                                 )
                             )
                         }
@@ -173,7 +175,8 @@ object SvgImporter {
                                         y = attrFloat(child, "y"),
                                         width = attrFloat(child, "width").takeIf { it > 0f } ?: 320f,
                                         height = attrFloat(child, "height").takeIf { it > 0f } ?: 240f,
-                                        assetPath = path
+                                        assetPath = path,
+                                        rotation = elemRotation
                                     )
                                 )
                             }
@@ -181,13 +184,14 @@ object SvgImporter {
                     }
                 }
 
-                // If this group/element had a mask="url(#...)", append its precision eraser mask strokes right after!
+                // If this group/element had a mask="url(#...)", attach its precision eraser cutouts directly to those strokes!
                 if (maskId != null && strokes.size > startStrokeIdx) {
                     val cutouts = masks[maskId]
                     if (!cutouts.isNullOrEmpty()) {
-                        val maskedWereOnlyHighlighter = strokes.subList(startStrokeIdx, strokes.size).all { it.tool == Tool.HIGHLIGHTER }
-                        val target = if (maskedWereOnlyHighlighter) EraserTarget.HIGHLIGHTER else EraserTarget.ALL
-                        cutouts.forEach { c -> strokes.add(c.copy(eraserTarget = target)) }
+                        val attachedMasks = cutouts.map { EraserMask(it.points, it.width) }
+                        for (k in startStrokeIdx until strokes.size) {
+                            strokes[k] = strokes[k].copy(masks = strokes[k].masks + attachedMasks)
+                        }
                     }
                 }
             }
@@ -204,6 +208,12 @@ object SvgImporter {
             objects = objects
         )
         return page to assets
+    }
+
+    private fun parseRotateDeg(transform: String): Float {
+        if (transform.isBlank()) return 0f
+        val m = Regex("""rotate\(\s*([-+]?\d*\.?\d+)""").find(transform) ?: return 0f
+        return m.groupValues[1].toFloatOrNull() ?: 0f
     }
 
     private fun collectMaskCutouts(maskEl: Element, out: MutableList<Stroke>) {

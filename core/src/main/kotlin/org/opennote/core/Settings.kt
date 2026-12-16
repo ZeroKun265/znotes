@@ -15,6 +15,17 @@ enum class AppIconChoice { DEFAULT_BLUE, MINIMAL_LIGHT, OLED_BLACK, WARM_PAPER, 
 enum class StylusButtonAction { ERASER_HOLD, TOGGLE_PEN_ERASER, HIGHLIGHTER_HOLD, PAN_HOLD, UNDO, NONE }
 
 @Serializable
+enum class StylusGestureAction {
+    NONE,
+    SWITCH_BRUSH,
+    SWITCH_LAST_TOOL,
+    SWITCH_LASSO,
+    SWITCH_ERASER,
+    UNDO,
+    REDO
+}
+
+@Serializable
 enum class PalmRejectionMode { STRICT, BALANCED, OFF }
 
 @Serializable
@@ -180,6 +191,11 @@ data class AppSettings(
     val appIcon: AppIconChoice = AppIconChoice.DEFAULT_BLUE,
     val stylusPrimaryAction: StylusButtonAction = StylusButtonAction.ERASER_HOLD,
     val stylusSecondaryAction: StylusButtonAction = StylusButtonAction.UNDO,
+    val stylusDoubleTapAction: StylusGestureAction = StylusGestureAction.SWITCH_ERASER,
+    val stylusLongPressAction: StylusGestureAction = StylusGestureAction.SWITCH_ERASER,
+    val stylusMainClickAction: StylusGestureAction = StylusGestureAction.SWITCH_ERASER,
+    val stylusSecondaryClickAction: StylusGestureAction = StylusGestureAction.SWITCH_LASSO,
+    val stylusSwipeAction: StylusGestureAction = StylusGestureAction.NONE,
     val palmRejection: PalmRejectionMode = PalmRejectionMode.STRICT,
     val fingerPanWhenStylus: Boolean = true,
     val rejectTouchDuringHover: Boolean = true,

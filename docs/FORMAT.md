@@ -33,10 +33,11 @@ library.json
                      "x":100,"y":120,"width":300,"height":140,"layerId":"layer_1",
                      "text":"","color":"#FF000000","bgColor":null,"fontSize":28.0,
                      "bold":false,"italic":false,"underline":false,"strikethrough":false,
-                     "linkUrl":null,"linkPageIndex":null,"collapsed":false,"isBookmark":false}],
+                     "linkUrl":null,"linkPageIndex":null,"collapsed":false,"isBookmark":false,"rotation":0.0}],
          "strokes":[{"tool":"pen","color":"#FF000000","width":3.0,"layerId":"layer_1",
                      "style":"solid","opacity":1.0,"revealed":false,"roundCap":true,
                      "feather":0.5,"tapePattern":"striped","eraserTarget":"all",
+                     "masks":[{"width":24.0,"points":[[15.0,20.0,1.0]]}],
                      "points":[[10.0,20.0,0.5]]}]}
     assets/               images, rendered document pages, and audio recordings
 
@@ -48,7 +49,9 @@ library.json
 - settings.json: {"version":1,"keepScreenOn":true,"viewMode":"SYSTEM|LIGHT|DARK|OLED",
                   "colorTheme":"DYNAMIC|BLUE|PURPLE|EMERALD|AMBER|ROSE|TEAL|INDIGO|ORANGE|SLATE|MINT|PINK",
                   "appIcon":"DEFAULT_BLUE|MINIMAL_LIGHT|OLED_BLACK|WARM_PAPER|EMERALD|PURPLE|ROSE|TEAL",
-                  "stylusPrimaryAction":"...","stylusSecondaryAction":"...",
+                  "stylusDoubleTapAction":"NONE|SWITCH_BRUSH|SWITCH_LAST_TOOL|SWITCH_LASSO|SWITCH_ERASER|UNDO|REDO",
+                  "stylusLongPressAction":"...","stylusMainClickAction":"...",
+                  "stylusSecondaryClickAction":"...","stylusSwipeAction":"...",
                   "palmRejection":"STRICT|BALANCED|OFF","fingerPanWhenStylus":true,
                   "rejectTouchDuringHover":true,"language":"SYSTEM|ENGLISH|ITALIAN",
                   "libraryViewStyle":"GRID|LIST","sortMode":"NAME|MODIFIED|CREATED|CUSTOM",

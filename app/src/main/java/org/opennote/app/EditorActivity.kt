@@ -9,6 +9,8 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -36,8 +38,10 @@ import org.opennote.core.NotebookDoc
 import org.opennote.core.PageItemKind
 import org.opennote.core.PageObject
 import org.opennote.core.PalmRejectionMode
+import org.opennote.core.StylusGestureAction
 import org.opennote.core.TemplateSpec
 import org.opennote.core.ToolPreset
+import org.opennote.core.ToolPresetSwitcher
 import java.io.ByteArrayOutputStream
 import java.util.UUID
 
@@ -71,12 +75,14 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     private lateinit var zoomPill: TextView
     private lateinit var pagePill: TextView
     private lateinit var lassoPillContainer: HorizontalScrollView
-    private lateinit var lassoModeBtn: MaterialButton
     private lateinit var objectPillContainer: HorizontalScrollView
     private lateinit var objEditBtn: MaterialButton
     private lateinit var objOpenLinkBtn: MaterialButton
     private lateinit var objCollapseBtn: MaterialButton
     private lateinit var objBookmarkBtn: MaterialButton
+
+    private val presetSwitcher = ToolPresetSwitcher()
+    private lateinit var stylusInputHandler: StylusInputHandler
 
     private var library: Library = Library()
     private var noteId: String? = null
@@ -111,10 +117,11 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         } else {
             appSettings = latest
             ThemeHelper.applyWindowFlags(this, appSettings)
+            stylusInputHandler.settings = appSettings
             ink.applySettings(appSettings)
             splitInk.applySettings(appSettings)
             toolbarHelper.updateSettings(appSettings)
-            ink.applyPreset(toolbarHelper.activePreset())
+            activatePreset(toolbarHelper.activePreset(), persist = false)
         }
     }
 
@@ -128,10 +135,54 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         store = LibraryStore(this)
         noteId = intent.getStringExtra(EXTRA_NOTE_ID)
 
+        stylusInputHandler = StylusInputHandler { _, action, _ ->
+            handleStylusGestureAction(action)
+        }.apply { settings = appSettings }
+
         setContentView(buildRoot())
-        ink.applyPreset(toolbarHelper.activePreset())
-        splitInk.applyPreset(toolbarHelper.activePreset())
+        ink.stylusInputHandler = stylusInputHandler
+        splitInk.stylusInputHandler = stylusInputHandler
+        activatePreset(toolbarHelper.activePreset(), persist = false)
         noteId?.let { loadNoteAsync(it) }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (::stylusInputHandler.isInitialized && stylusInputHandler.onKeyEvent(event)) {
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        if (::stylusInputHandler.isInitialized && stylusInputHandler.onGenericMotionEvent(ev)) {
+            return true
+        }
+        return super.dispatchGenericMotionEvent(ev)
+    }
+
+    private fun activatePreset(preset: ToolPreset, persist: Boolean = true) {
+        presetSwitcher.recordActivated(preset)
+        ink.applyPreset(preset)
+        splitInk.applyPreset(preset)
+        toolbarHelper.syncSelectedPresetId(preset.id)
+        if (persist) {
+            updateAppSettings(appSettings.copy(activeToolPresetId = preset.id), refreshToolbar = false)
+        }
+    }
+
+    private fun handleStylusGestureAction(action: StylusGestureAction) {
+        if (action == StylusGestureAction.NONE) return
+        inlineTextOverlay.commitAndClose()
+        when (action) {
+            StylusGestureAction.NONE -> Unit
+            StylusGestureAction.UNDO -> ink.undo()
+            StylusGestureAction.REDO -> ink.redo()
+            else -> {
+                val presets = appSettings.toolPresets.ifEmpty { DefaultPalettes.defaultToolPresets() }
+                val target = presetSwitcher.resolveTarget(action, presets, ink.activePreset()) ?: return
+                activatePreset(target, persist = true)
+            }
+        }
     }
 
     private fun buildRoot(): View {
@@ -164,9 +215,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             settings = appSettings,
             onPresetSelected = { preset ->
                 inlineTextOverlay.commitAndClose()
-                ink.applyPreset(preset)
-                splitInk.applyPreset(preset)
-                updateAppSettings(appSettings.copy(activeToolPresetId = preset.id), refreshToolbar = false)
+                activatePreset(preset, persist = true)
             },
             onConfigurePreset = { preset ->
                 inlineTextOverlay.commitAndClose()
@@ -245,8 +294,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             onZoomChanged = { updateZoomHud(it) }
             onViewportChanged = { if (::inlineTextOverlay.isInitialized) inlineTextOverlay.reposition() }
             onPresetAutoChanged = { reverted ->
-                toolbarHelper.syncSelectedPresetId(reverted.id)
-                updateAppSettings(appSettings.copy(activeToolPresetId = reverted.id), refreshToolbar = false)
+                activatePreset(reverted, persist = true)
             }
             onLassoStateChanged = { hasSel ->
                 lassoPillContainer.visibility = if (hasSel) View.VISIBLE else View.GONE
@@ -367,9 +415,6 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         updateAppSettings(appSettings.copy(toolPresets = updatedList, activeToolPresetId = updated.id), refreshToolbar = true)
         ink.applyPreset(updated)
         splitInk.applyPreset(updated)
-        if (::lassoModeBtn.isInitialized && updated.slot == org.opennote.core.EditorToolSlot.LASSO) {
-            lassoModeBtn.text = if (updated.lassoBoxMode) "Box" else "Free"
-        }
     }
 
     private fun addOverlayHuds(workArea: FrameLayout) {
@@ -403,11 +448,6 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             orientation = LinearLayout.HORIZONTAL; background = pillBg()
             setPadding(UiUtils.dp(context, 6), UiUtils.dp(context, 2), UiUtils.dp(context, 6), UiUtils.dp(context, 2))
         }
-        lassoModeBtn = pillBtn("Free") {
-            val cur = ink.activePreset()
-            saveMutatedPreset(cur.copy(lassoBoxMode = !cur.lassoBoxMode))
-        }
-        lassoRow.addView(lassoModeBtn)
         lassoRow.addView(pillBtn("Copy") { if (ink.copyLassoSelection()) Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show() })
         lassoRow.addView(pillBtn("Cut") { ink.cutLassoSelection() })
         lassoRow.addView(pillBtn("Paste") { ink.pasteLassoSelection() })
@@ -687,6 +727,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
 
     private fun updateAppSettings(next: AppSettings, refreshToolbar: Boolean = true) {
         appSettings = next
+        if (::stylusInputHandler.isInitialized) stylusInputHandler.settings = next
         ink.applySettings(next)
         splitInk.applySettings(next)
         if (refreshToolbar) toolbarHelper.updateSettings(next)
@@ -725,6 +766,11 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         if (::inlineTextOverlay.isInitialized) inlineTextOverlay.commitAndClose()
         super.onPause()
         persistIfDirty()
+    }
+
+    override fun onDestroy() {
+        if (::stylusInputHandler.isInitialized) stylusInputHandler.release()
+        super.onDestroy()
     }
 
     // ---- EditorSettingsCallbacks ----

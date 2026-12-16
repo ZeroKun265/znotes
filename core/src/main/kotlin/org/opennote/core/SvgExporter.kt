@@ -39,7 +39,7 @@ object SvgExporter {
         val visibleIds = visibleLayers.map { it.id }.toSet()
         val tapePatternIds = LinkedHashMap<Pair<Int, TapePattern>, String>()
         val strokeMaskMap = HashMap<Pair<String, Int>, String>()
-        val maskCache = LinkedHashMap<List<Int>, String>()
+        val maskCache = LinkedHashMap<List<EraserMask>, String>()
 
         visibleLayers.forEach { layer ->
             val layerStrokes = page.strokes.filter { it.layerId == layer.id }
@@ -53,7 +53,8 @@ object SvgExporter {
                     }
                 }
                 if (s.tool != Tool.ERASER) {
-                    val maskIndices = mutableListOf<Int>()
+                    val combinedMasks = ArrayList<EraserMask>(s.masks.size)
+                    combinedMasks.addAll(s.masks)
                     for (j in (idx + 1) until layerStrokes.size) {
                         val m = layerStrokes[j]
                         if (m.tool != Tool.ERASER) continue
@@ -62,15 +63,14 @@ object SvgExporter {
                             EraserTarget.HIGHLIGHTER -> s.tool == Tool.HIGHLIGHTER
                             EraserTarget.TAPE -> s.tool == Tool.TAPE
                         }
-                        if (applies) maskIndices.add(j)
+                        if (applies) combinedMasks.add(EraserMask(m.points, m.width))
                     }
-                    if (maskIndices.isNotEmpty()) {
-                        val maskId = maskCache.getOrPut(maskIndices) {
+                    if (combinedMasks.isNotEmpty()) {
+                        val maskId = maskCache.getOrPut(combinedMasks) {
                             val id = "erase_mask_${maskCache.size}"
                             defs.append("""    <mask id="$id" maskUnits="userSpaceOnUse">""").append('\n')
                             defs.append("""      <rect x="0" y="0" width="$w" height="$h" fill="white"/>""").append('\n')
-                            maskIndices.forEach { mIdx ->
-                                val ms = layerStrokes[mIdx]
+                            combinedMasks.forEach { ms ->
                                 val md = buildSmoothPathData(ms.points)
                                 defs.append("""      <path d="$md" fill="none" stroke="black" stroke-width="${fmt(ms.width)}" stroke-linecap="round" stroke-linejoin="round"/>""").append('\n')
                             }
@@ -231,6 +231,12 @@ object SvgExporter {
     private fun appendObject(sb: StringBuilder, doc: NotebookDoc, obj: PageObject, dark: Boolean) {
         val ew = obj.effectiveWidth()
         val eh = obj.effectiveHeight()
+        val rotated = kotlin.math.abs(obj.rotation) > 0.05f
+        if (rotated) {
+            val cx = fmt(obj.x + ew * 0.5f)
+            val cy = fmt(obj.y + eh * 0.5f)
+            sb.append("""    <g transform="rotate(${fmt(obj.rotation)} $cx $cy)">""").append('\n')
+        }
         when (obj.kind) {
             PageItemKind.IMAGE -> {
                 val bytes = obj.assetPath?.let { doc.assets[it] } ?: return
@@ -270,6 +276,9 @@ object SvgExporter {
                 val c = if (dark) SmartDarkColors.invertInk(obj.color) else obj.color
                 sb.append("""    <rect x="${fmt(obj.x)}" y="${fmt(obj.y)}" width="${fmt(ew)}" height="${fmt(eh)}" rx="16" fill="${cssHex(c)}" fill-opacity="0.18" stroke="${cssHex(c)}" stroke-width="2"/>""").append('\n')
             }
+        }
+        if (rotated) {
+            sb.append("    </g>\n")
         }
     }
 

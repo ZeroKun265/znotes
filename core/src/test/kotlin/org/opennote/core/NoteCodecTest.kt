@@ -147,13 +147,17 @@ class NoteCodecTest {
         )
         val sticky = PageObject(
             id = "sn1", kind = PageItemKind.STICKY_NOTE, x = 50f, y = 60f, width = 260f, height = 220f,
-            text = "Remember theorem", bgColor = 0xFFFFF59D.toInt(), collapsed = true, isBookmark = true
+            text = "Remember theorem", bgColor = 0xFFFFF59D.toInt(), collapsed = true, isBookmark = true, rotation = 30f
         )
         val link = PageObject(
             id = "lk1", kind = PageItemKind.LINK, x = 90f, y = 300f, width = 240f, height = 64f,
             text = "See page 2", linkPageIndex = 1
         )
-        val wavy = Stroke(listOf(Point(0f, 0f), Point(50f, 50f)), 0xFF2563EB.toInt(), 5f, Tool.PENCIL, style = StrokeStyle.WAVY, opacity = 0.65f, feather = 0.8f)
+        val wavy = Stroke(
+            listOf(Point(0f, 0f), Point(50f, 50f)), 0xFF2563EB.toInt(), 5f, Tool.PENCIL,
+            style = StrokeStyle.WAVY, opacity = 0.65f, feather = 0.8f,
+            masks = listOf(EraserMask(listOf(Point(20f, 20f), Point(30f, 30f)), 18f))
+        )
         val tape = Stroke(listOf(Point(10f, 10f), Point(200f, 10f)), 0xFFF59E0B.toInt(), 40f, Tool.TAPE, revealed = true, roundCap = false, tapePattern = TapePattern.CHECKER)
         val eraserMask = Stroke(listOf(Point(20f, 20f), Point(80f, 20f)), 0, 22f, Tool.ERASER, eraserTarget = EraserTarget.HIGHLIGHTER)
         val cover = Page.coverPage(TemplateSpec(), CoverStyle.SAGE).add(wavy)
@@ -175,6 +179,8 @@ class NoteCodecTest {
         assertEquals(StrokeStyle.WAVY, p.strokes[0].style)
         assertEquals(0.65f, p.strokes[0].opacity, 0.01f)
         assertEquals(0.8f, p.strokes[0].feather, 0.01f)
+        assertEquals(1, p.strokes[0].masks.size)
+        assertEquals(18f, p.strokes[0].masks[0].width, 0.01f)
         assertEquals(Tool.TAPE, p.strokes[1].tool)
         assertTrue(p.strokes[1].revealed)
         assertEquals(false, p.strokes[1].roundCap)
@@ -187,6 +193,7 @@ class NoteCodecTest {
         assertEquals(0xFFFFF59D.toInt(), p.objects[1].bgColor)
         assertTrue(p.objects[1].collapsed)
         assertTrue(p.objects[1].isBookmark)
+        assertEquals(30f, p.objects[1].rotation, 0.01f)
         assertEquals(PageItemKind.LINK, p.objects[2].kind)
         assertEquals(1, p.objects[2].linkPageIndex)
     }

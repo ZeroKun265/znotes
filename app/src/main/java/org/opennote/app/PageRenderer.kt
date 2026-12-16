@@ -17,6 +17,7 @@ import android.text.TextPaint
 import android.util.LruCache
 import org.opennote.core.ColorHex
 import org.opennote.core.CoverStyle
+import org.opennote.core.EraserMask
 import org.opennote.core.EraserTarget
 import org.opennote.core.HighlighterBlendMode
 import org.opennote.core.Page
@@ -134,7 +135,7 @@ object PageRenderer {
         val all = if (liveMask != null) strokes + liveMask else strokes
         if (all.isEmpty()) return
 
-        val hasAnyMask = all.any { it.tool == Tool.ERASER }
+        val hasAnyMask = all.any { it.tool == Tool.ERASER || it.masks.isNotEmpty() }
         if (!hasAnyMask) {
             all.forEach { s ->
                 drawStroke(canvas, s, strokePaint, smartDarkInversion, allTapeRevealed, highlighterBlendMode)
@@ -146,8 +147,9 @@ object PageRenderer {
             val s = all[i]
             if (s.tool == Tool.ERASER) continue
 
-            // Find all subsequent precision eraser masks that apply to stroke `s`
-            val masks = mutableListOf<Stroke>()
+            // Collect per-stroke attached masks + any legacy subsequent Tool.ERASER / liveMask strokes
+            val masks = ArrayList<EraserMask>(s.masks.size + 2)
+            masks.addAll(s.masks)
             for (j in (i + 1) until all.size) {
                 val m = all[j]
                 if (m.tool != Tool.ERASER) continue
@@ -156,7 +158,7 @@ object PageRenderer {
                     EraserTarget.HIGHLIGHTER -> s.tool == Tool.HIGHLIGHTER
                     EraserTarget.TAPE -> s.tool == Tool.TAPE
                 }
-                if (applies) masks.add(m)
+                if (applies) masks.add(EraserMask(m.points, m.width))
             }
 
             if (masks.isEmpty()) {
@@ -166,7 +168,7 @@ object PageRenderer {
                 if (bounds != null) {
                     // Only apply masks whose bounding boxes overlap this stroke
                     val intersecting = masks.filter { m ->
-                        val mb = strokeBounds(m)
+                        val mb = maskBounds(m)
                         mb != null && RectF.intersects(bounds, mb)
                     }
                     if (intersecting.isEmpty()) {
@@ -190,7 +192,7 @@ object PageRenderer {
         }
     }
 
-    private fun drawEraserMaskCutout(canvas: Canvas, mask: Stroke) {
+    private fun drawEraserMaskCutout(canvas: Canvas, mask: EraserMask) {
         if (mask.points.isEmpty()) return
         maskCutPaint.strokeWidth = mask.width.coerceAtLeast(4f)
         maskCutPaint.xfermode = dstOutXfermode
@@ -201,17 +203,20 @@ object PageRenderer {
         }
     }
 
-    private fun strokeBounds(s: Stroke): RectF? {
-        if (s.points.isEmpty()) return null
+    private fun strokeBounds(s: Stroke): RectF? = pointsBounds(s.points, s.width * 1.4f + 16f)
+
+    private fun maskBounds(m: EraserMask): RectF? = pointsBounds(m.points, m.width * 1.4f + 16f)
+
+    private fun pointsBounds(points: List<Point>, pad: Float): RectF? {
+        if (points.isEmpty()) return null
         var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE
         var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
-        for (p in s.points) {
+        for (p in points) {
             if (p.x < minX) minX = p.x
             if (p.y < minY) minY = p.y
             if (p.x > maxX) maxX = p.x
             if (p.y > maxY) maxY = p.y
         }
-        val pad = s.width * 1.4f + 16f
         return RectF(minX - pad, minY - pad, maxX + pad, maxY + pad)
     }
 
@@ -354,6 +359,11 @@ object PageRenderer {
         val ew = obj.effectiveWidth()
         val eh = obj.effectiveHeight()
         val rect = RectF(obj.x, obj.y, obj.x + ew, obj.y + eh)
+        val rotated = abs(obj.rotation) > 0.05f
+        if (rotated) {
+            canvas.save()
+            canvas.rotate(obj.rotation, rect.centerX(), rect.centerY())
+        }
         when (obj.kind) {
             PageItemKind.IMAGE -> {
                 val bmp = obj.assetPath?.let(assetLookup)
@@ -465,6 +475,9 @@ object PageRenderer {
                 layout.draw(canvas)
                 canvas.restore()
             }
+        }
+        if (rotated) {
+            canvas.restore()
         }
     }
 

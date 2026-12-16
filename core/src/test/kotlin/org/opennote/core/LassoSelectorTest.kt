@@ -25,4 +25,40 @@ class LassoSelectorTest {
         assertTrue(LassoSelector.containsPoint(Point(50f, 50f), poly))
         assertFalse(LassoSelector.containsPoint(Point(150f, 50f), poly))
     }
+
+    @Test
+    fun lowThresholdSelectsCrossingStrokesAndEdgeTouchingObjects() {
+        val poly = listOf(Point(40f, 40f), Point(70f, 40f), Point(70f, 70f), Point(40f, 70f))
+        // Long straight line whose endpoints are both far outside the small lasso box
+        val crossingLine = Stroke(listOf(Point(0f, 55f), Point(200f, 55f)), 0xFF000000.toInt(), 4f)
+        assertEquals(listOf(crossingLine), LassoSelector.selectStrokes(listOf(crossingLine), poly))
+
+        // Large image whose center (200, 200) is far outside the lasso, but its top-left corner overlaps (60, 60)
+        val bigImg = PageObject("img1", PageItemKind.IMAGE, 60f, 60f, 280f, 280f)
+        assertEquals(listOf(bigImg), LassoSelector.selectObjects(listOf(bigImg), poly))
+    }
+
+    @Test
+    fun transformAndRotatePreserveAttachedEraserMasks() {
+        val mask = EraserMask(listOf(Point(50f, 50f), Point(60f, 50f)), width = 20f)
+        val hl = Stroke(
+            points = listOf(Point(0f, 50f), Point(100f, 50f)),
+            color = 0xFFFDE047.toInt(),
+            width = 30f,
+            tool = Tool.HIGHLIGHTER,
+            masks = listOf(mask)
+        )
+        val resized = LassoSelector.transformStroke(hl, 0f, 0f, 10f, 20f, 2f, 2f)
+        assertEquals(1, resized.masks.size)
+        assertEquals(40f, resized.masks[0].width, 0.01f)
+        assertEquals(110f, resized.masks[0].points[0].x, 0.01f)
+        assertEquals(120f, resized.masks[0].points[0].y, 0.01f)
+
+        val rotated = LassoSelector.rotateStroke(hl, 50f, 50f, 90f)
+        assertEquals(1, rotated.masks.size)
+        assertEquals(50f, rotated.masks[0].points[0].x, 0.01f)
+        assertEquals(50f, rotated.masks[0].points[0].y, 0.01f)
+        assertEquals(50f, rotated.masks[0].points[1].x, 0.01f)
+        assertEquals(60f, rotated.masks[0].points[1].y, 0.01f)
+    }
 }

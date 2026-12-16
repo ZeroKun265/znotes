@@ -17,6 +17,7 @@ import org.opennote.core.AppLanguage
 import org.opennote.core.ColorTheme
 import org.opennote.core.PalmRejectionMode
 import org.opennote.core.StylusButtonAction
+import org.opennote.core.StylusGestureAction
 import org.opennote.core.TrashRetention
 import org.opennote.core.ViewMode
 
@@ -137,6 +138,16 @@ object SettingsDialogs {
         StylusButtonAction.PAN_HOLD -> "Pan / Hand (Hold)"
         StylusButtonAction.UNDO -> "Undo"
         StylusButtonAction.NONE -> "None"
+    }
+
+    fun stylusGestureLabel(a: StylusGestureAction): String = when (a) {
+        StylusGestureAction.NONE -> "Off"
+        StylusGestureAction.SWITCH_BRUSH -> "Switch Brush"
+        StylusGestureAction.SWITCH_LAST_TOOL -> "Switch to Last Tool"
+        StylusGestureAction.SWITCH_LASSO -> "Switch Lasso"
+        StylusGestureAction.SWITCH_ERASER -> "Switch Eraser"
+        StylusGestureAction.UNDO -> "Undo"
+        StylusGestureAction.REDO -> "Redo"
     }
 
     fun languageLabel(l: AppLanguage): String = when (l) {

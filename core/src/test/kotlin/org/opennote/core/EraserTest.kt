@@ -61,4 +61,34 @@ class EraserTest {
         val path = listOf(Point(5f, 0f), Point(5f, 10f))
         assertTrue(Eraser.findStrokesToErase(listOf(stroke), path).contains(stroke))
     }
+
+    @Test
+    fun precisionMaskAttachesOnPartialEraseAndDeletesWhenFullyCovered() {
+        val hl = Stroke(
+            points = listOf(Point(0f, 50f), Point(200f, 50f)),
+            color = 0xFFFCA5A5.toInt(),
+            width = 20f,
+            tool = Tool.HIGHLIGHTER
+        )
+        // Partial cutout in the middle keeps the stroke with 1 attached EraserMask
+        val afterPartial = Eraser.applyPrecisionMask(
+            strokes = listOf(hl),
+            layerId = DEFAULT_LAYER_ID,
+            maskPoints = listOf(Point(100f, 40f), Point(100f, 60f)),
+            maskDiameter = 26f,
+            target = EraserTarget.HIGHLIGHTER
+        )!!
+        assertEquals(1, afterPartial.size)
+        assertEquals(1, afterPartial[0].masks.size)
+
+        // Full-coverage precision mask across the entire stroke permanently deletes it
+        val afterFull = Eraser.applyPrecisionMask(
+            strokes = afterPartial,
+            layerId = DEFAULT_LAYER_ID,
+            maskPoints = listOf(Point(-10f, 50f), Point(210f, 50f)),
+            maskDiameter = 32f,
+            target = EraserTarget.HIGHLIGHTER
+        )!!
+        assertTrue(afterFull.isEmpty(), "Expected 100%-masked stroke to be permanently deleted")
+    }
 }
