@@ -59,6 +59,7 @@ enum class EditorToolSlot(val label: String) {
     STICKER("Stickers"),
     LINK("Hyperlink"),
     RULER("Ruler"),
+    EYEDROPPER("Color Picker"),
     HAND("Pan / Hand")
 }
 

@@ -92,6 +92,9 @@
     <string name="split_swap">Scambia le viste</string>
     <string name="split_pick_note">Scegli nota per schermo diviso</string>
     <string name="split_close">Chiudi schermo diviso</string>
+    <string name="eyedropper_tool">Contagocce (Selettore colore)</string>
+    <string name="eyedropper_hint">Trascina ovunque per prelevare un colore • Rilascia per copiare</string>
+    <string name="eyedropper_copied">Copiato %1$s negli appunti</string>
 
     <!-- Exports & History -->
     <string name="exported_pdf">PDF esportato</string>

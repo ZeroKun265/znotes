@@ -2,6 +2,7 @@ package com.zerokun265.znotes
 
 import android.content.Context
 import android.util.Log
+import com.zerokun265.znotes.core.ColorHex
 import com.zerokun265.znotes.core.Library
 import com.zerokun265.znotes.core.LibraryCodec
 import com.zerokun265.znotes.core.NoteCodec
@@ -53,7 +54,7 @@ class LibraryStore(private val context: Context) {
             } else {
                 val lib = Library()
                 val folder = lib.createFolder("Welcome", color = "#FF3B82F6")
-                lib.createNote("Getting started", folderId = folder.id)
+                seedGettingStartedNote(lib, folder.id)
                 save(lib)
                 lib
             }
@@ -61,6 +62,35 @@ class LibraryStore(private val context: Context) {
             Log.w(TAG, "library load failed, starting fresh", e)
             backupIfCorrupt(file)
             Library()
+        }
+    }
+
+    private fun seedGettingStartedNote(lib: Library, folderId: String) {
+        val assetBytes = runCatching {
+            context.assets.open(GETTING_STARTED_ASSET).use { it.readBytes() }
+        }.getOrNull()
+        val parsed = assetBytes?.let { bytes ->
+            runCatching { bytes.inputStream().use { NoteCodec.readDoc(it) } }.getOrNull()
+        }
+        val note = if (parsed != null) {
+            val tpl = parsed.defaultTemplate
+            lib.createNote(
+                title = "Getting started",
+                folderId = folderId,
+                kind = parsed.kind,
+                template = tpl.template,
+                patternSpacing = tpl.spacing,
+                patternColor = ColorHex.format(tpl.patternColor),
+                paperColor = ColorHex.format(tpl.paperColor),
+                pageCount = parsed.pages.size.coerceAtLeast(1),
+                cover = parsed.cover
+            )
+        } else {
+            lib.createNote("Getting started", folderId = folderId)
+        }
+        if (assetBytes != null) {
+            if (!notesDir.exists()) notesDir.mkdirs()
+            atomicWrite(noteFile(note.id)) { out -> out.write(assetBytes) }
         }
     }
 
@@ -142,6 +172,7 @@ class LibraryStore(private val context: Context) {
 
     companion object {
         const val PDF_SIDECAR_PREFIX = "file:"
+        private const val GETTING_STARTED_ASSET = "getting_started.onote"
         private const val TAG = "LibraryStore"
         private val ioLock = Any()
         @Volatile private var pendingOpenId: String? = null

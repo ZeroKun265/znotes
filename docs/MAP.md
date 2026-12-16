@@ -38,6 +38,7 @@ app/src/main/java/com/zerokun265/znotes/PageRenderer.kt: procedural graphite pen
 app/src/main/java/com/zerokun265/znotes/PaletteDialog.kt: built-in and custom ink color palette manager
 app/src/main/java/com/zerokun265/znotes/PaperPreviewView.kt: live miniature paper preview for dialogs and library cards
 app/src/main/java/com/zerokun265/znotes/PdfPageRenderCache.kt: zero-flicker ARGB_8888 base + 1:1 viewport detail tile + disk-cached PDF thumbnail renderer
+app/src/main/java/com/zerokun265/znotes/ScreenEyedropperOverlay.kt: full-screen PixelCopy color picker loupe that copies sampled #RRGGBB hex to clipboard
 app/src/main/java/com/zerokun265/znotes/SettingsActivity.kt: settings screen for display/12 themes/8 icons, cloud/backup, stylus/gestures, language, about
 app/src/main/java/com/zerokun265/znotes/SettingsDialogs.kt: enum/icon visual picker and cloud placeholder dialogs for SettingsActivity
 app/src/main/java/com/zerokun265/znotes/SettingsStore.kt: synchronized load/save for settings.json via temp+rename

@@ -47,6 +47,7 @@ class EditorToolbarHelper(
     private val onInsertSticker: () -> Unit,
     private val onInsertStickyNote: () -> Unit,
     private val onInsertLink: () -> Unit,
+    private val onPickScreenColor: () -> Unit = {},
     private val onOpenPalettes: (ToolPreset) -> Unit,
     private val onCustomizeToolbar: () -> Unit
 ) {
@@ -205,6 +206,7 @@ class EditorToolbarHelper(
                         refresh()
                     }
                 }
+                EditorToolSlot.EYEDROPPER -> addActionButton(toolsRow, iconRes, preset.slot.label, preset.iconColor, onPickScreenColor)
                 else -> addPresetButton(preset, iconRes)
             }
         }
@@ -229,6 +231,9 @@ class EditorToolbarHelper(
         // ---- Middle Sliding Zone: Global Palette + Swatches + Global Quick Sizes ----
         val curPreset = activePreset()
         val activePalette = settings.paletteById(curPreset.paletteId)
+        addActionButton(propsRow, R.drawable.ic_eyedropper, context.getString(R.string.eyedropper_tool), 0) {
+            onPickScreenColor()
+        }
         addActionButton(propsRow, R.drawable.ic_palette, "Palette: ${activePalette.name}", 0) {
             onOpenPalettes(activePreset())
         }
@@ -448,7 +453,7 @@ class EditorToolbarHelper(
     }
 
     private fun isActionSlot(slot: EditorToolSlot): Boolean = slot in setOf(
-        EditorToolSlot.IMAGE, EditorToolSlot.STICKER, EditorToolSlot.STICKY_NOTE, EditorToolSlot.LINK, EditorToolSlot.RULER
+        EditorToolSlot.IMAGE, EditorToolSlot.STICKER, EditorToolSlot.STICKY_NOTE, EditorToolSlot.LINK, EditorToolSlot.RULER, EditorToolSlot.EYEDROPPER
     )
 
     private fun isConfigurable(slot: EditorToolSlot): Boolean = slot in setOf(
@@ -473,6 +478,7 @@ class EditorToolbarHelper(
         EditorToolSlot.STICKER -> R.drawable.ic_sticker
         EditorToolSlot.LINK -> R.drawable.ic_link
         EditorToolSlot.RULER -> R.drawable.ic_ruler
+        EditorToolSlot.EYEDROPPER -> R.drawable.ic_eyedropper
         EditorToolSlot.HAND -> R.drawable.ic_pan
     }
 

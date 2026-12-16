@@ -92,6 +92,9 @@
     <string name="split_swap">Swap split panes</string>
     <string name="split_pick_note">Choose note for split view</string>
     <string name="split_close">Close split screen</string>
+    <string name="eyedropper_tool">Color Picker (Eyedropper)</string>
+    <string name="eyedropper_hint">Drag anywhere to pick a color • Release to copy</string>
+    <string name="eyedropper_copied">Copied %1$s to clipboard</string>
 
     <!-- Exports & History -->
     <string name="exported_pdf">Exported PDF</string>

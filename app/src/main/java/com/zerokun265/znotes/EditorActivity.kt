@@ -103,6 +103,8 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     private lateinit var workAreaView: FrameLayout
     private var readingMode = false
     private var pendingImageTarget: Triple<Int, Float, Float>? = null
+    private var internalCopyTimestampMs: Long = 0L
+    private var systemClipSigAtInternalCopy: String? = null
 
     private var library: Library = Library()
     private var noteId: String? = null
@@ -353,6 +355,10 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
                 StudyToolsHelper.showLinkDialog(this, (cx - 120f).coerceAtLeast(12f), (cy - 30f).coerceAtLeast(12f), activeInk().getDocument().pages.size.coerceAtLeast(1), null) {
                     activeInk().insertObjectOnPage(pIdx, it)
                 }
+            },
+            onPickScreenColor = {
+                inlineTextOverlay.commitAndClose()
+                ScreenEyedropperOverlay.start(this)
             },
             onOpenPalettes = { targetPreset -> openGlobalPaletteDialog(targetPreset) },
             onCustomizeToolbar = {
@@ -815,8 +821,16 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             orientation = LinearLayout.HORIZONTAL; background = pillBg()
             setPadding(UiUtils.dp(context, 6), UiUtils.dp(context, 2), UiUtils.dp(context, 6), UiUtils.dp(context, 2))
         }
-        lassoRow.addView(pillBtn(getString(R.string.action_copy)) { if (activeInk().copyLassoSelection()) Toast.makeText(this, getString(R.string.copied), Toast.LENGTH_SHORT).show() })
-        lassoRow.addView(pillBtn(getString(R.string.action_cut)) { activeInk().cutLassoSelection() })
+        lassoRow.addView(pillBtn(getString(R.string.action_copy)) {
+            if (activeInk().copyLassoSelection()) {
+                recordInternalClipboardCopy()
+                Toast.makeText(this, getString(R.string.copied), Toast.LENGTH_SHORT).show()
+            }
+        })
+        lassoRow.addView(pillBtn(getString(R.string.action_cut)) {
+            activeInk().cutLassoSelection()
+            recordInternalClipboardCopy()
+        })
         lassoRow.addView(pillBtn(getString(R.string.action_paste)) { activeInk().pasteLassoSelection() })
         lassoRow.addView(pillBtn(getString(R.string.action_dup)) { activeInk().duplicateLassoSelection() })
         lassoRow.addView(pillBtn(getString(R.string.action_color)) {
@@ -847,7 +861,12 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         objRow.addView(objEditBtn)
         objRow.addView(objCollapseBtn)
         objRow.addView(objBookmarkBtn)
-        objRow.addView(pillBtn(getString(R.string.action_copy)) { if (activeInk().copySelectedObject()) Toast.makeText(this, getString(R.string.copied), Toast.LENGTH_SHORT).show() })
+        objRow.addView(pillBtn(getString(R.string.action_copy)) {
+            if (activeInk().copySelectedObject()) {
+                recordInternalClipboardCopy()
+                Toast.makeText(this, getString(R.string.copied), Toast.LENGTH_SHORT).show()
+            }
+        })
         objRow.addView(pillBtn(getString(R.string.action_duplicate)) { activeInk().duplicateSelectedObject() })
         objRow.addView(pillBtn(getString(R.string.action_delete)) { activeInk().deleteSelectedObject() })
         objRow.addView(pillBtn(getString(R.string.action_done)) { activeInk().clearObjectSelection() })
@@ -1179,9 +1198,39 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         menu.show()
     }
 
+    private fun currentSystemClipSignature(clip: android.content.ClipData?): String? {
+        if (clip == null || clip.itemCount == 0) return null
+        val item = clip.getItemAt(0)
+        return "${clip.description.timestamp}|${item.uri}|${item.text}"
+    }
+
+    private fun recordInternalClipboardCopy() {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        internalCopyTimestampMs = System.currentTimeMillis()
+        systemClipSigAtInternalCopy = currentSystemClipSignature(cm?.primaryClip)
+    }
+
     private fun handleSmartPasteAt(pageIdx: Int, pageX: Float, pageY: Float) {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         val clip = cm?.primaryClip
+        val curSig = currentSystemClipSignature(clip)
+        val curInk = activeInk()
+
+        // Prefer internal ZNotes copied strokes/objects whenever the user copied them more recently
+        // than any external system clipboard image/text!
+        val systemClipChangedSinceInternalCopy = curSig != null && curSig != systemClipSigAtInternalCopy
+        val systemClipNewer = clip != null &&
+            clip.description.timestamp > 0L &&
+            clip.description.timestamp > internalCopyTimestampMs
+        val preferInternal = curInk.hasLassoClipboard() &&
+            internalCopyTimestampMs > 0L &&
+            !systemClipChangedSinceInternalCopy &&
+            !systemClipNewer
+
+        if (preferInternal && curInk.pasteClipboardAt(pageIdx, pageX, pageY)) {
+            return
+        }
+
         if (clip != null && clip.itemCount > 0) {
             for (i in 0 until clip.itemCount) {
                 val uri = clip.getItemAt(i).uri
@@ -1195,7 +1244,6 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
                 }
             }
         }
-        val curInk = activeInk()
         if (curInk.hasLassoClipboard() && curInk.pasteClipboardAt(pageIdx, pageX, pageY)) {
             return
         }

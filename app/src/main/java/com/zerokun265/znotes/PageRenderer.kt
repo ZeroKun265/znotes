@@ -64,7 +64,8 @@ object PageRenderer {
     private val pencilStampCache = object : LruCache<Long, Array<Bitmap>>(32) {}
     private val tapeShaderCache = object : LruCache<Long, BitmapShader>(48) {}
     private val tapeOutlineCache = object : LruCache<Int, Path>(64) {}
-    private val smoothPathCache = object : LruCache<Int, Pair<WeakReference<List<Point>>, Path>>(256) {}
+    private data class CachedSmoothPath(val ref: WeakReference<List<Point>>, val size: Int, val path: Path)
+    private val smoothPathCache = object : LruCache<Int, CachedSmoothPath>(256) {}
 
     private data class PageNodeKey(
         val pageIdentity: Int,
@@ -314,7 +315,7 @@ object PageRenderer {
                 if (activeLive != null && bounds != null) {
                     val saveId = canvas.saveLayer(bounds, null)
                     drawRevealedTapeWithPerimeter(canvas, s, intersectingCommitted, strokePaint)
-                    drawEraserMaskCutout(canvas, EraserMask(activeLive.points, activeLive.width))
+                    drawEraserMaskCutout(canvas, EraserMask(activeLive.points, activeLive.width), cacheable = false)
                     canvas.restoreToCount(saveId)
                 } else {
                     drawRevealedTapeWithPerimeter(canvas, s, intersectingCommitted, strokePaint)
@@ -344,7 +345,7 @@ object PageRenderer {
                         // Inside the offscreen layer, draw with normal SRC_OVER, then punch out DST_OUT masks
                         drawStroke(canvas, s, strokePaint, smartDarkInversion, allTapeRevealed, HighlighterBlendMode.NORMAL)
                         for (m in intersecting) {
-                            drawEraserMaskCutout(canvas, m)
+                            drawEraserMaskCutout(canvas, m, cacheable = (liveMask == null || m.points !== liveMask.points))
                         }
                         canvas.restoreToCount(saveId)
                     }
@@ -353,14 +354,14 @@ object PageRenderer {
         }
     }
 
-    private fun drawEraserMaskCutout(canvas: Canvas, mask: EraserMask) {
+    private fun drawEraserMaskCutout(canvas: Canvas, mask: EraserMask, cacheable: Boolean = true) {
         if (mask.points.isEmpty()) return
         maskCutPaint.strokeWidth = mask.width.coerceAtLeast(4f)
         maskCutPaint.xfermode = dstOutXfermode
         if (mask.points.size == 1) {
             canvas.drawPoint(mask.points[0].x, mask.points[0].y, maskCutPaint)
         } else {
-            canvas.drawPath(buildSmoothPath(mask.points, cacheable = true), maskCutPaint)
+            canvas.drawPath(buildSmoothPath(mask.points, cacheable = cacheable), maskCutPaint)
         }
     }
 
@@ -1516,9 +1517,9 @@ object PageRenderer {
         if (cacheable) {
             val key = System.identityHashCode(points)
             val hit = smoothPathCache.get(key)
-            if (hit != null && hit.first.get() === points) return hit.second
+            if (hit != null && hit.ref.get() === points && hit.size == points.size) return hit.path
             val built = buildSmoothPathUncached(points)
-            smoothPathCache.put(key, WeakReference(points) to built)
+            smoothPathCache.put(key, CachedSmoothPath(WeakReference(points), points.size, built))
             return built
         }
         return buildSmoothPathUncached(points)

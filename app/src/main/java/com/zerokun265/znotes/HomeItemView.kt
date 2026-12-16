@@ -10,6 +10,7 @@ import android.text.format.DateUtils
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -50,7 +51,7 @@ class HomeItemView(context: Context, private val settings: AppSettings = AppSett
     }
     private val badge = TextView(context)
     private val coverSpine = View(context)
-    private val tagRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+    private val tagRow = TagWrapLayout(context, UiUtils.dp(context, 4), UiUtils.dp(context, 4))
     private val checkBadge = TextView(context)
     private val footer = LinearLayout(context)
     private val titleView = TextView(context)
@@ -297,13 +298,14 @@ class HomeItemView(context: Context, private val settings: AppSettings = AppSett
             return
         }
         tagRow.visibility = View.VISIBLE
-        tags.take(3).forEach { tag ->
+        tags.forEach { tag ->
             val c = runCatching { ColorHex.parse(tag.color) }.getOrDefault(Color.BLUE)
             val (fill, border, txt) = UiUtils.contrastingTagColors(context, c)
             tagRow.addView(TextView(context).apply {
                 text = tag.name
                 textSize = 9.5f
                 maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
                 setTextColor(txt)
                 setPadding(UiUtils.dp(context, 6), UiUtils.dp(context, 2), UiUtils.dp(context, 6), UiUtils.dp(context, 2))
                 background = GradientDrawable().apply {
@@ -312,10 +314,7 @@ class HomeItemView(context: Context, private val settings: AppSettings = AppSett
                     setColor(fill)
                     setStroke(UiUtils.dp(context, 1), border)
                 }
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = UiUtils.dp(context, 3)
-                    marginEnd = UiUtils.dp(context, 4)
-                }
+                layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             })
         }
     }
@@ -326,6 +325,81 @@ class HomeItemView(context: Context, private val settings: AppSettings = AppSett
             shape = GradientDrawable.RECTANGLE
             cornerRadius = UiUtils.dpF(context, 8f)
             setColor(bgColor)
+        }
+    }
+
+    /** Lightweight wrapping flow layout so many tags carry over cleanly onto multiple lines. */
+    private class TagWrapLayout(
+        context: Context,
+        private val hGap: Int,
+        private val vGap: Int
+    ) : ViewGroup(context) {
+        init {
+            setPadding(0, UiUtils.dp(context, 4), 0, 0)
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val maxW = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED) {
+                Int.MAX_VALUE
+            } else {
+                MeasureSpec.getSize(widthMeasureSpec)
+            }
+            val availW = (maxW - paddingLeft - paddingRight).coerceAtLeast(0)
+            var lineW = 0
+            var lineH = 0
+            var totalH = paddingTop + paddingBottom
+            var maxLineW = 0
+
+            val childWSpec = MeasureSpec.makeMeasureSpec(availW, MeasureSpec.AT_MOST)
+            val childHSpec = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+
+            for (i in 0 until childCount) {
+                val child = getChildAt(i)
+                if (child.visibility == View.GONE) continue
+                child.measure(childWSpec, childHSpec)
+                val cw = child.measuredWidth
+                val ch = child.measuredHeight
+                if (lineW > 0 && lineW + hGap + cw > availW) {
+                    totalH += lineH + vGap
+                    maxLineW = maxOf(maxLineW, lineW)
+                    lineW = cw
+                    lineH = ch
+                } else {
+                    lineW = if (lineW == 0) cw else lineW + hGap + cw
+                    lineH = maxOf(lineH, ch)
+                }
+            }
+            if (lineH > 0) {
+                totalH += lineH
+                maxLineW = maxOf(maxLineW, lineW)
+            }
+            val finalW = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.EXACTLY) {
+                maxW
+            } else {
+                (maxLineW + paddingLeft + paddingRight).coerceAtMost(maxW)
+            }
+            setMeasuredDimension(finalW, resolveSize(totalH, heightMeasureSpec))
+        }
+
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            val availW = (r - l - paddingLeft - paddingRight).coerceAtLeast(0)
+            var x = paddingLeft
+            var y = paddingTop
+            var lineH = 0
+            for (i in 0 until childCount) {
+                val child = getChildAt(i)
+                if (child.visibility == View.GONE) continue
+                val cw = child.measuredWidth
+                val ch = child.measuredHeight
+                if (x > paddingLeft && (x - paddingLeft) + cw > availW) {
+                    x = paddingLeft
+                    y += lineH + vGap
+                    lineH = 0
+                }
+                child.layout(x, y, x + cw, y + ch)
+                x += cw + hGap
+                lineH = maxOf(lineH, ch)
+            }
         }
     }
 }
