@@ -23,7 +23,9 @@ internal data class StrokeDto(
     val tapePattern: String = "striped",
     val isRectTape: Boolean = false,
     val eraserTarget: String = "all",
-    val masks: List<EraserMaskDto> = emptyList()
+    val masks: List<EraserMaskDto> = emptyList(),
+    val audioClipId: String? = null,
+    val audioTimeMs: Long? = null
 )
 
 @Serializable
@@ -49,6 +51,11 @@ internal data class PageObjectDto(
     val collapsed: Boolean = false,
     val isBookmark: Boolean = false,
     val rotation: Float = 0f,
+    val shapeType: String? = null,
+    val fillColor: String = "#00000000",
+    val gradientEndColor: String = "#00000000",
+    val strokeWidth: Float = 4f,
+    val hasShadow: Boolean = false,
     val layerId: String = DEFAULT_LAYER_ID
 )
 
@@ -79,6 +86,8 @@ internal data class PageDto(
     val patternColor: String = "#FF808080",
     val paperColor: String = "#FFFFFFFF",
     val backgroundAsset: String? = null,
+    val pdfAssetPath: String? = null,
+    val pdfPageIndex: Int? = null,
     val strokes: List<StrokeDto> = emptyList(),
     val objects: List<PageObjectDto> = emptyList(),
     val layers: List<PageLayerDto> = listOf(PageLayerDto()),

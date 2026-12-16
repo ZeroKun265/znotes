@@ -5,6 +5,7 @@ import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
+import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
@@ -35,10 +36,18 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
+
+/** Individual laser beam stroke capturing its own color and thickness when drawn. */
+data class LaserStroke(
+    val points: MutableList<Point>,
+    val color: Int,
+    val width: Float
+)
 
 /**
  * Renders writable cover pages, regular pages, infinite whiteboards, all 8
@@ -77,7 +86,9 @@ object PageRenderer {
         allTapeRevealed: Boolean = false,
         highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL,
         hiddenObjectId: String? = null,
-        liveEraseMask: Stroke? = null
+        liveEraseMask: Stroke? = null,
+        audioReplayClipId: String? = null,
+        audioReplayPosMs: Long? = null
     ) {
         val visibleLayers = page.layers.filter { it.visible }.map { it.id }.toSet()
 
@@ -116,15 +127,18 @@ object PageRenderer {
                 strokePaint = strokePaint,
                 smartDarkInversion = smartDarkInversion,
                 allTapeRevealed = allTapeRevealed,
-                highlighterBlendMode = highlighterBlendMode
+                highlighterBlendMode = highlighterBlendMode,
+                audioReplayClipId = audioReplayClipId,
+                audioReplayPosMs = audioReplayPosMs
             )
         }
     }
 
     /**
-     * Renders a layer's strokes cleanly, applying any subsequent [Tool.ERASER]
-     * mask strokes via tight per-stroke `saveLayer` + `DST_OUT` cutouts so
-     * translucent highlighters never double-darken and paper/dots stay intact.
+     * Renders a layer's strokes cleanly, applying any attached [EraserMask]s
+     * and live eraser cutouts via tight per-stroke `saveLayer` + `DST_OUT`.
+     * When [audioReplayClipId] & [audioReplayPosMs] are set, strokes tagged to
+     * that audio clip appear live as playback passes their timestamp.
      */
     fun drawLayerStrokes(
         canvas: Canvas,
@@ -133,9 +147,16 @@ object PageRenderer {
         strokePaint: Paint,
         smartDarkInversion: Boolean,
         allTapeRevealed: Boolean,
-        highlighterBlendMode: HighlighterBlendMode
+        highlighterBlendMode: HighlighterBlendMode,
+        audioReplayClipId: String? = null,
+        audioReplayPosMs: Long? = null
     ) {
-        val all = if (liveMask != null) strokes + liveMask else strokes
+        val visibleStrokes = if (audioReplayClipId != null && audioReplayPosMs != null) {
+            strokes.filter { s ->
+                s.tool == Tool.ERASER || s.audioClipId != audioReplayClipId || (s.audioTimeMs ?: 0L) <= audioReplayPosMs
+            }
+        } else strokes
+        val all = if (liveMask != null) visibleStrokes + liveMask else visibleStrokes
         if (all.isEmpty()) return
 
         val hasAnyMask = all.any { it.tool == Tool.ERASER || it.masks.isNotEmpty() }
@@ -157,7 +178,7 @@ object PageRenderer {
                 val m = all[j]
                 if (m.tool != Tool.ERASER) continue
                 val applies = when (m.eraserTarget) {
-                    EraserTarget.ALL -> true
+                    EraserTarget.ALL -> s.tool != Tool.TAPE
                     EraserTarget.HIGHLIGHTER -> s.tool == Tool.HIGHLIGHTER
                     EraserTarget.TAPE -> s.tool == Tool.TAPE
                 }
@@ -478,9 +499,126 @@ object PageRenderer {
                 layout.draw(canvas)
                 canvas.restore()
             }
+            PageItemKind.SHAPE -> {
+                drawStyledShapeObject(canvas, obj, rect, paint, smartDarkInversion)
+            }
         }
         if (rotated) {
             canvas.restore()
+        }
+    }
+
+    private fun drawStyledShapeObject(
+        canvas: Canvas,
+        obj: PageObject,
+        rect: RectF,
+        paint: Paint,
+        smartDarkInversion: Boolean
+    ) {
+        val kind = obj.shapeType ?: "rectangle"
+        val shapePath = buildShapeObjectPath(kind, rect)
+        paint.reset()
+        paint.isAntiAlias = true
+
+        // Soft drop shadow (works consistently on HW canvas, PDF export, and PNG export)
+        if (obj.hasShadow) {
+            canvas.save()
+            canvas.translate(8f, 10f)
+            paint.style = Paint.Style.FILL
+            paint.color = Color.argb(48, 0, 0, 0)
+            canvas.drawPath(shapePath, paint)
+            canvas.restore()
+        }
+
+        // Solid fill OR LinearGradient fill
+        if (obj.fillColor != 0 || obj.gradientEndColor != 0) {
+            paint.style = Paint.Style.FILL
+            if (obj.gradientEndColor != 0) {
+                val startC = if (obj.fillColor != 0) obj.fillColor else obj.color
+                paint.shader = LinearGradient(rect.left, rect.top, rect.right, rect.bottom, startC, obj.gradientEndColor, Shader.TileMode.CLAMP)
+                paint.color = Color.WHITE
+            } else {
+                paint.shader = null
+                paint.color = obj.fillColor
+            }
+            canvas.drawPath(shapePath, paint)
+            paint.shader = null
+        }
+
+        // Border stroke
+        if (obj.strokeWidth > 0.2f) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = obj.strokeWidth
+            paint.strokeJoin = Paint.Join.ROUND
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.color = if (smartDarkInversion) SmartDarkColors.invertInk(obj.color) else obj.color
+            canvas.drawPath(shapePath, paint)
+        }
+    }
+
+    private fun buildShapeObjectPath(type: String, rect: RectF): Path = Path().apply {
+        val cx = rect.centerX()
+        val cy = rect.centerY()
+        val rx = rect.width() * 0.5f
+        val ry = rect.height() * 0.5f
+        when (type.lowercase()) {
+            "rectangle" -> addRect(rect, Path.Direction.CW)
+            "rounded_rect" -> {
+                val r = (minOf(rect.width(), rect.height()) * 0.18f).coerceIn(8f, 44f)
+                addRoundRect(rect, r, r, Path.Direction.CW)
+            }
+            "circle" -> {
+                val r = minOf(rx, ry)
+                addCircle(cx, cy, r, Path.Direction.CW)
+            }
+            "ellipse" -> addOval(rect, Path.Direction.CW)
+            "triangle" -> {
+                moveTo(cx, rect.top)
+                lineTo(rect.right, rect.bottom)
+                lineTo(rect.left, rect.bottom)
+                close()
+            }
+            "diamond" -> {
+                moveTo(cx, rect.top)
+                lineTo(rect.right, cy)
+                lineTo(cx, rect.bottom)
+                lineTo(rect.left, cy)
+                close()
+            }
+            "pentagon", "hexagon" -> {
+                val sides = if (type.lowercase() == "pentagon") 5 else 6
+                for (i in 0 until sides) {
+                    val a = -PI / 2.0 + i * (2.0 * PI / sides)
+                    val px = cx + (rx * cos(a)).toFloat()
+                    val py = cy + (ry * sin(a)).toFloat()
+                    if (i == 0) moveTo(px, py) else lineTo(px, py)
+                }
+                close()
+            }
+            "star" -> {
+                for (i in 0 until 10) {
+                    val a = -PI / 2.0 + i * (PI / 5.0)
+                    val f = if (i % 2 == 0) 1f else 0.40f
+                    val px = cx + (rx * f * cos(a)).toFloat()
+                    val py = cy + (ry * f * sin(a)).toFloat()
+                    if (i == 0) moveTo(px, py) else lineTo(px, py)
+                }
+                close()
+            }
+            "arrow" -> {
+                val shaftTop = cy - ry * 0.35f
+                val shaftBot = cy + ry * 0.35f
+                val headX = rect.left + rect.width() * 0.62f
+                moveTo(rect.left, shaftTop)
+                lineTo(headX, shaftTop)
+                lineTo(headX, rect.top)
+                lineTo(rect.right, cy)
+                lineTo(headX, rect.bottom)
+                lineTo(headX, shaftBot)
+                lineTo(rect.left, shaftBot)
+                close()
+            }
+            else -> addRect(rect, Path.Direction.CW)
         }
     }
 
@@ -781,13 +919,11 @@ object PageRenderer {
 
     /**
      * Draws one or more laser strokes as UNIFORM continuous smooth paths with
-     * glowing neon bloom (no dotted segments!).
+     * glowing neon bloom—each stroke retains its OWN color and width individually!
      */
     fun drawLaserStrokes(
         canvas: Canvas,
-        strokes: List<List<Point>>,
-        color: Int,
-        baseWidth: Float,
+        strokes: List<LaserStroke>,
         life: Float,
         tailMode: Boolean,
         paint: Paint
@@ -795,40 +931,40 @@ object PageRenderer {
         if (strokes.isEmpty() || life <= 0.01f) return
         paint.reset()
         paint.isAntiAlias = true
-        paint.style = Paint.Style.STROKE
         paint.strokeCap = Paint.Cap.ROUND
         paint.strokeJoin = Paint.Join.ROUND
-
-        val r = Color.red(color)
-        val g = Color.green(color)
-        val b = Color.blue(color)
-        val w = baseWidth.coerceIn(3f, 18f)
         val ease = life * life
 
         if (tailMode) {
-            val paths = strokes.mapNotNull { pts ->
-                if (pts.size >= 2) buildSmoothPath(pts) else null
-            }
-            if (paths.isNotEmpty()) {
+            paint.style = Paint.Style.STROKE
+            strokes.forEach { ls ->
+                if (ls.points.size < 2) return@forEach
+                val path = buildSmoothPath(ls.points)
+                val r = Color.red(ls.color); val g = Color.green(ls.color); val b = Color.blue(ls.color)
+                val w = ls.width.coerceIn(3f, 22f)
+
                 paint.color = Color.argb((44 * ease).toInt().coerceIn(0, 255), r, g, b)
                 paint.strokeWidth = w * 4.2f
-                paths.forEach { canvas.drawPath(it, paint) }
+                canvas.drawPath(path, paint)
 
                 paint.color = Color.argb((105 * ease).toInt().coerceIn(0, 255), r, g, b)
                 paint.strokeWidth = w * 2.4f
-                paths.forEach { canvas.drawPath(it, paint) }
+                canvas.drawPath(path, paint)
 
                 paint.color = Color.argb((225 * life).toInt().coerceIn(0, 255), r, g, b)
                 paint.strokeWidth = w * 1.35f
-                paths.forEach { canvas.drawPath(it, paint) }
+                canvas.drawPath(path, paint)
 
                 paint.color = Color.argb((245 * life).toInt().coerceIn(0, 255), 255, 255, 255)
                 paint.strokeWidth = w * 0.55f
-                paths.forEach { canvas.drawPath(it, paint) }
+                canvas.drawPath(path, paint)
             }
         }
 
-        val tip = strokes.lastOrNull()?.lastOrNull() ?: return
+        val lastLaser = strokes.lastOrNull() ?: return
+        val tip = lastLaser.points.lastOrNull() ?: return
+        val r = Color.red(lastLaser.color); val g = Color.green(lastLaser.color); val b = Color.blue(lastLaser.color)
+        val w = lastLaser.width.coerceIn(3f, 22f)
         paint.style = Paint.Style.FILL
         paint.color = Color.argb((68 * ease).toInt().coerceIn(0, 255), r, g, b)
         canvas.drawCircle(tip.x, tip.y, w * 2.6f, paint)
@@ -893,13 +1029,18 @@ object PageRenderer {
         paint.strokeJoin = Paint.Join.ROUND
 
         if (revealed) {
-            paint.color = Color.argb(46, Color.red(color), Color.green(color), Color.blue(color))
+            // Compute the true outer perimeter outline of the tape strip (not a dotted centerline!)
+            val outlinePath = Path()
             paint.strokeWidth = tapeW
-            canvas.drawPath(path, paint)
-            paint.color = Color.argb(135, Color.red(color), Color.green(color), Color.blue(color))
+            paint.getFillPath(path, outlinePath)
+            paint.style = Paint.Style.FILL
+            paint.color = Color.argb(46, Color.red(color), Color.green(color), Color.blue(color))
+            canvas.drawPath(outlinePath, paint)
+            paint.style = Paint.Style.STROKE
+            paint.color = Color.argb(145, Color.red(color), Color.green(color), Color.blue(color))
             paint.strokeWidth = 2.4f
             paint.pathEffect = DashPathEffect(floatArrayOf(10f, 8f), 0f)
-            canvas.drawPath(path, paint)
+            canvas.drawPath(outlinePath, paint)
             clearPaintEffects(paint)
             return
         }

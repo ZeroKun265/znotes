@@ -151,6 +151,19 @@ class ShapeRecognizerTest {
     }
 
     @Test
+    fun recognizesCircularArc() {
+        // 135-degree smooth open circular arc
+        val arc = (0..24).map { i ->
+            val a = -PI * 0.75 + (i / 24.0) * (PI * 0.75)
+            Point(200f + (120f * cos(a)).toFloat(), 200f + (120f * sin(a)).toFloat())
+        }
+        val res = ShapeRecognizer.recognizeDetailed(arc)
+        assertNotNull(res)
+        assertEquals(ShapeKind.ARC, res.kind)
+        assertTrue(res.points.size >= 40)
+    }
+
+    @Test
     fun ignoresTinyOrOpenScribble() {
         val raw = listOf(Point(0f, 0f), Point(5f, 5f))
         assertNull(ShapeRecognizer.recognizeDetailed(raw))

@@ -111,10 +111,11 @@ object BrushConfigPopover {
             emit(preset.copy(iconColor = chosen))
         })
 
-        // Global palette button for every color-bearing tool (Pens, Highlighter, Tape, Laser)
+        // Global palette button for every color-bearing tool (Pens, Highlighter, Tape, Laser, Shape, Text)
         val usesColorPalette = preset.slot in setOf(
             EditorToolSlot.FOUNTAIN, EditorToolSlot.BALLPOINT, EditorToolSlot.PENCIL,
-            EditorToolSlot.HIGHLIGHTER, EditorToolSlot.TAPE, EditorToolSlot.LASER
+            EditorToolSlot.HIGHLIGHTER, EditorToolSlot.TAPE, EditorToolSlot.LASER,
+            EditorToolSlot.SHAPE, EditorToolSlot.TEXT
         )
         if (usesColorPalette) {
             col.addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
@@ -226,20 +227,59 @@ object BrushConfigPopover {
             }
 
             EditorToolSlot.ERASER -> {
-                val curSize = preset.width.roundToInt().coerceIn(10, 64)
-                col.addView(sliderRow(context, "Eraser Size", "${curSize}pt", 54, curSize - 10) { v ->
-                    emit(preset.copy(width = (10 + v).toFloat()))
-                    "${10 + v}pt"
-                })
                 col.addView(switchRow(context, "Precision Eraser (Erase Partial Strokes)", preset.eraserPrecision) {
                     emit(preset.copy(eraserPrecision = it))
                 })
-                col.addView(switchRow(context, "Erase Highlighter Only", preset.eraserHighlightOnly) {
-                    emit(preset.copy(eraserHighlightOnly = it, eraserTapeOnly = if (it) false else preset.eraserTapeOnly))
+                lateinit var hlSwitch: MaterialSwitch
+                lateinit var tapeSwitch: MaterialSwitch
+                var suppressToggle = false
+
+                val hlRow = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, UiUtils.dp(context, 4), 0, UiUtils.dp(context, 4))
+                }
+                hlRow.addView(TextView(context).apply {
+                    text = "Erase Highlighter Only"; textSize = 14f
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 })
-                col.addView(switchRow(context, "Erase Study Tape Only", preset.eraserTapeOnly) {
-                    emit(preset.copy(eraserTapeOnly = it, eraserHighlightOnly = if (it) false else preset.eraserHighlightOnly))
+                hlSwitch = MaterialSwitch(context).apply {
+                    isChecked = preset.eraserHighlightOnly
+                    setOnCheckedChangeListener { _, checked ->
+                        if (suppressToggle) return@setOnCheckedChangeListener
+                        if (checked && tapeSwitch.isChecked) {
+                            suppressToggle = true
+                            tapeSwitch.isChecked = false
+                            suppressToggle = false
+                        }
+                        emit(preset.copy(eraserHighlightOnly = checked, eraserTapeOnly = if (checked) false else preset.eraserTapeOnly))
+                    }
+                }
+                hlRow.addView(hlSwitch)
+                col.addView(hlRow)
+
+                val tapeRow = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, UiUtils.dp(context, 4), 0, UiUtils.dp(context, 4))
+                }
+                tapeRow.addView(TextView(context).apply {
+                    text = "Erase Study Tape Only"; textSize = 14f
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 })
+                tapeSwitch = MaterialSwitch(context).apply {
+                    isChecked = preset.eraserTapeOnly
+                    setOnCheckedChangeListener { _, checked ->
+                        if (suppressToggle) return@setOnCheckedChangeListener
+                        if (checked && hlSwitch.isChecked) {
+                            suppressToggle = true
+                            hlSwitch.isChecked = false
+                            suppressToggle = false
+                        }
+                        emit(preset.copy(eraserTapeOnly = checked, eraserHighlightOnly = if (checked) false else preset.eraserHighlightOnly))
+                    }
+                }
+                tapeRow.addView(tapeSwitch)
+                col.addView(tapeRow)
+
                 col.addView(switchRow(context, "Auto-Deselect After Erasing", preset.eraserAutoDeselect) {
                     emit(preset.copy(eraserAutoDeselect = it))
                 })
@@ -249,6 +289,87 @@ object BrushConfigPopover {
                         topMargin = UiUtils.dp(context, 10)
                     }
                     setOnClickListener { sheet.dismiss(); onClearPage() }
+                })
+            }
+
+            EditorToolSlot.SHAPE -> {
+                col.addView(sectionLabel(context, "Shape Type"))
+                col.addView(chipChoiceRow(
+                    context = context,
+                    items = listOf(
+                        "rectangle" to "Rectangle",
+                        "rounded_rect" to "Rounded",
+                        "circle" to "Circle",
+                        "ellipse" to "Ellipse",
+                        "triangle" to "Triangle",
+                        "diamond" to "Diamond",
+                        "pentagon" to "Pentagon",
+                        "hexagon" to "Hexagon",
+                        "star" to "Star",
+                        "arrow" to "Arrow"
+                    ),
+                    selected = preset.shapeType
+                ) { st -> emit(preset.copy(shapeType = st)) })
+
+                val bw = preset.width.roundToInt().coerceIn(0, 24)
+                col.addView(sliderRow(context, "Border Thickness (0 = None)", "${bw}pt", 24, bw) { v ->
+                    emit(preset.copy(width = v.toFloat()))
+                    "${v}pt"
+                })
+                col.addView(switchRow(context, "Fill Shape", preset.shapeFillColor != 0) { on ->
+                    val nextFill = if (on) (if (preset.shapeFillColor != 0) preset.shapeFillColor else Color.argb(72, Color.red(preset.color), Color.green(preset.color), Color.blue(preset.color))) else 0
+                    emit(preset.copy(shapeFillColor = nextFill, shapeGradientEndColor = if (on) preset.shapeGradientEndColor else 0))
+                })
+                col.addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
+                    text = "Pick Fill Color..."
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = UiUtils.dp(context, 6)
+                    }
+                    setOnClickListener {
+                        ColorPickerDialog.show(context, "Shape Fill Color", if (preset.shapeFillColor != 0) preset.shapeFillColor else preset.color) { c ->
+                            emit(preset.copy(shapeFillColor = c))
+                        }
+                    }
+                })
+                col.addView(switchRow(context, "Gradient Fill", preset.shapeGradientEndColor != 0) { on ->
+                    val endC = if (on) (if (preset.shapeGradientEndColor != 0) preset.shapeGradientEndColor else Color.parseColor("#FF7C3AED")) else 0
+                    val startC = if (on && preset.shapeFillColor == 0) preset.color else preset.shapeFillColor
+                    emit(preset.copy(shapeFillColor = startC, shapeGradientEndColor = endC))
+                })
+                col.addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
+                    text = "Pick Gradient End Color..."
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = UiUtils.dp(context, 6)
+                    }
+                    setOnClickListener {
+                        ColorPickerDialog.show(context, "Gradient End Color", if (preset.shapeGradientEndColor != 0) preset.shapeGradientEndColor else Color.parseColor("#FF7C3AED")) { c ->
+                            val startC = if (preset.shapeFillColor == 0) preset.color else preset.shapeFillColor
+                            emit(preset.copy(shapeFillColor = startC, shapeGradientEndColor = c))
+                        }
+                    }
+                })
+                col.addView(switchRow(context, "Drop Shadow", preset.shapeHasShadow) {
+                    emit(preset.copy(shapeHasShadow = it))
+                })
+            }
+
+            EditorToolSlot.TEXT -> {
+                val fs = preset.textFontSize.roundToInt().coerceIn(14, 64)
+                col.addView(sliderRow(context, "Default Font Size", "${fs}pt", 50, fs - 14) { v ->
+                    emit(preset.copy(textFontSize = (14 + v).toFloat()))
+                    "${14 + v}pt"
+                })
+                col.addView(switchRow(context, "Fit to Page Width", preset.textFitToPage) {
+                    emit(preset.copy(textFitToPage = it))
+                })
+                col.addView(switchRow(context, "Bold by Default", preset.textBold) {
+                    emit(preset.copy(textBold = it))
+                })
+                col.addView(switchRow(context, "Italic by Default", preset.textItalic) {
+                    emit(preset.copy(textItalic = it))
+                })
+                col.addView(switchRow(context, "Underline by Default", preset.textUnderline) {
+                    emit(preset.copy(textUnderline = it))
                 })
             }
 

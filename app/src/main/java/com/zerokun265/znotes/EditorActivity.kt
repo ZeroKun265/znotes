@@ -18,6 +18,7 @@ import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
@@ -34,6 +35,7 @@ import com.google.android.material.R as MaterialR
 import com.zerokun265.znotes.core.AppSettings
 import com.zerokun265.znotes.core.ColorHex
 import com.zerokun265.znotes.core.DefaultPalettes
+import com.zerokun265.znotes.core.EditorToolSlot
 import com.zerokun265.znotes.core.HighlighterBlendMode
 import com.zerokun265.znotes.core.Library
 import com.zerokun265.znotes.core.NoteKind
@@ -74,6 +76,8 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     private lateinit var ink: InkView
     private lateinit var splitInk: InkView
     private lateinit var inlineTextOverlay: InlineTextEditorOverlay
+    private lateinit var audioWidget: AudioOverlayWidget
+    private lateinit var loadingOverlay: FrameLayout
     private lateinit var videoContainer: FrameLayout
     private lateinit var zoomPill: TextView
     private lateinit var pagePill: TextView
@@ -207,8 +211,23 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             onPages = { inlineTextOverlay.commitAndClose(); EditorActions.openPageManager(this, ink, ::applyUpdatedDoc) },
             onLayers = { inlineTextOverlay.commitAndClose(); openLayersSheet() },
             onSearch = { inlineTextOverlay.commitAndClose(); StudyToolsHelper.showPageSearchDialog(this, ink.getDocument()) { ink.scrollToPage(it) } },
+            onAudio = { inlineTextOverlay.commitAndClose(); audioWidget.toggleVisibility() },
             onToggleReadingMode = { toggleReadingMode() },
-            onSettings = { inlineTextOverlay.commitAndClose(); EditorSettingsSheet.show(this, ink.getDocument(), appSettings, splitInk.visibility == View.VISIBLE, this) }
+            onSettings = {
+                inlineTextOverlay.commitAndClose()
+                EditorSettingsSheet.show(
+                    context = this,
+                    doc = ink.getDocument(),
+                    settings = appSettings,
+                    splitActive = splitInk.visibility == View.VISIBLE,
+                    cb = this,
+                    onTabSelected = { idx ->
+                        if (appSettings.lastEditorSettingsTab != idx) {
+                            updateAppSettings(appSettings.copy(lastEditorSettingsTab = idx), refreshToolbar = false)
+                        }
+                    }
+                )
+            }
         )
         ViewCompat.setOnApplyWindowInsetsListener(tabsHelper.view) { v, insets ->
             val top = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
@@ -230,6 +249,9 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             },
             onPresetMutated = { updated ->
                 saveMutatedPreset(updated)
+            },
+            onGlobalQuickSizesChanged = { sizes ->
+                updateAppSettings(appSettings.copy(globalQuickSizes = sizes), refreshToolbar = true)
             },
             onAddColorToPalette = { paletteId, color ->
                 val all = appSettings.allGlobalPalettes()
@@ -310,15 +332,13 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             }
             onObjectSelectedChanged = { sel -> updateObjectPill(sel) }
             onRequestInlineText = { pIdx, wx, wy, existing ->
-                val target = existing ?: PageObject(
-                    id = UUID.randomUUID().toString(),
-                    kind = PageItemKind.TEXT,
-                    x = wx, y = wy, width = 380f, height = 80f,
-                    text = "",
-                    color = activePreset().color,
-                    fontSize = 30f
-                )
+                val target = existing ?: createNewTextBox(pIdx, wx, wy)
                 inlineTextOverlay.startEditing(pIdx, target, isNew = existing == null)
+            }
+            onFirstStylusDetected = {
+                if (!appSettings.hasStylusEverBeenUsed) {
+                    updateAppSettings(appSettings.copy(hasStylusEverBeenUsed = true), refreshToolbar = false)
+                }
             }
             onOpenLink = { linkObj -> openHyperlink(linkObj) }
             onResolveLatestEraserPreset = {
@@ -364,6 +384,62 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             }
         )
         workArea.addView(inlineTextOverlay.container)
+
+        // Floating non-blocking Audio Recording & Playback widget (with live waveform + stroke sync)
+        audioWidget = AudioOverlayWidget(
+            context = this,
+            getDoc = { ink.getDocument() },
+            onRequestPermission = { audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+            onAddClip = { clip, bytes ->
+                val cur = ink.getDocument()
+                val updated = cur.copy(audioClips = cur.audioClips + clip, assets = cur.assets + (clip.assetPath to bytes))
+                applyUpdatedDoc(updated, null, true)
+            },
+            onDeleteClip = { clipId ->
+                val cur = ink.getDocument()
+                val target = cur.audioClips.firstOrNull { it.id == clipId }
+                val updated = cur.copy(
+                    audioClips = cur.audioClips.filterNot { it.id == clipId },
+                    assets = if (target != null) cur.assets - target.assetPath else cur.assets
+                )
+                applyUpdatedDoc(updated, null, true)
+            },
+            onRecordingStateChanged = { recording, clipId, tagStrokes, startUptimeMs ->
+                if (recording && clipId != null && tagStrokes) {
+                    ink.activeAudioClipId = clipId
+                    ink.activeAudioElapsedMsProvider = { (android.os.SystemClock.uptimeMillis() - startUptimeMs).coerceAtLeast(0L) }
+                } else {
+                    ink.activeAudioClipId = null
+                    ink.activeAudioElapsedMsProvider = null
+                }
+            },
+            onReplayTick = { clipId, posMs ->
+                ink.setAudioReplay(clipId, posMs)
+            },
+            onActiveIndicatorChanged = { active ->
+                tabsHelper.setAudioActive(active)
+            }
+        )
+        workArea.addView(
+            audioWidget.view,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            ).apply {
+                topMargin = UiUtils.dp(this@EditorActivity, 8)
+            }
+        )
+
+        loadingOverlay = FrameLayout(this).apply {
+            setBackgroundColor(ThemeHelper.canvasBackdropColor(appSettings))
+            visibility = View.VISIBLE
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            addView(ProgressBar(this@EditorActivity).apply {
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+            })
+        }
+        workArea.addView(loadingOverlay)
 
         videoContainer = FrameLayout(this).apply {
             visibility = View.GONE
@@ -494,7 +570,6 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         objRow.addView(objBookmarkBtn)
         objRow.addView(pillBtn("Copy") { if (ink.copySelectedObject()) Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show() })
         objRow.addView(pillBtn("Duplicate") { ink.duplicateSelectedObject() })
-        objRow.addView(pillBtn("Front") { ink.bringSelectedObjectToFront() })
         objRow.addView(pillBtn("Delete") { ink.deleteSelectedObject() })
         objRow.addView(pillBtn("Done") { ink.clearObjectSelection() })
 
@@ -587,7 +662,34 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         tabsHelper.updateActionState(ink.canUndo(), ink.canRedo(), doc.kind == NoteKind.NOTEBOOK)
     }
 
+    private fun createNewTextBox(pageIdx: Int, wx: Float, wy: Float): PageObject {
+        val textPreset = ink.activePreset().takeIf { it.slot == EditorToolSlot.TEXT }
+            ?: appSettings.toolPresets.firstOrNull { it.slot == EditorToolSlot.TEXT }
+            ?: DefaultPalettes.defaultPresetFor(EditorToolSlot.TEXT, "tmp_text")
+        val page = doc.pages.getOrNull(pageIdx)
+        val fitWidth = textPreset.textFitToPage && page != null
+        val boxX = if (fitWidth) 36f else wx
+        val boxW = if (fitWidth) ((page?.width ?: 1000f) - 72f).coerceAtLeast(320f) else 380f
+        return PageObject(
+            id = UUID.randomUUID().toString(),
+            kind = PageItemKind.TEXT,
+            x = boxX,
+            y = wy,
+            width = boxW,
+            height = 84f,
+            text = "",
+            color = textPreset.color,
+            fontSize = textPreset.textFontSize,
+            bold = textPreset.textBold,
+            italic = textPreset.textItalic,
+            underline = textPreset.textUnderline
+        )
+    }
+
     private fun loadNoteAsync(id: String) {
+        if (::loadingOverlay.isInitialized) loadingOverlay.visibility = View.VISIBLE
+        if (::ink.isInitialized) ink.visibility = View.INVISIBLE
+        if (::audioWidget.isInitialized) audioWidget.onDocumentSwitched()
         Thread {
             val loadedLib = store.load()
             val note = loadedLib.note(id)
@@ -620,6 +722,9 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     private fun presentDoc(loadedDoc: NotebookDoc) {
         doc = loadedDoc
         ink.setDocument(loadedDoc)
+        ink.visibility = View.VISIBLE
+        if (::loadingOverlay.isInitialized) loadingOverlay.visibility = View.GONE
+        if (::audioWidget.isInitialized) audioWidget.onDocumentSwitched()
         updatePageHud(0)
         updateZoomHud(ink.zoomPercent())
         tabsHelper.render(appSettings.openTabNoteIds, noteId, library)
@@ -687,25 +792,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     }
 
     private fun openAudioDialog() {
-        AudioRecorderDialog.show(
-            context = this,
-            doc = ink.getDocument(),
-            onRequestPermission = { audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO) },
-            onAddClip = { clip, bytes ->
-                val cur = ink.getDocument()
-                val updated = cur.copy(audioClips = cur.audioClips + clip, assets = cur.assets + (clip.assetPath to bytes))
-                applyUpdatedDoc(updated, null, true)
-            },
-            onDeleteClip = { clipId ->
-                val cur = ink.getDocument()
-                val target = cur.audioClips.firstOrNull { it.id == clipId }
-                val updated = cur.copy(
-                    audioClips = cur.audioClips.filterNot { it.id == clipId },
-                    assets = if (target != null) cur.assets - target.assetPath else cur.assets
-                )
-                applyUpdatedDoc(updated, null, true)
-            }
-        )
+        audioWidget.show()
     }
 
     private fun toggleReadingMode() {
@@ -736,14 +823,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         menu.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 1 -> {
-                    val target = PageObject(
-                        id = UUID.randomUUID().toString(),
-                        kind = PageItemKind.TEXT,
-                        x = pageX, y = pageY, width = 380f, height = 80f,
-                        text = "",
-                        color = ink.activePreset().color,
-                        fontSize = 30f
-                    )
+                    val target = createNewTextBox(pageIdx, pageX, pageY)
                     inlineTextOverlay.startEditing(pageIdx, target, isNew = true)
                 }
                 2 -> {
@@ -885,6 +965,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     }
 
     override fun onDestroy() {
+        if (::audioWidget.isInitialized) audioWidget.release()
         if (::stylusInputHandler.isInitialized) stylusInputHandler.release()
         super.onDestroy()
     }

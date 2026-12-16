@@ -1,13 +1,19 @@
 package com.zerokun265.znotes
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.TextView
@@ -158,6 +164,7 @@ object PageManagerSheet {
                         recycler.visibility = View.VISIBLE; emptyMsg.visibility = View.GONE
                         recycler.layoutManager = GridLayoutManager(context, 3)
                         recycler.adapter = PageThumbAdapter(
+                            doc = doc,
                             pages = indexed,
                             totalCount = doc.pages.size,
                             currentIndex = currentPageIndex,
@@ -312,6 +319,7 @@ object PageManagerSheet {
     }
 
     private class PageThumbAdapter(
+        private val doc: NotebookDoc,
         private val pages: List<Pair<Int, Page>>,
         private val totalCount: Int,
         private val currentIndex: Int,
@@ -322,8 +330,15 @@ object PageManagerSheet {
         private val onOutline: (Int) -> Unit
     ) : RecyclerView.Adapter<PageThumbAdapter.Holder>() {
 
-        class Holder(val card: MaterialCardView, val preview: PaperPreviewView, val label: TextView, val moreBtn: ImageButton) :
-            RecyclerView.ViewHolder(card)
+        private val thumbCache = android.util.LruCache<Int, Bitmap>(36)
+
+        class Holder(
+            val card: MaterialCardView,
+            val preview: PaperPreviewView,
+            val thumbImg: ImageView,
+            val label: TextView,
+            val moreBtn: ImageButton
+        ) : RecyclerView.ViewHolder(card)
 
         override fun getItemCount(): Int = pages.size
 
@@ -336,7 +351,19 @@ object PageManagerSheet {
                 }
             }
             val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; val p = UiUtils.dp(ctx, 8); setPadding(p, p, p, UiUtils.dp(ctx, 4)) }
-            val preview = PaperPreviewView(ctx).apply { layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiUtils.dp(ctx, 84)) }
+            val box = FrameLayout(ctx).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiUtils.dp(ctx, 96))
+            }
+            val preview = PaperPreviewView(ctx).apply {
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            }
+            val thumbImg = ImageView(ctx).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                visibility = View.GONE
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            }
+            box.addView(preview)
+            box.addView(thumbImg)
             val footer = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 setPadding(UiUtils.dp(ctx, 2), UiUtils.dp(ctx, 4), 0, 0)
@@ -352,8 +379,8 @@ object PageManagerSheet {
                 layoutParams = LinearLayout.LayoutParams(UiUtils.dp(ctx, 26), UiUtils.dp(ctx, 26))
             }
             footer.addView(label); footer.addView(moreBtn)
-            col.addView(preview); col.addView(footer); card.addView(col)
-            return Holder(card, preview, label, moreBtn)
+            col.addView(box); col.addView(footer); card.addView(col)
+            return Holder(card, preview, thumbImg, label, moreBtn)
         }
 
         override fun onBindViewHolder(holder: Holder, position: Int) {
@@ -361,6 +388,42 @@ object PageManagerSheet {
             val (pageIdx, page) = pages[position]
             val isCur = pageIdx == currentIndex
             holder.preview.spec = page.templateSpec()
+            holder.thumbImg.tag = pageIdx
+            val cached = thumbCache.get(pageIdx)
+            if (cached != null && !cached.isRecycled) {
+                holder.thumbImg.setImageBitmap(cached)
+                holder.thumbImg.visibility = View.VISIBLE
+            } else {
+                holder.thumbImg.visibility = View.GONE
+                Thread {
+                    val tw = 220
+                    val scale = tw / page.width.coerceAtLeast(1f)
+                    val th = (page.height * scale).toInt().coerceIn(120, 320)
+                    val bmp = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
+                    val c = Canvas(bmp)
+                    c.scale(scale, scale)
+                    val pdfBg = if (page.pdfAssetPath != null && page.pdfPageIndex != null) {
+                        doc.assets[page.pdfAssetPath]?.let { bytes ->
+                            PdfPageRenderCache.renderSync(ctx, page.pdfAssetPath!!, bytes, page.pdfPageIndex!!, tw)
+                        }
+                    } else null
+                    val bg = pdfBg ?: page.backgroundAsset?.let { doc.assets[it] }?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                    PageRenderer.drawPage(
+                        c, page, bg,
+                        { p -> doc.assets[p]?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } },
+                        Paint(Paint.ANTI_ALIAS_FLAG), Paint(Paint.ANTI_ALIAS_FLAG), Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG),
+                        scale, smartDarkInversion = doc.smartDarkInversion, allTapeRevealed = doc.allTapeRevealed
+                    )
+                    if (pdfBg == null) bg?.recycle()
+                    thumbCache.put(pageIdx, bmp)
+                    holder.thumbImg.post {
+                        if (holder.thumbImg.tag == pageIdx && !bmp.isRecycled) {
+                            holder.thumbImg.setImageBitmap(bmp)
+                            holder.thumbImg.visibility = View.VISIBLE
+                        }
+                    }
+                }.start()
+            }
             val baseLabel = if (page.isCover) "Cover" else "Page ${pageIdx + 1}"
             val bmCount = page.objects.count { it.kind == PageItemKind.STICKY_NOTE && it.isBookmark }
             holder.label.text = if (bmCount > 0) "$baseLabel ($bmCount)" else baseLabel

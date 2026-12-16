@@ -63,10 +63,12 @@ object EditorSettingsSheet {
         doc: NotebookDoc,
         settings: AppSettings,
         splitActive: Boolean,
-        cb: EditorSettingsCallbacks
+        cb: EditorSettingsCallbacks,
+        onTabSelected: (Int) -> Unit = {}
     ) {
         val dialog = BottomSheetDialog(context)
-        var tab = EditorSettingsTab.COMMON
+        val allTabs = EditorSettingsTab.entries
+        var tab = allTabs[settings.lastEditorSettingsTab.coerceIn(0, allTabs.lastIndex)]
         val ui = SettingsUiBuilder(context, settings)
 
         val root = LinearLayout(context).apply {
@@ -217,10 +219,14 @@ object EditorSettingsSheet {
             EditorSettingsTab.CANVAS to "Canvas",
             EditorSettingsTab.WRITING to "Writing",
             EditorSettingsTab.MORE to "More"
-        ).forEach { (et, label) ->
+        ).forEachIndexed { idx, (et, label) ->
             tabs.addView(Chip(context).apply {
                 id = View.generateViewId(); text = label; isCheckable = true; isChecked = et == tab
-                setOnClickListener { tab = et; rebuild() }
+                setOnClickListener {
+                    tab = et
+                    onTabSelected(idx)
+                    rebuild()
+                }
             })
         }
 

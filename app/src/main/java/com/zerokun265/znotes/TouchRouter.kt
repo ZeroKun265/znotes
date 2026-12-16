@@ -6,22 +6,36 @@ import com.zerokun265.znotes.core.AppSettings
 import com.zerokun265.znotes.core.PalmRejectionMode
 
 /**
- * Handles stylus hover tracking, palm rejection (ignoring large palm contacts and
- * finger touches during stylus hover or simultaneous stylus+palm contact), and
- * stylus barrel/tail button remapping to prevent writing jitter.
+ * Handles stylus hover tracking, persistent stylus-device detection, and palm
+ * rejection. Phones without a stylus always draw cleanly with a finger even
+ * under Strict palm rejection (rejecting only genuinely palm-sized touches
+ * `> 64dp` or touches during stylus hover), while tablets with a stylus remember
+ * stylus presence across launches so fingers pan predictably from touch #1.
  */
 class TouchRouter(private val palmSizeStrictPx: Float, private val palmSizeBalancedPx: Float) {
 
     var settings: AppSettings = AppSettings()
+        set(value) {
+            field = value
+            if (value.hasStylusEverBeenUsed) stylusSeen = true
+        }
     var stylusSeen: Boolean = false
         private set
+    var onFirstStylusDetected: (() -> Unit)? = null
 
     private var lastStylusHoverMs: Long = 0L
     private var activeStylusPointerId: Int = -1
 
+    private fun markStylusSeen() {
+        if (!stylusSeen) {
+            stylusSeen = true
+            onFirstStylusDetected?.invoke()
+        }
+    }
+
     fun onGenericHover(event: MotionEvent) {
         if (event.pointerCount > 0 && isStylusType(event.getToolType(0))) {
-            stylusSeen = true
+            markStylusSeen()
             lastStylusHoverMs = SystemClock.uptimeMillis()
         }
     }
@@ -31,13 +45,13 @@ class TouchRouter(private val palmSizeStrictPx: Float, private val palmSizeBalan
         if (activeStylusPointerId != -1) {
             val idx = event.findPointerIndex(activeStylusPointerId)
             if (idx >= 0 && isStylusType(event.getToolType(idx))) {
-                stylusSeen = true
+                markStylusSeen()
                 return idx
             }
         }
         for (i in 0 until event.pointerCount) {
             if (isStylusType(event.getToolType(i))) {
-                stylusSeen = true
+                markStylusSeen()
                 activeStylusPointerId = event.getPointerId(i)
                 return i
             }
@@ -69,11 +83,13 @@ class TouchRouter(private val palmSizeStrictPx: Float, private val palmSizeBalan
             return true
         }
 
+        // Only reject contacts that are genuinely palm-sized (never reject normal phone fingertips!)
         val threshold = if (settings.palmRejection == PalmRejectionMode.STRICT) palmSizeStrictPx else palmSizeBalancedPx
         for (i in 0 until event.pointerCount) {
             if (!isStylusType(event.getToolType(i))) {
                 val major = event.getTouchMajor(i)
-                if (major > threshold) return true
+                // Ignore bogus/uncalibrated huge sensor values on devices without a stylus unless balanced/strict palm
+                if (major > threshold && (stylusSeen || major > threshold * 1.45f)) return true
             }
         }
 
@@ -87,11 +103,7 @@ class TouchRouter(private val palmSizeStrictPx: Float, private val palmSizeBalan
         return false
     }
 
-    /**
-     * Resolves the effective [EditorTool] for a stylus touch, supporting physical
-     * tail erasers (`TOOL_TYPE_ERASER`). Barrel button clicks, double-taps, long
-     * presses, and swipes are handled uniformly by [StylusInputHandler].
-     */
+    /** Resolves physical tail erasers (`TOOL_TYPE_ERASER`). Barrel buttons are handled by [StylusInputHandler]. */
     fun resolveStylusTool(
         event: MotionEvent,
         stylusIndex: Int,

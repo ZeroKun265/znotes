@@ -5,10 +5,12 @@ import android.view.View
 import android.widget.PopupMenu
 import androidx.appcompat.app.AlertDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.zerokun265.znotes.core.CoverStyle
 import com.zerokun265.znotes.core.Folder
 import com.zerokun265.znotes.core.Library
 import com.zerokun265.znotes.core.Note
 import com.zerokun265.znotes.core.NoteKind
+import com.zerokun265.znotes.core.Page
 import com.zerokun265.znotes.core.TrashRetention
 
 /**
@@ -31,6 +33,7 @@ object HomeItemActions {
                 NewAction.NEW_WHITEBOARD -> onNewNotebook(NoteKind.WHITEBOARD)
                 NewAction.NEW_FOLDER -> onNewFolder()
                 NewAction.IMPORT_PDF -> onImport(ImportType.PDF, arrayOf("application/pdf"))
+                NewAction.IMPORT_EDITABLE_PDF -> onImport(ImportType.EDITABLE_PDF, arrayOf("application/pdf"))
                 NewAction.IMPORT_IMAGE -> onImport(ImportType.IMAGE, arrayOf("image/*"))
                 NewAction.IMPORT_PPT -> onImport(
                     ImportType.PPT,
@@ -120,6 +123,7 @@ object HomeItemActions {
                     else "Folder and its notes will be moved to Trash."
                     NotebookDialogs.showDeleteConfirm(activity, if (instant) "Delete folder?" else "Move folder to Trash?", msg) {
                         if (instant) library.deleteFolder(folder.id) else library.trashFolder(folder.id)
+                        pruneTrashedFromTabs(activity, library)
                         onChanged()
                         Thread { store.save(library) }.start()
                     }
@@ -160,9 +164,12 @@ object HomeItemActions {
 
         menu.menu.add(0, 5, 0, if (note.favorite) "Remove from Favorites" else "Add to Favorites")
         menu.menu.add(0, 1, 1, "Rename")
-        menu.menu.add(0, 4, 2, "Tags")
-        menu.menu.add(0, 2, 3, "Move to folder")
-        menu.menu.add(0, 3, 4, "Delete")
+        if (note.kind == NoteKind.NOTEBOOK) {
+            menu.menu.add(0, 6, 2, if (note.cover == CoverStyle.NONE) "Add Cover" else "Change / Remove Cover")
+        }
+        menu.menu.add(0, 4, 3, "Tags")
+        menu.menu.add(0, 2, 4, "Move to folder")
+        menu.menu.add(0, 3, 5, "Delete")
         menu.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 5 -> {
@@ -175,6 +182,7 @@ object HomeItemActions {
                     onChanged()
                     Thread { store.save(library) }.start()
                 }
+                6 -> showCoverPickerForNote(activity, library, store, note, onChanged)
                 4 -> TagDialogs.showAssignTagsDialog(activity, library, listOf(note)) {
                     onChanged()
                     Thread { store.save(library) }.start()
@@ -190,10 +198,12 @@ object HomeItemActions {
                     NotebookDialogs.showDeleteConfirm(activity, if (instant) "Delete \"${note.title}\"?" else "Move to Trash?", msg) {
                         if (instant) {
                             library.deleteNote(note.id)
+                            pruneTrashedFromTabs(activity, library)
                             onChanged()
                             Thread { store.deleteNoteFile(note.id); ThumbnailCache.invalidate(activity, note.id); store.save(library) }.start()
                         } else {
                             library.trashNote(note.id)
+                            pruneTrashedFromTabs(activity, library)
                             onChanged()
                             Thread { store.save(library) }.start()
                         }
@@ -203,6 +213,72 @@ object HomeItemActions {
             true
         }
         menu.show()
+    }
+
+    private fun showCoverPickerForNote(
+        activity: HomeActivity,
+        library: Library,
+        store: LibraryStore,
+        note: Note,
+        onChanged: () -> Unit
+    ) {
+        val styles = CoverStyle.entries
+        val labels = styles.map { if (it == CoverStyle.NONE) "No Cover (Remove)" else it.label }.toTypedArray()
+        val checked = styles.indexOf(note.cover).coerceAtLeast(0)
+        MaterialAlertDialogBuilder(activity)
+            .setTitle("Notebook Cover")
+            .setSingleChoiceItems(labels, checked) { d, idx ->
+                d.dismiss()
+                val chosen = styles[idx]
+                Thread {
+                    val doc = store.loadDoc(note.id, note.kind)
+                    val curPages = doc.pages.toMutableList()
+                    val hasCover = curPages.firstOrNull()?.isCover == true
+                    val nextPages = when {
+                        chosen == CoverStyle.NONE && hasCover -> {
+                            curPages.removeAt(0)
+                            if (curPages.isEmpty()) curPages.add(Page.fromTemplate(doc.defaultTemplate))
+                            curPages
+                        }
+                        chosen != CoverStyle.NONE && hasCover -> {
+                            val existing = curPages[0]
+                            val bgColor = runCatching { com.zerokun265.znotes.core.ColorHex.parse(chosen.colorHex) }.getOrDefault(existing.paperColor)
+                            curPages[0] = existing.copy(coverStyle = chosen, paperColor = bgColor)
+                            curPages
+                        }
+                        chosen != CoverStyle.NONE && !hasCover -> {
+                            curPages.add(0, Page.coverPage(doc.defaultTemplate, chosen))
+                            curPages
+                        }
+                        else -> curPages
+                    }
+                    val updatedDoc = doc.copy(cover = chosen, pages = nextPages)
+                    store.saveDoc(note.id, updatedDoc)
+                    ThumbnailCache.invalidate(activity, note.id)
+                    ThumbnailCache.renderAndSave(activity, note.id, updatedDoc)
+                    activity.runOnUiThread {
+                        library.setNoteCover(note.id, chosen)
+                        library.updateNoteMeta(note.id, updatedDoc.pages.size)
+                        onChanged()
+                        Thread { store.save(library) }.start()
+                    }
+                }.start()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /** Removes any trashed or permanently deleted note IDs from open editor tabs. */
+    fun pruneTrashedFromTabs(activity: android.content.Context, library: Library) {
+        val settingsStore = SettingsStore(activity)
+        val cur = settingsStore.load()
+        val filtered = cur.openTabNoteIds.filter { id ->
+            val n = library.note(id)
+            n != null && n.deletedAt == null
+        }
+        if (filtered != cur.openTabNoteIds) {
+            Thread { settingsStore.save(cur.copy(openTabNoteIds = filtered)) }.start()
+        }
     }
 
     fun runImport(

@@ -1,5 +1,6 @@
 package com.zerokun265.znotes
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.RectF
@@ -127,7 +128,9 @@ class CanvasDocumentModel {
         smoothingLevel: Int,
         feather: Float = 0.5f,
         tapeDrawMode: TapeDrawMode = TapeDrawMode.DRAW,
-        tapePattern: TapePattern = TapePattern.STRIPED
+        tapePattern: TapePattern = TapePattern.STRIPED,
+        audioClipId: String? = null,
+        audioTimeMs: Long? = null
     ): Boolean {
         val page = currentPages.getOrNull(pageIdx) ?: return false
         if (isActiveLayerLocked(pageIdx)) return false
@@ -136,10 +139,10 @@ class CanvasDocumentModel {
         val smoothed = if (smoothingLevel > 0 && points.size > 3) StrokeSmoother.smooth(points, smoothingLevel) else points
 
         val updatedPage = when (tool) {
-            EditorTool.FOUNTAIN -> page.add(Stroke(smoothed, penColor, width, Tool.PEN, layerId, strokeStyle, opacity, roundCap = true))
-            EditorTool.BALLPOINT -> page.add(Stroke(smoothed, penColor, width, Tool.BALLPOINT, layerId, strokeStyle, opacity, roundCap = true))
-            EditorTool.PENCIL -> page.add(Stroke(smoothed, penColor, width, Tool.PENCIL, layerId, strokeStyle, opacity, roundCap = true, feather = feather))
-            EditorTool.HIGHLIGHTER -> page.add(Stroke(smoothed, penColor, width, Tool.HIGHLIGHTER, layerId, strokeStyle, opacity, roundCap = roundCap))
+            EditorTool.FOUNTAIN -> page.add(Stroke(smoothed, penColor, width, Tool.PEN, layerId, strokeStyle, opacity, roundCap = true, audioClipId = audioClipId, audioTimeMs = audioTimeMs))
+            EditorTool.BALLPOINT -> page.add(Stroke(smoothed, penColor, width, Tool.BALLPOINT, layerId, strokeStyle, opacity, roundCap = true, audioClipId = audioClipId, audioTimeMs = audioTimeMs))
+            EditorTool.PENCIL -> page.add(Stroke(smoothed, penColor, width, Tool.PENCIL, layerId, strokeStyle, opacity, roundCap = true, feather = feather, audioClipId = audioClipId, audioTimeMs = audioTimeMs))
+            EditorTool.HIGHLIGHTER -> page.add(Stroke(smoothed, penColor, width, Tool.HIGHLIGHTER, layerId, strokeStyle, opacity, roundCap = roundCap, audioClipId = audioClipId, audioTimeMs = audioTimeMs))
             EditorTool.TAPE -> {
                 val stroke = if (tapeDrawMode == TapeDrawMode.RECTANGLE && points.size >= 2) {
                     val a = points.first(); val b = points.last()
@@ -156,14 +159,16 @@ class CanvasDocumentModel {
                         revealed = false,
                         roundCap = roundCap,
                         tapePattern = tapePattern,
-                        isRectTape = true
+                        isRectTape = true,
+                        audioClipId = audioClipId,
+                        audioTimeMs = audioTimeMs
                     )
                 } else {
-                    Stroke(smoothed, penColor, width, Tool.TAPE, layerId, StrokeStyle.SOLID, 1f, revealed = false, roundCap = roundCap, tapePattern = tapePattern)
+                    Stroke(smoothed, penColor, width, Tool.TAPE, layerId, StrokeStyle.SOLID, 1f, revealed = false, roundCap = roundCap, tapePattern = tapePattern, audioClipId = audioClipId, audioTimeMs = audioTimeMs)
                 }
                 page.add(stroke)
             }
-            EditorTool.ERASER, EditorTool.LASER, EditorTool.LASSO, EditorTool.TEXT, EditorTool.HAND -> return false
+            EditorTool.ERASER, EditorTool.LASER, EditorTool.LASSO, EditorTool.SHAPE, EditorTool.TEXT, EditorTool.HAND -> return false
         }
 
         currentPages[pageIdx] = updatedPage
@@ -195,9 +200,11 @@ class CanvasDocumentModel {
         val layerId = page.activeLayerId
 
         val eligible: (Stroke) -> Boolean = { s ->
-            s.layerId == layerId &&
-                (!highlightOnly || s.tool == Tool.HIGHLIGHTER) &&
-                (!tapeOnly || s.tool == Tool.TAPE)
+            s.layerId == layerId && s.tool != Tool.ERASER && when {
+                tapeOnly -> s.tool == Tool.TAPE
+                highlightOnly -> s.tool == Tool.HIGHLIGHTER
+                else -> s.tool != Tool.TAPE
+            }
         }
 
         val updatedStrokes = if (precision) {
@@ -949,6 +956,18 @@ class CanvasDocumentModel {
             if (d < bestDist) { bestDist = d; bestIdx = i }
         }
         return bestIdx
+    }
+
+    fun pageBackgroundBitmap(context: Context, page: Page, desiredWidthPx: Int, onReady: () -> Unit): Bitmap? {
+        val pdfPath = page.pdfAssetPath
+        val pdfIdx = page.pdfPageIndex
+        if (pdfPath != null && pdfIdx != null) {
+            val bytes = doc.assets[pdfPath]
+            if (bytes != null) {
+                return PdfPageRenderCache.getOrRequestPage(context, pdfPath, bytes, pdfIdx, desiredWidthPx, onReady)
+            }
+        }
+        return assetBitmap(page.backgroundAsset)
     }
 
     fun assetBitmap(key: String?): Bitmap? {

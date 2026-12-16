@@ -25,7 +25,9 @@ data class Stroke(
     val tapePattern: TapePattern = TapePattern.STRIPED,
     val isRectTape: Boolean = false,
     val eraserTarget: EraserTarget = EraserTarget.ALL,
-    val masks: List<EraserMask> = emptyList()
+    val masks: List<EraserMask> = emptyList(),
+    val audioClipId: String? = null,
+    val audioTimeMs: Long? = null
 )
 
 @Serializable
@@ -37,9 +39,9 @@ data class PageLayer(
 )
 
 @Serializable
-enum class PageItemKind { IMAGE, TEXT, STICKER, STICKY_NOTE, LINK }
+enum class PageItemKind { IMAGE, TEXT, STICKER, STICKY_NOTE, LINK, SHAPE }
 
-/** Movable/resizable embedded element on a page (image, rich text, sticker, sticky note, hyperlink). */
+/** Movable/resizable embedded element on a page (image, rich text, sticker, sticky note, hyperlink, styled shape). */
 @Serializable
 data class PageObject(
     val id: String,
@@ -63,6 +65,11 @@ data class PageObject(
     val collapsed: Boolean = false,
     val isBookmark: Boolean = false,
     val rotation: Float = 0f,
+    val shapeType: String? = null,
+    val fillColor: Int = 0,
+    val gradientEndColor: Int = 0,
+    val strokeWidth: Float = 4f,
+    val hasShadow: Boolean = false,
     val layerId: String = DEFAULT_LAYER_ID
 ) {
     /** Effective visual/hit-test width (compact badge when a sticky note is collapsed). */
@@ -89,12 +96,13 @@ data class AudioClip(
     val title: String,
     val assetPath: String,
     val durationMs: Long = 0L,
-    val created: Long = 0L
+    val created: Long = 0L,
+    val waveform: List<Int> = emptyList()
 )
 
 /**
  * One page (or the unbounded canvas of a whiteboard), supporting layers,
- * strokes, embedded objects, bookmarks, rotation, and search text.
+ * strokes, embedded objects, bookmarks, vector PDF pages, rotation, and search text.
  */
 data class Page(
     val strokes: List<Stroke> = emptyList(),
@@ -105,6 +113,8 @@ data class Page(
     val patternColor: Int = TemplateSpec.DEFAULT_PATTERN_COLOR,
     val paperColor: Int = TemplateSpec.DEFAULT_PAPER_COLOR,
     val backgroundAsset: String? = null,
+    val pdfAssetPath: String? = null,
+    val pdfPageIndex: Int? = null,
     val objects: List<PageObject> = emptyList(),
     val layers: List<PageLayer> = listOf(PageLayer()),
     val activeLayerId: String = DEFAULT_LAYER_ID,

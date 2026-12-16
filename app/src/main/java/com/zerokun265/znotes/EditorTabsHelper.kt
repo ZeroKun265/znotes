@@ -35,6 +35,7 @@ class EditorTabsHelper(
     private val onPages: () -> Unit,
     private val onLayers: () -> Unit,
     private val onSearch: () -> Unit,
+    private val onAudio: () -> Unit,
     private val onToggleReadingMode: () -> Unit,
     private val onSettings: () -> Unit
 ) {
@@ -48,6 +49,7 @@ class EditorTabsHelper(
     private val redoBtn: ImageButton
     private val pagesBtn: ImageButton
     private val layersBtn: ImageButton
+    private val audioBtn: ImageButton
     private val searchBtn: ImageButton
     private val readBtn: ImageButton
     private val settingsBtn: ImageButton
@@ -88,6 +90,7 @@ class EditorTabsHelper(
         redoBtn = navIcon(R.drawable.ic_redo, "Redo", onRedo)
         pagesBtn = navIcon(R.drawable.ic_pages, "Pages", onPages)
         layersBtn = navIcon(R.drawable.ic_layers, "Layers", onLayers)
+        audioBtn = navIcon(R.drawable.ic_mic, "Audio Notes", onAudio)
         searchBtn = navIcon(android.R.drawable.ic_menu_search, "Search", onSearch)
         readBtn = navIcon(R.drawable.ic_read_mode, "Reading Mode", onToggleReadingMode)
         settingsBtn = navIcon(R.drawable.ic_settings, "Editor Settings", onSettings)
@@ -109,6 +112,7 @@ class EditorTabsHelper(
         view.addView(redoBtn)
         view.addView(pagesBtn)
         view.addView(layersBtn)
+        view.addView(audioBtn)
         view.addView(searchBtn)
         view.addView(readBtn)
         view.addView(settingsBtn)
@@ -122,10 +126,16 @@ class EditorTabsHelper(
         redoBtn.visibility = editVis
         pagesBtn.visibility = if (enabled) View.GONE else if (showPagesFlag) View.VISIBLE else View.GONE
         layersBtn.visibility = editVis
+        audioBtn.visibility = editVis
         searchBtn.visibility = editVis
         readBtn.visibility = editVis
         settingsBtn.visibility = editVis
         editModePill.visibility = if (enabled) View.VISIBLE else View.GONE
+    }
+
+    fun setAudioActive(active: Boolean) {
+        val tint = if (active) Color.parseColor("#FFEF4444") else UiUtils.themeColor(context, MaterialR.attr.colorOnSurface, Color.BLACK)
+        audioBtn.imageTintList = ColorStateList.valueOf(tint)
     }
 
     fun updateActionState(canUndo: Boolean, canRedo: Boolean, showPages: Boolean) {
@@ -141,7 +151,11 @@ class EditorTabsHelper(
 
     fun render(tabIds: List<String>, activeId: String?, library: Library) {
         tabRow.removeAllViews()
-        tabIds.forEach { id ->
+        val liveTabIds = tabIds.filter { id ->
+            val n = library.note(id)
+            n != null && n.deletedAt == null
+        }
+        liveTabIds.forEach { id ->
             val note = library.note(id) ?: return@forEach
             val active = id == activeId
             val pill = LinearLayout(context).apply {

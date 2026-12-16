@@ -45,7 +45,12 @@ object DocumentExporter {
                 val info = PdfDocument.PageInfo.Builder(pw, ph, idx + 1).create()
                 val pdfPage = pdf.startPage(info)
                 val decodedAssets = HashMap<String, Bitmap>()
-                val bg = page.backgroundAsset?.let { doc.assets[it] }
+                val pdfBg = if (page.pdfAssetPath != null && page.pdfPageIndex != null) {
+                    doc.assets[page.pdfAssetPath]?.let { pdfBytes ->
+                        PdfPageRenderCache.renderSync(context, page.pdfAssetPath!!, pdfBytes, page.pdfPageIndex!!, (pw * 2).coerceAtMost(2400))
+                    }
+                } else null
+                val bg = pdfBg ?: page.backgroundAsset?.let { doc.assets[it] }
                     ?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
                 PageRenderer.drawPage(
                     canvas = pdfPage.canvas,
@@ -64,7 +69,7 @@ object DocumentExporter {
                     allTapeRevealed = doc.allTapeRevealed,
                     highlighterBlendMode = highlighterBlendMode
                 )
-                bg?.recycle()
+                if (pdfBg == null) bg?.recycle()
                 decodedAssets.values.forEach { if (!it.isRecycled) it.recycle() }
                 pdf.finishPage(pdfPage)
             }
@@ -92,7 +97,12 @@ object DocumentExporter {
         c.scale(scale, scale)
 
         val decodedAssets = HashMap<String, Bitmap>()
-        val bg = page.backgroundAsset?.let { doc.assets[it] }
+        val pdfBg = if (page.pdfAssetPath != null && page.pdfPageIndex != null) {
+            doc.assets[page.pdfAssetPath]?.let { pdfBytes ->
+                PdfPageRenderCache.renderSync(context, page.pdfAssetPath!!, pdfBytes, page.pdfPageIndex!!, w.coerceAtMost(2400))
+            }
+        } else null
+        val bg = pdfBg ?: page.backgroundAsset?.let { doc.assets[it] }
             ?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
         PageRenderer.drawPage(
             canvas = c,
@@ -111,7 +121,7 @@ object DocumentExporter {
             allTapeRevealed = doc.allTapeRevealed,
             highlighterBlendMode = highlighterBlendMode
         )
-        bg?.recycle()
+        if (pdfBg == null) bg?.recycle()
         decodedAssets.values.forEach { if (!it.isRecycled) it.recycle() }
 
         context.contentResolver.openOutputStream(uri)?.use { out ->
@@ -166,7 +176,7 @@ object DocumentExporter {
 
                     z.putNextEntry(ZipEntry(name))
                     if (asPdf) {
-                        z.write(renderPdfBytes(doc, highlighterBlendMode))
+                        z.write(renderPdfBytes(context, doc, highlighterBlendMode))
                     } else {
                         val buf = ByteArrayOutputStream()
                         NoteCodec.writeDoc(doc, buf)
@@ -178,7 +188,7 @@ object DocumentExporter {
         } ?: throw IllegalStateException("Cannot open output stream")
     }
 
-    private fun renderPdfBytes(doc: NotebookDoc, highlighterBlendMode: HighlighterBlendMode): ByteArray {
+    private fun renderPdfBytes(context: Context, doc: NotebookDoc, highlighterBlendMode: HighlighterBlendMode): ByteArray {
         val pdf = PdfDocument()
         val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG)
         val patternPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -189,7 +199,12 @@ object DocumentExporter {
                 val ph = page.height.roundToInt().coerceAtLeast(100)
                 val pdfPage = pdf.startPage(PdfDocument.PageInfo.Builder(pw, ph, idx + 1).create())
                 val decodedAssets = HashMap<String, Bitmap>()
-                val bg = page.backgroundAsset?.let { doc.assets[it] }
+                val pdfBg = if (page.pdfAssetPath != null && page.pdfPageIndex != null) {
+                    doc.assets[page.pdfAssetPath]?.let { pdfBytes ->
+                        PdfPageRenderCache.renderSync(context, page.pdfAssetPath!!, pdfBytes, page.pdfPageIndex!!, (pw * 2).coerceAtMost(2400))
+                    }
+                } else null
+                val bg = pdfBg ?: page.backgroundAsset?.let { doc.assets[it] }
                     ?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
                 PageRenderer.drawPage(
                     canvas = pdfPage.canvas,
@@ -208,7 +223,7 @@ object DocumentExporter {
                     allTapeRevealed = doc.allTapeRevealed,
                     highlighterBlendMode = highlighterBlendMode
                 )
-                bg?.recycle()
+                if (pdfBg == null) bg?.recycle()
                 decodedAssets.values.forEach { if (!it.isRecycled) it.recycle() }
                 pdf.finishPage(pdfPage)
             }

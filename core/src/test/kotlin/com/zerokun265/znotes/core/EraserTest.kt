@@ -91,4 +91,30 @@ class EraserTest {
         )!!
         assertTrue(afterFull.isEmpty(), "Expected 100%-masked stroke to be permanently deleted")
     }
+
+    @Test
+    fun defaultEraserNeverErasesStudyTapeUnlessTapeTargetSelected() {
+        val tape = Stroke(listOf(Point(0f, 50f), Point(150f, 50f)), 0xFFF59E0B.toInt(), 36f, Tool.TAPE)
+        val hl = Stroke(listOf(Point(0f, 50f), Point(150f, 50f)), 0xFFFDE047.toInt(), 24f, Tool.HIGHLIGHTER)
+
+        val defaultRes = Eraser.applyPrecisionMask(
+            strokes = listOf(tape, hl),
+            layerId = DEFAULT_LAYER_ID,
+            maskPoints = listOf(Point(60f, 30f), Point(60f, 70f)),
+            maskDiameter = 24f,
+            target = EraserTarget.ALL
+        )!!
+        assertTrue(defaultRes[0].masks.isEmpty(), "Default eraser must NOT erase Study Tape")
+        assertTrue(defaultRes[1].masks.isNotEmpty(), "Default eraser SHOULD erase Highlighter")
+
+        val tapeOnlyRes = Eraser.applyPrecisionMask(
+            strokes = listOf(tape, hl),
+            layerId = DEFAULT_LAYER_ID,
+            maskPoints = listOf(Point(60f, 30f), Point(60f, 70f)),
+            maskDiameter = 24f,
+            target = EraserTarget.TAPE
+        )!!
+        assertTrue(tapeOnlyRes[0].masks.isNotEmpty(), "Tape-only eraser SHOULD erase Study Tape")
+        assertTrue(tapeOnlyRes[1].masks.isEmpty(), "Tape-only eraser must NOT erase Highlighter")
+    }
 }

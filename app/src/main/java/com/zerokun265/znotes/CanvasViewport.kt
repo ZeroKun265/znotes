@@ -1,5 +1,6 @@
 package com.zerokun265.znotes
 
+import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
@@ -201,6 +202,35 @@ class CanvasViewport {
         return abs(lx) <= rulerLength * 0.5f && abs(ly) <= rulerThickness * 0.5f + 10f
     }
 
+    fun isInsideRulerBody(sx: Float, sy: Float): Boolean {
+        if (!rulerVisible) return false
+        val (_, ly) = screenToRulerLocal(sx, sy)
+        return abs(ly) <= rulerThickness * 0.5f + 2f
+    }
+
+    fun rulerSideForPoint(sx: Float, sy: Float): Int {
+        if (!rulerVisible) return 0
+        val (_, ly) = screenToRulerLocal(sx, sy)
+        return if (ly < 0f) -1 else 1
+    }
+
+    /**
+     * Strictly clips and snaps a stroke point to the locked side of the ruler
+     * (`-1` = top side, `+1` = bottom side). Once started on one side, the
+     * stroke snaps cleanly along that edge and can NEVER cross underneath or
+     * onto the opposite side of the ruler.
+     */
+    fun clipAndSnapToRulerSide(sx: Float, sy: Float, side: Int): Pair<Float, Float> {
+        if (!rulerVisible || side == 0) return sx to sy
+        val (lx, ly) = screenToRulerLocal(sx, sy)
+        val halfH = rulerThickness * 0.5f
+        return if (side < 0) {
+            if (ly > -halfH - 28f) rulerLocalToScreen(lx, -halfH - 2f) else sx to sy
+        } else {
+            if (ly < halfH + 28f) rulerLocalToScreen(lx, halfH + 2f) else sx to sy
+        }
+    }
+
     fun snapPointToRulerEdge(sx: Float, sy: Float): Pair<Float, Float> {
         if (!rulerVisible) return sx to sy
         val (lx, ly) = screenToRulerLocal(sx, sy)
@@ -227,6 +257,8 @@ class CanvasViewport {
     // ---- Rendering ----
 
     data class DrawParams(
+        val context: Context,
+        val onRequestRedraw: () -> Unit,
         val viewWidth: Int,
         val viewHeight: Int,
         val backdropColor: Int,
@@ -234,9 +266,7 @@ class CanvasViewport {
         val activePageIdx: Int,
         val current: List<Point>,
         val laserPageIdx: Int,
-        val laserStrokes: List<List<Point>>,
-        val laserColor: Int,
-        val laserWidth: Float,
+        val laserStrokes: List<LaserStroke>,
         val laserLife: Float,
         val laserTail: Boolean,
         val activeTool: EditorTool,
@@ -258,7 +288,10 @@ class CanvasViewport {
         val liveEraseMask: Stroke?,
         val objPreviewRect: RectF?,
         val objPreviewRotationDeg: Float?,
-        val editingObjectId: String?
+        val shapePreviewObj: PageObject?,
+        val editingObjectId: String?,
+        val audioReplayClipId: String? = null,
+        val audioReplayPosMs: Long? = null
     )
 
     fun draw(canvas: Canvas, p: DrawParams) {
@@ -306,7 +339,9 @@ class CanvasViewport {
                 strokePaint = strokePaint,
                 smartDarkInversion = dark,
                 allTapeRevealed = p.model.doc.allTapeRevealed,
-                highlighterBlendMode = p.highlighterBlendMode
+                highlighterBlendMode = p.highlighterBlendMode,
+                audioReplayClipId = p.audioReplayClipId,
+                audioReplayPosMs = p.audioReplayPosMs
             )
         }
         drawPageOverlays(canvas, 0, p)
@@ -349,19 +384,23 @@ class CanvasViewport {
             // Visually clip all page strokes, objects, live drawing, and laser strictly to page bounds!
             val clipId = canvas.save()
             canvas.clipRect(0f, 0f, page.width, page.height)
+            val desiredBgPx = (page.width * zoom).roundToInt().coerceIn(360, 2800)
+            val bgBmp = p.model.pageBackgroundBitmap(p.context, displayPage, desiredBgPx, p.onRequestRedraw)
             PageRenderer.drawPage(
-                canvas, displayPage, p.model.assetBitmap(page.backgroundAsset),
+                canvas, displayPage, bgBmp,
                 { path -> p.model.assetBitmap(path) },
                 strokePaint, patternPaint, bitmapPaint, zoom,
                 smartDarkInversion = p.model.doc.smartDarkInversion,
                 allTapeRevealed = p.model.doc.allTapeRevealed,
                 highlighterBlendMode = p.highlighterBlendMode,
                 hiddenObjectId = p.editingObjectId,
-                liveEraseMask = if (p.activePageIdx == i) p.liveEraseMask else null
+                liveEraseMask = if (p.activePageIdx == i) p.liveEraseMask else null,
+                audioReplayClipId = p.audioReplayClipId,
+                audioReplayPosMs = p.audioReplayPosMs
             )
             if (p.activePageIdx == i) drawPreview(canvas, p)
             if (p.laserPageIdx == i && p.laserStrokes.isNotEmpty() && p.laserLife > 0.01f) {
-                PageRenderer.drawLaserStrokes(canvas, p.laserStrokes, p.laserColor, p.laserWidth, p.laserLife, p.laserTail, strokePaint)
+                PageRenderer.drawLaserStrokes(canvas, p.laserStrokes, p.laserLife, p.laserTail, strokePaint)
             }
             canvas.restoreToCount(clipId)
 
@@ -532,7 +571,7 @@ class CanvasViewport {
             drawPreview(canvas, p)
         }
         if (p.laserPageIdx == pageIdx && p.laserStrokes.isNotEmpty() && p.laserLife > 0.01f) {
-            PageRenderer.drawLaserStrokes(canvas, p.laserStrokes, p.laserColor, p.laserWidth, p.laserLife, p.laserTail, strokePaint)
+            PageRenderer.drawLaserStrokes(canvas, p.laserStrokes, p.laserLife, p.laserTail, strokePaint)
         }
     }
 
@@ -620,6 +659,12 @@ class CanvasViewport {
             canvas.drawCircle(cur.x, cur.y, p.eraserRadiusWorld, eraserRingPaint)
             return
         }
+        if (p.activeTool == EditorTool.SHAPE) {
+            p.shapePreviewObj?.let { obj ->
+                PageRenderer.drawObject(canvas, obj, { k -> p.model.assetBitmap(k) }, strokePaint, bitmapPaint, p.model.doc.smartDarkInversion)
+            }
+            return
+        }
         if (p.current.isEmpty()) return
         when (p.activeTool) {
             EditorTool.FOUNTAIN -> {
@@ -670,7 +715,7 @@ class CanvasViewport {
                     canvas.drawPath(path, lassoPaint)
                 }
             }
-            EditorTool.TEXT, EditorTool.HAND -> Unit
+            EditorTool.TEXT, EditorTool.SHAPE, EditorTool.HAND -> Unit
         }
     }
 

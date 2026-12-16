@@ -8,6 +8,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.HorizontalScrollView
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -20,12 +21,16 @@ import com.zerokun265.znotes.core.DefaultPalettes
 import com.zerokun265.znotes.core.EditorToolSlot
 import com.zerokun265.znotes.core.ToolPreset
 import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.round
 
 /**
- * Multi-instance FreeNotes-style editor tool strip.
- * Each button is an individual [ToolPreset] referencing a global shared palette
- * via [ToolPreset.paletteId]. Adding a custom color via `+` appends that color
- * directly into the active global palette so every tool using that palette sees it.
+ * Compact 3-zone sliding FreeNotes-style editor tool strip:
+ * - **Left zone**: scrollable tool preset icons (opaque elevated surface).
+ * - **Middle zone**: scrollable color palette + **Global Quick Sizes** that
+ *   slide cleanly *underneath* both the tools on the left and the pinned
+ *   Customize button on the right.
+ * - **Right zone**: permanently pinned Customize Toolbar button.
  */
 class EditorToolbarHelper(
     private val context: Context,
@@ -33,6 +38,7 @@ class EditorToolbarHelper(
     private val onPresetSelected: (ToolPreset) -> Unit,
     private val onConfigurePreset: (ToolPreset) -> Unit,
     private val onPresetMutated: (ToolPreset) -> Unit,
+    private val onGlobalQuickSizesChanged: (List<Float>) -> Unit,
     private val onAddColorToPalette: (paletteId: String, color: Int) -> Unit,
     private val onRemoveColorFromPalette: (paletteId: String, color: Int) -> Unit,
     private val onAddPreset: (ToolPreset) -> Unit,
@@ -47,15 +53,36 @@ class EditorToolbarHelper(
     private var activePresetId: String = settings.activeToolPresetId
     private var rulerActive = false
 
-    private val row = LinearLayout(context).apply {
+    private val toolsRow = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(UiUtils.dp(context, 8), UiUtils.dp(context, 4), UiUtils.dp(context, 8), UiUtils.dp(context, 4))
+        setPadding(UiUtils.dp(context, 6), UiUtils.dp(context, 3), UiUtils.dp(context, 4), UiUtils.dp(context, 3))
     }
+
+    private val propsRow = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(UiUtils.dp(context, 6), UiUtils.dp(context, 3), UiUtils.dp(context, 6), UiUtils.dp(context, 3))
+    }
+
     private val presetButtons = mutableMapOf<String, Pair<ToolPreset, ImageButton>>()
     private var rulerButton: ImageButton? = null
     private val colorViews = mutableListOf<Pair<Int, View>>()
     private val widthViews = mutableListOf<Pair<Float, View>>()
+
+    private class CappedHorizontalScrollView(ctx: Context, private val maxFraction: Float) : HorizontalScrollView(ctx) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val screenW = resources.displayMetrics.widthPixels
+            val maxW = (screenW * maxFraction).toInt().coerceAtLeast(UiUtils.dp(context, 160))
+            val specMode = MeasureSpec.getMode(widthMeasureSpec)
+            val specSize = MeasureSpec.getSize(widthMeasureSpec)
+            val cappedSpec = when (specMode) {
+                MeasureSpec.AT_MOST, MeasureSpec.EXACTLY -> MeasureSpec.makeMeasureSpec(minOf(specSize, maxW), MeasureSpec.AT_MOST)
+                else -> MeasureSpec.makeMeasureSpec(maxW, MeasureSpec.AT_MOST)
+            }
+            super.onMeasure(cappedSpec, heightMeasureSpec)
+        }
+    }
 
     fun presets(): List<ToolPreset> = settings.toolPresets.ifEmpty { DefaultPalettes.defaultToolPresets() }
 
@@ -66,13 +93,79 @@ class EditorToolbarHelper(
             ?: DefaultPalettes.defaultPresetFor(EditorToolSlot.FOUNTAIN, "preset_fountain")
     }
 
-    fun buildBar(): HorizontalScrollView {
-        rebuildContents()
-        return HorizontalScrollView(context).apply {
-            isHorizontalScrollBarEnabled = false
-            setBackgroundColor(ThemeHelper.barColor(context, settings))
-            addView(row)
+    fun buildBar(): View {
+        val barBg = ThemeHelper.barColor(context, settings)
+        val dividerColor = UiUtils.themeColor(context, MaterialR.attr.colorOutlineVariant, Color.LTGRAY)
+        val normalFg = UiUtils.themeColor(context, MaterialR.attr.colorOnSurfaceVariant, Color.DKGRAY)
+
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(barBg)
+            clipChildren = true
         }
+
+        // Left zone: elevated opaque Tools scroller (middle zone slides cleanly underneath its right edge!)
+        val leftContainer = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(barBg)
+            elevation = UiUtils.dpF(context, 3f)
+        }
+        val toolsScroller = CappedHorizontalScrollView(context, 0.62f).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            addView(toolsRow)
+        }
+        leftContainer.addView(toolsScroller)
+        leftContainer.addView(View(context).apply {
+            setBackgroundColor(dividerColor)
+            layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 1), UiUtils.dp(context, 22))
+        })
+
+        // Middle zone: Color palette + Global Quick Sizes sliding underneath both left & right zones
+        val propsScroller = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            elevation = 0f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            addView(propsRow)
+        }
+
+        // Right zone: permanently pinned Customize Toolbar button (middle zone slides underneath its left edge!)
+        val rightContainer = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(barBg)
+            elevation = UiUtils.dpF(context, 3f)
+            setPadding(0, UiUtils.dp(context, 3), UiUtils.dp(context, 5), UiUtils.dp(context, 3))
+        }
+        rightContainer.addView(View(context).apply {
+            setBackgroundColor(dividerColor)
+            layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 1), UiUtils.dp(context, 22)).apply {
+                marginEnd = UiUtils.dp(context, 4)
+            }
+        })
+        rightContainer.addView(ImageButton(context).apply {
+            setImageDrawable(ContextCompat.getDrawable(context, R.drawable.ic_sort))
+            contentDescription = "Customize toolbar"
+            TooltipCompat.setTooltipText(this, "Customize toolbar")
+            background = null
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            val pad = UiUtils.dp(context, 4)
+            setPadding(pad, pad, pad, pad)
+            imageTintList = ColorStateList.valueOf(normalFg)
+            val s = UiUtils.dp(context, 30)
+            layoutParams = LinearLayout.LayoutParams(s, s)
+            setOnClickListener { onCustomizeToolbar() }
+        })
+
+        root.addView(leftContainer)
+        root.addView(propsScroller)
+        root.addView(rightContainer)
+
+        rebuildContents()
+        return root
     }
 
     fun updateSettings(newSettings: AppSettings) {
@@ -87,7 +180,8 @@ class EditorToolbarHelper(
     }
 
     private fun rebuildContents() {
-        row.removeAllViews()
+        toolsRow.removeAllViews()
+        propsRow.removeAllViews()
         presetButtons.clear()
         colorViews.clear()
         widthViews.clear()
@@ -101,12 +195,12 @@ class EditorToolbarHelper(
         list.forEach { preset ->
             val iconRes = iconFor(preset.slot)
             when (preset.slot) {
-                EditorToolSlot.IMAGE -> addActionButton(iconRes, preset.slot.label, preset.iconColor, onInsertImage)
-                EditorToolSlot.STICKER -> addActionButton(iconRes, preset.slot.label, preset.iconColor, onInsertSticker)
-                EditorToolSlot.STICKY_NOTE -> addActionButton(iconRes, preset.slot.label, preset.iconColor, onInsertStickyNote)
-                EditorToolSlot.LINK -> addActionButton(iconRes, preset.slot.label, preset.iconColor, onInsertLink)
+                EditorToolSlot.IMAGE -> addActionButton(toolsRow, iconRes, preset.slot.label, preset.iconColor, onInsertImage)
+                EditorToolSlot.STICKER -> addActionButton(toolsRow, iconRes, preset.slot.label, preset.iconColor, onInsertSticker)
+                EditorToolSlot.STICKY_NOTE -> addActionButton(toolsRow, iconRes, preset.slot.label, preset.iconColor, onInsertStickyNote)
+                EditorToolSlot.LINK -> addActionButton(toolsRow, iconRes, preset.slot.label, preset.iconColor, onInsertLink)
                 EditorToolSlot.RULER -> {
-                    rulerButton = addActionButton(iconRes, preset.slot.label, preset.iconColor) {
+                    rulerButton = addActionButton(toolsRow, iconRes, preset.slot.label, preset.iconColor) {
                         rulerActive = onToggleRuler()
                         refresh()
                     }
@@ -116,9 +210,9 @@ class EditorToolbarHelper(
         }
 
         // "+" Add another tool preset instance
-        row.addView(TextView(context).apply {
+        toolsRow.addView(TextView(context).apply {
             text = "+"
-            textSize = 17f
+            textSize = 15f
             gravity = Gravity.CENTER
             TooltipCompat.setTooltipText(this, "Add another tool instance")
             setTextColor(UiUtils.colorPrimary(context))
@@ -127,24 +221,22 @@ class EditorToolbarHelper(
                 setColor(UiUtils.themeColor(context, MaterialR.attr.colorSurfaceContainerHigh, Color.LTGRAY))
                 setStroke(UiUtils.dp(context, 1), Color.argb(80, 128, 128, 128))
             }
-            val s = UiUtils.dp(context, 28)
-            layoutParams = LinearLayout.LayoutParams(s, s).apply { marginStart = UiUtils.dp(context, 3); marginEnd = UiUtils.dp(context, 4) }
+            val s = UiUtils.dp(context, 24)
+            layoutParams = LinearLayout.LayoutParams(s, s).apply { marginStart = UiUtils.dp(context, 2); marginEnd = UiUtils.dp(context, 2) }
             setOnClickListener { promptAddToolPreset() }
         })
 
-        row.addView(divider())
-
-        // Per-tool Global Palette switcher + swatches (shared globally across tools!)
+        // ---- Middle Sliding Zone: Global Palette + Swatches + Global Quick Sizes ----
         val curPreset = activePreset()
         val activePalette = settings.paletteById(curPreset.paletteId)
-        addActionButton(R.drawable.ic_palette, "Palette: ${activePalette.name}", 0) {
+        addActionButton(propsRow, R.drawable.ic_palette, "Palette: ${activePalette.name}", 0) {
             onOpenPalettes(activePreset())
         }
 
-        val swatchSize = UiUtils.dp(context, 24)
+        val swatchSize = UiUtils.dp(context, 20)
         activePalette.colors.forEach { color ->
             val swatch = View(context).apply {
-                layoutParams = LinearLayout.LayoutParams(swatchSize, swatchSize).apply { marginEnd = UiUtils.dp(context, 6) }
+                layoutParams = LinearLayout.LayoutParams(swatchSize, swatchSize).apply { marginEnd = UiUtils.dp(context, 5) }
                 setOnClickListener { applyColorToActivePreset(color) }
                 setOnLongClickListener {
                     if (activePalette.colors.size > 1) {
@@ -158,12 +250,12 @@ class EditorToolbarHelper(
                 }
             }
             colorViews.add(color to swatch)
-            row.addView(swatch)
+            propsRow.addView(swatch)
         }
 
         // "+" Picks a custom color AND appends it directly to this tool's global palette!
-        row.addView(TextView(context).apply {
-            text = "+"; textSize = 14f; gravity = Gravity.CENTER
+        propsRow.addView(TextView(context).apply {
+            text = "+"; textSize = 13f; gravity = Gravity.CENTER
             TooltipCompat.setTooltipText(this, "Add color to ${activePalette.name}")
             setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurface, Color.BLACK))
             background = GradientDrawable().apply {
@@ -171,7 +263,7 @@ class EditorToolbarHelper(
                 setColor(UiUtils.themeColor(context, MaterialR.attr.colorSurfaceContainerHigh, Color.LTGRAY))
                 setStroke(UiUtils.dp(context, 1), Color.argb(80, 128, 128, 128))
             }
-            layoutParams = LinearLayout.LayoutParams(swatchSize, swatchSize).apply { marginEnd = UiUtils.dp(context, 6) }
+            layoutParams = LinearLayout.LayoutParams(swatchSize, swatchSize).apply { marginEnd = UiUtils.dp(context, 5) }
             setOnClickListener {
                 ColorPickerDialog.show(context, "Add color to ${activePalette.name}", activePreset().color) { picked ->
                     val targetPreset = resolveColorTargetPreset()
@@ -183,26 +275,27 @@ class EditorToolbarHelper(
             }
         })
 
-        row.addView(divider())
+        propsRow.addView(divider())
 
-        val widthChoices = curPreset.effectiveQuickSizes()
-        val maxW = maxWidthFor(curPreset.slot)
+        // Global quick sizes shared across ALL tools (including Eraser!)
+        val widthChoices = settings.effectiveGlobalQuickSizes()
+        val maxVisualW = (widthChoices.maxOrNull() ?: 24f).coerceAtLeast(24f)
         widthChoices.forEachIndexed { idx, w ->
-            val dotDp = (((w / maxW).coerceIn(0.05f, 1f)) * 13f + 5.5f).toInt().coerceIn(5, 19)
+            val dotDp = (((w / maxVisualW).coerceIn(0.08f, 1f)) * 12f + 4.5f).toInt().coerceIn(5, 17)
             val container = LinearLayout(context).apply {
                 gravity = Gravity.CENTER
                 TooltipCompat.setTooltipText(this, "${String.format("%.1f", w)} pt (tap again or hold to edit)")
-                layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 28), UiUtils.dp(context, 28)).apply { marginEnd = UiUtils.dp(context, 4) }
+                layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 24), UiUtils.dp(context, 24)).apply { marginEnd = UiUtils.dp(context, 3) }
                 setOnClickListener {
                     val cur = activePreset()
-                    if (kotlin.math.abs(cur.width - w) < 0.8f) {
-                        promptEditQuickSize(cur, idx, w)
+                    if (abs(cur.width - w) < 0.8f) {
+                        promptEditGlobalSize(idx, w)
                     } else {
                         onPresetMutated(cur.copy(width = w))
                     }
                 }
                 setOnLongClickListener {
-                    promptEditQuickSize(activePreset(), idx, w)
+                    promptEditGlobalSize(idx, w)
                     true
                 }
             }
@@ -210,36 +303,28 @@ class EditorToolbarHelper(
                 layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, dotDp), UiUtils.dp(context, dotDp))
             })
             widthViews.add(w to container)
-            row.addView(container)
+            propsRow.addView(container)
         }
 
-        // "+" button to add more custom stroke sizes for this tool
-        row.addView(TextView(context).apply {
-            text = "+"; textSize = 14f; gravity = Gravity.CENTER
-            TooltipCompat.setTooltipText(this, "Add custom size")
+        // "+" Add another global size
+        propsRow.addView(TextView(context).apply {
+            text = "+"; textSize = 13f; gravity = Gravity.CENTER
+            TooltipCompat.setTooltipText(this, "Add global size")
             setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurface, Color.BLACK))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(UiUtils.themeColor(context, MaterialR.attr.colorSurfaceContainerHigh, Color.LTGRAY))
                 setStroke(UiUtils.dp(context, 1), Color.argb(80, 128, 128, 128))
             }
-            layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 24), UiUtils.dp(context, 24)).apply { marginEnd = UiUtils.dp(context, 4) }
-            setOnClickListener { promptAddQuickSize(activePreset()) }
+            layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 20), UiUtils.dp(context, 20)).apply { marginEnd = UiUtils.dp(context, 4) }
+            setOnClickListener { promptAddGlobalSize() }
         })
 
-        row.addView(divider())
-        addActionButton(R.drawable.ic_sort, "Customize toolbar", 0, onCustomizeToolbar)
         refresh()
     }
 
-    private fun maxWidthFor(slot: EditorToolSlot): Float = when (slot) {
-        EditorToolSlot.HIGHLIGHTER, EditorToolSlot.TAPE, EditorToolSlot.ERASER -> 60f
-        EditorToolSlot.LASER -> 20f
-        else -> 32f
-    }
-
-    private fun promptEditQuickSize(preset: ToolPreset, index: Int, currentVal: Float) {
-        val maxW = maxWidthFor(preset.slot)
+    private fun promptEditGlobalSize(index: Int, currentVal: Float) {
+        val maxW = 60f
         var picked = currentVal.coerceIn(1f, maxW)
         val col = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -256,7 +341,7 @@ class EditorToolbarHelper(
             valueFrom = 1f
             valueTo = maxW
             stepSize = 0.5f
-            value = (kotlin.math.round(picked * 2f) / 2f).coerceIn(1f, maxW)
+            value = (round(picked * 2f) / 2f).coerceIn(1f, maxW)
             addOnChangeListener { _, v, _ ->
                 picked = v
                 label.text = "${String.format("%.1f", v)} pt"
@@ -265,29 +350,28 @@ class EditorToolbarHelper(
         col.addView(label)
         col.addView(slider)
 
-        val sizes = preset.effectiveQuickSizes().toMutableList()
+        val sizes = settings.effectiveGlobalQuickSizes().toMutableList()
         val builder = MaterialAlertDialogBuilder(context)
-            .setTitle("Customize Size")
+            .setTitle("Customize Global Size")
             .setView(col)
             .setPositiveButton("Save") { _, _ ->
                 if (index in sizes.indices) sizes[index] = picked
-                onPresetMutated(preset.copy(width = picked, quickSizes = sizes))
-                rebuildContents()
+                onGlobalQuickSizesChanged(sizes)
+                onPresetMutated(activePreset().copy(width = picked))
             }
             .setNegativeButton("Cancel", null)
         if (sizes.size > 1) {
             builder.setNeutralButton("Remove") { _, _ ->
                 if (index in sizes.indices) sizes.removeAt(index)
-                onPresetMutated(preset.copy(quickSizes = sizes))
-                rebuildContents()
+                onGlobalQuickSizesChanged(sizes)
             }
         }
         builder.show()
     }
 
-    private fun promptAddQuickSize(preset: ToolPreset) {
-        val maxW = maxWidthFor(preset.slot)
-        var picked = preset.width.coerceIn(1f, maxW)
+    private fun promptAddGlobalSize() {
+        val maxW = 60f
+        var picked = activePreset().width.coerceIn(1f, maxW)
         val col = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             val p = UiUtils.dp(context, 20)
@@ -303,7 +387,7 @@ class EditorToolbarHelper(
             valueFrom = 1f
             valueTo = maxW
             stepSize = 0.5f
-            value = (kotlin.math.round(picked * 2f) / 2f).coerceIn(1f, maxW)
+            value = (round(picked * 2f) / 2f).coerceIn(1f, maxW)
             addOnChangeListener { _, v, _ ->
                 picked = v
                 label.text = "${String.format("%.1f", v)} pt"
@@ -313,12 +397,12 @@ class EditorToolbarHelper(
         col.addView(slider)
 
         MaterialAlertDialogBuilder(context)
-            .setTitle("Add Custom Size")
+            .setTitle("Add Global Size")
             .setView(col)
             .setPositiveButton("Add") { _, _ ->
-                val nextSizes = (preset.effectiveQuickSizes() + picked).sorted()
-                onPresetMutated(preset.copy(width = picked, quickSizes = nextSizes))
-                rebuildContents()
+                val nextSizes = (settings.effectiveGlobalQuickSizes() + picked).sorted()
+                onGlobalQuickSizesChanged(nextSizes)
+                onPresetMutated(activePreset().copy(width = picked))
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -348,7 +432,9 @@ class EditorToolbarHelper(
             EditorToolSlot.TAPE,
             EditorToolSlot.ERASER,
             EditorToolSlot.LASSO,
-            EditorToolSlot.LASER
+            EditorToolSlot.LASER,
+            EditorToolSlot.SHAPE,
+            EditorToolSlot.TEXT
         )
         MaterialAlertDialogBuilder(context)
             .setTitle("Add Tool to Toolbar")
@@ -367,7 +453,8 @@ class EditorToolbarHelper(
 
     private fun isConfigurable(slot: EditorToolSlot): Boolean = slot in setOf(
         EditorToolSlot.FOUNTAIN, EditorToolSlot.BALLPOINT, EditorToolSlot.PENCIL, EditorToolSlot.HIGHLIGHTER,
-        EditorToolSlot.TAPE, EditorToolSlot.ERASER, EditorToolSlot.LASER, EditorToolSlot.LASSO
+        EditorToolSlot.TAPE, EditorToolSlot.ERASER, EditorToolSlot.LASER, EditorToolSlot.LASSO,
+        EditorToolSlot.SHAPE, EditorToolSlot.TEXT
     )
 
     private fun iconFor(slot: EditorToolSlot): Int = when (slot) {
@@ -379,6 +466,7 @@ class EditorToolbarHelper(
         EditorToolSlot.ERASER -> R.drawable.ic_eraser
         EditorToolSlot.LASSO -> R.drawable.ic_lasso
         EditorToolSlot.LASER -> R.drawable.ic_laser
+        EditorToolSlot.SHAPE -> R.drawable.ic_shapes
         EditorToolSlot.TEXT -> R.drawable.ic_text
         EditorToolSlot.STICKY_NOTE -> R.drawable.ic_sticky_note
         EditorToolSlot.IMAGE -> R.drawable.ic_image
@@ -393,8 +481,11 @@ class EditorToolbarHelper(
             setImageDrawable(ContextCompat.getDrawable(context, iconRes))
             contentDescription = preset.slot.label
             TooltipCompat.setTooltipText(this, "${preset.slot.label} (tap again for settings)")
-            val s = UiUtils.dp(context, 34)
-            layoutParams = LinearLayout.LayoutParams(s, s).apply { marginEnd = UiUtils.dp(context, 3) }
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            val pad = UiUtils.dp(context, 4)
+            setPadding(pad, pad, pad, pad)
+            val s = UiUtils.dp(context, 30)
+            layoutParams = LinearLayout.LayoutParams(s, s).apply { marginEnd = UiUtils.dp(context, 2) }
             setOnClickListener {
                 if (activePresetId == preset.id && isConfigurable(preset.slot)) {
                     onConfigurePreset(activePreset())
@@ -415,29 +506,32 @@ class EditorToolbarHelper(
             }
         }
         presetButtons[preset.id] = preset to btn
-        row.addView(btn)
+        toolsRow.addView(btn)
     }
 
-    private fun addActionButton(iconRes: Int, desc: String, iconColor: Int, onClick: () -> Unit): ImageButton {
+    private fun addActionButton(targetRow: LinearLayout, iconRes: Int, desc: String, iconColor: Int, onClick: () -> Unit): ImageButton {
         val normalFg = UiUtils.themeColor(context, MaterialR.attr.colorOnSurfaceVariant, Color.DKGRAY)
         val btn = ImageButton(context).apply {
             setImageDrawable(ContextCompat.getDrawable(context, iconRes))
             contentDescription = desc
             TooltipCompat.setTooltipText(this, desc)
             background = null
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            val pad = UiUtils.dp(context, 4)
+            setPadding(pad, pad, pad, pad)
             imageTintList = ColorStateList.valueOf(if (iconColor != 0) iconColor else normalFg)
-            val s = UiUtils.dp(context, 34)
-            layoutParams = LinearLayout.LayoutParams(s, s).apply { marginEnd = UiUtils.dp(context, 3) }
+            val s = UiUtils.dp(context, 30)
+            layoutParams = LinearLayout.LayoutParams(s, s).apply { marginEnd = UiUtils.dp(context, 2) }
             setOnClickListener { onClick() }
         }
-        row.addView(btn)
+        targetRow.addView(btn)
         return btn
     }
 
     private fun divider() = View(context).apply {
         setBackgroundColor(UiUtils.themeColor(context, MaterialR.attr.colorOutlineVariant, Color.LTGRAY))
-        layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 1), UiUtils.dp(context, 20)).apply {
-            marginStart = UiUtils.dp(context, 4); marginEnd = UiUtils.dp(context, 6)
+        layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 1), UiUtils.dp(context, 18)).apply {
+            marginStart = UiUtils.dp(context, 3); marginEnd = UiUtils.dp(context, 5)
         }
     }
 
@@ -459,7 +553,7 @@ class EditorToolbarHelper(
             btn.imageTintList = ColorStateList.valueOf(tint)
             btn.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = UiUtils.dpF(context, 10f)
+                cornerRadius = UiUtils.dpF(context, 9f)
                 setColor(if (active) activeBg else Color.TRANSPARENT)
                 if (active && preset.iconColor != 0) {
                     setStroke(UiUtils.dp(context, 2), preset.iconColor)
@@ -469,7 +563,7 @@ class EditorToolbarHelper(
         rulerButton?.let { btn ->
             btn.imageTintList = ColorStateList.valueOf(if (rulerActive) activeFg else normalFg)
             btn.background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE; cornerRadius = UiUtils.dpF(context, 10f)
+                shape = GradientDrawable.RECTANGLE; cornerRadius = UiUtils.dpF(context, 9f)
                 setColor(if (rulerActive) activeBg else Color.TRANSPARENT)
             }
         }
@@ -483,7 +577,7 @@ class EditorToolbarHelper(
         }
 
         widthViews.forEach { (w, container) ->
-            val selected = kotlin.math.abs(w - cur.width) < 1.2f
+            val selected = abs(w - cur.width) < 1.2f
             container.background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL; setColor(if (selected) activeBg else Color.TRANSPARENT)
             }

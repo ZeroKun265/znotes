@@ -52,6 +52,7 @@ enum class EditorToolSlot(val label: String) {
     ERASER("Eraser"),
     LASSO("Lasso"),
     LASER("Laser Pen"),
+    SHAPE("Shapes"),
     TEXT("Text Box"),
     STICKY_NOTE("Sticky Note"),
     IMAGE("Insert Image"),
@@ -97,7 +98,16 @@ data class ToolPreset(
     val lassoSelectHighlighter: Boolean = true,
     val lassoSelectTape: Boolean = true,
     val lassoSelectObjects: Boolean = true,
-    val quickSizes: List<Float> = emptyList()
+    val quickSizes: List<Float> = emptyList(),
+    val shapeType: String = "rectangle",
+    val shapeFillColor: Int = 0,
+    val shapeGradientEndColor: Int = 0,
+    val shapeHasShadow: Boolean = false,
+    val textFontSize: Float = 30f,
+    val textBold: Boolean = false,
+    val textItalic: Boolean = false,
+    val textUnderline: Boolean = false,
+    val textFitToPage: Boolean = false
 ) {
     fun effectiveQuickSizes(): List<Float> = quickSizes.ifEmpty {
         when (slot) {
@@ -166,6 +176,7 @@ object DefaultPalettes {
         EditorToolSlot.ERASER,
         EditorToolSlot.LASSO,
         EditorToolSlot.LASER,
+        EditorToolSlot.SHAPE,
         EditorToolSlot.TEXT,
         EditorToolSlot.STICKY_NOTE,
         EditorToolSlot.IMAGE,
@@ -183,6 +194,8 @@ object DefaultPalettes {
         EditorToolSlot.TAPE -> ToolPreset(id, slot, iconColor = 0xFFD97706.toInt(), paletteId = PASTEL.id, color = 0xFFFDBA74.toInt(), width = 40f, opacity = 1f, roundCap = false, tapePattern = TapePattern.STRIPED)
         EditorToolSlot.ERASER -> ToolPreset(id, slot, width = 24f)
         EditorToolSlot.LASER -> ToolPreset(id, slot, iconColor = 0xFFEF4444.toInt(), paletteId = CLASSIC.id, color = 0xFFDC2626.toInt(), width = 5f, laserDurationMs = 2200L, laserTail = true)
+        EditorToolSlot.SHAPE -> ToolPreset(id, slot, iconColor = 0xFF7C3AED.toInt(), paletteId = CLASSIC.id, color = 0xFF2563EB.toInt(), width = 4f, shapeType = "rectangle", shapeFillColor = 0x332563EB)
+        EditorToolSlot.TEXT -> ToolPreset(id, slot, paletteId = CLASSIC.id, color = 0xFF111827.toInt(), textFontSize = 30f, textFitToPage = false)
         EditorToolSlot.LASSO -> ToolPreset(id, slot)
         else -> ToolPreset(id, slot)
     }
@@ -239,8 +252,12 @@ data class AppSettings(
     val openTabNoteIds: List<String> = emptyList(),
     val videoFavorites: List<String> = emptyList(),
     val defaultNotebookTemplate: TemplateSpec = TemplateSpec(template = PageTemplate.RULE),
-    val defaultNotebookCover: CoverStyle = CoverStyle.NONE
+    val defaultNotebookCover: CoverStyle = CoverStyle.NONE,
+    val globalQuickSizes: List<Float> = listOf(3.0f, 6.0f, 16.0f),
+    val lastEditorSettingsTab: Int = 0,
+    val hasStylusEverBeenUsed: Boolean = false
 ) {
+    fun effectiveGlobalQuickSizes(): List<Float> = globalQuickSizes.ifEmpty { listOf(3.0f, 6.0f, 16.0f) }
     /** Returns the unified global list of editable palettes (merging any legacy customPalettes). */
     fun allGlobalPalettes(): List<ColorPalette> {
         val base = palettes.ifEmpty { DefaultPalettes.ALL_BUILT_IN }

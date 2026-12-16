@@ -1,7 +1,8 @@
 app/src/main/AndroidManifest.xml: HomeActivity with 8 switchable launcher activity-aliases + EditorActivity
 app/src/main/java/com/zerokun265/znotes/AppIconManager.kt: toggles launcher activity-aliases via PackageManager
-app/src/main/java/com/zerokun265/znotes/AudioRecorderDialog.kt: records and plays audio memos stored in .onote assets/
-app/src/main/java/com/zerokun265/znotes/BackupManager.kt: full ZIP backup export and restore (library, settings, notes)
+app/src/main/java/com/zerokun265/znotes/AudioOverlayWidget.kt: non-blocking floating audio recorder & player with live waveform and stroke sync/replay
+app/src/main/java/com/zerokun265/znotes/AudioRecorderDialog.kt: legacy audio recorder dialog
+app/src/main/java/com/zerokun265/znotes/BackupManager.kt: full device ZIP backup/restore + standalone settings/templates/palettes profile export/import
 app/src/main/java/com/zerokun265/znotes/BatchActionHelper.kt: batch delete, duplicate, move, export, and note merge actions
 app/src/main/java/com/zerokun265/znotes/BrushConfigPopover.kt: context-sensitive brush/eraser/tape/laser/lasso settings sheet
 app/src/main/java/com/zerokun265/znotes/CanvasDocumentModel.kt: editor doc state, per-page undo/redo, live erase, object/lasso ops, two-page spread
@@ -34,6 +35,7 @@ app/src/main/java/com/zerokun265/znotes/PageManagerSheet.kt: 4-tab page browser 
 app/src/main/java/com/zerokun265/znotes/PageRenderer.kt: procedural graphite pencil, stroke styles, tape, glowing laser bloom, sticky notes, links, rich text
 app/src/main/java/com/zerokun265/znotes/PaletteDialog.kt: built-in and custom ink color palette manager
 app/src/main/java/com/zerokun265/znotes/PaperPreviewView.kt: live miniature paper preview for dialogs and library cards
+app/src/main/java/com/zerokun265/znotes/PdfPageRenderCache.kt: thread-safe zoom-aware LRU PdfRenderer bitmap cache for crisp vector PDF pages
 app/src/main/java/com/zerokun265/znotes/SettingsActivity.kt: settings screen for display/12 themes/8 icons, cloud/backup, stylus/gestures, language, about
 app/src/main/java/com/zerokun265/znotes/SettingsDialogs.kt: enum/icon visual picker and cloud placeholder dialogs for SettingsActivity
 app/src/main/java/com/zerokun265/znotes/SettingsStore.kt: synchronized load/save for settings.json via temp+rename
@@ -63,7 +65,8 @@ core/src/main/kotlin/com/zerokun265/znotes/core/NoteCodec.kt: read/write .onote 
 core/src/main/kotlin/com/zerokun265/znotes/core/NoteDto.kt: internal serialization DTOs for .onote manifest and pages
 core/src/main/kotlin/com/zerokun265/znotes/core/NoteMerger.kt: combines multiple NotebookDocs in order with collision-free assets
 core/src/main/kotlin/com/zerokun265/znotes/core/PageEditor.kt: per-page undo/redo; one erase drag is one step
-core/src/main/kotlin/com/zerokun265/znotes/core/PageModels.kt: Stroke, PageLayer, PageObject (text/image/sticker/sticky/link), OutlineEntry, AudioClip, Page, NotebookDoc
+core/src/main/kotlin/com/zerokun265/znotes/core/PageModels.kt: Stroke, PageLayer, PageObject (text/image/sticker/sticky/link/shape), OutlineEntry, AudioClip, Page, NotebookDoc
+core/src/main/kotlin/com/zerokun265/znotes/core/PdfVectorExtractor.kt: pure-Kotlin FlateDecode PDF vector path and text block extractor for editable PDF import
 core/src/main/kotlin/com/zerokun265/znotes/core/Settings.kt: AppSettings, 12 color themes, 8 app icons, palettes, toolbar slots, gestures, eraser/laser config
 core/src/main/kotlin/com/zerokun265/znotes/core/SettingsCodec.kt: read/write settings.json, reject newer version
 core/src/main/kotlin/com/zerokun265/znotes/core/ShapeRecognizer.kt: snaps lines, triangles, squares, rectangles, pentagons, hexagons, 5-point stars, circles, ellipses

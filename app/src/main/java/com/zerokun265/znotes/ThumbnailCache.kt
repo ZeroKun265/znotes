@@ -50,7 +50,12 @@ object ThumbnailCache {
         c.scale(scale, scale)
 
         val decodedAssets = HashMap<String, Bitmap>()
-        val bg = page.backgroundAsset?.let { doc.assets[it] }
+        val pdfBg = if (page.pdfAssetPath != null && page.pdfPageIndex != null) {
+            doc.assets[page.pdfAssetPath]?.let { pdfBytes ->
+                PdfPageRenderCache.renderSync(context, page.pdfAssetPath!!, pdfBytes, page.pdfPageIndex!!, targetW)
+            }
+        } else null
+        val bg = pdfBg ?: page.backgroundAsset?.let { doc.assets[it] }
             ?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
         PageRenderer.drawPage(
             c,
@@ -66,7 +71,7 @@ object ThumbnailCache {
             Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG),
             scale
         )
-        bg?.recycle()
+        if (pdfBg == null) bg?.recycle()
         decodedAssets.values.forEach { if (!it.isRecycled) it.recycle() }
 
         val file = thumbFile(context, noteId)

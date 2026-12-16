@@ -10,7 +10,7 @@ import kotlin.math.hypot
 import kotlin.math.round
 import kotlin.math.sin
 
-enum class ShapeKind { LINE, TRIANGLE, SQUARE, RECTANGLE, PENTAGON, HEXAGON, STAR, CIRCLE, ELLIPSE }
+enum class ShapeKind { LINE, ARC, TRIANGLE, SQUARE, RECTANGLE, PENTAGON, HEXAGON, STAR, CIRCLE, ELLIPSE }
 
 data class RecognizedShape(
     val kind: ShapeKind,
@@ -115,7 +115,9 @@ object ShapeRecognizer {
 
         // Closed-shape gate (forgiving for messy starts/ends & pentagrams)
         val closeLimit = if (pathLen > span * 2.5f) span * 0.65f else span * 0.48f
-        if (endDist > closeLimit) return null
+        if (endDist > closeLimit) {
+            return detectArc(points, pathLen, span, avgP)
+        }
 
         val resampled = resampleClosed(points, 160)
         val cx = (minX + maxX) * 0.5f
@@ -161,7 +163,63 @@ object ShapeRecognizer {
             )
         }
 
-        return null
+        return detectArc(points, pathLen, span, avgP)
+    }
+
+    /** Recognizes smooth open circular arcs (32°..330°) via 3-point circumcircle fitting. */
+    private fun detectArc(points: List<Point>, pathLen: Float, span: Float, avgP: Float): RecognizedShape? {
+        if (points.size < 6) return null
+        val p1 = points.first()
+        val p2 = points[points.size / 2]
+        val p3 = points.last()
+
+        val d = 2f * (p1.x * (p2.y - p3.y) + p2.x * (p3.y - p1.y) + p3.x * (p1.y - p2.y))
+        if (abs(d) < 1e-2f) return null
+
+        val p1Sq = p1.x * p1.x + p1.y * p1.y
+        val p2Sq = p2.x * p2.x + p2.y * p2.y
+        val p3Sq = p3.x * p3.x + p3.y * p3.y
+        val cx = (p1Sq * (p2.y - p3.y) + p2Sq * (p3.y - p1.y) + p3Sq * (p1.y - p2.y)) / d
+        val cy = (p1Sq * (p3.x - p2.x) + p2Sq * (p1.x - p3.x) + p3Sq * (p2.x - p1.x)) / d
+        val radius = hypot(p1.x - cx, p1.y - cy)
+        if (radius < 18f || radius > span * 5.5f) return null
+
+        var errSum = 0f
+        var maxErr = 0f
+        for (p in points) {
+            val e = abs(hypot(p.x - cx, p.y - cy) - radius)
+            errSum += e
+            if (e > maxErr) maxErr = e
+        }
+        val meanRel = (errSum / points.size) / radius
+        val maxRel = maxErr / radius
+        if (meanRel > 0.085f || maxRel > 0.17f) return null
+
+        val a1 = atan2((p1.y - cy).toDouble(), (p1.x - cx).toDouble())
+        val a2 = atan2((p2.y - cy).toDouble(), (p2.x - cx).toDouble())
+        val a3 = atan2((p3.y - cy).toDouble(), (p3.x - cx).toDouble())
+
+        val ccw12 = ((a2 - a1) % (2.0 * PI) + 2.0 * PI) % (2.0 * PI)
+        val ccw13 = ((a3 - a1) % (2.0 * PI) + 2.0 * PI) % (2.0 * PI)
+        val sweep = if (ccw12 <= ccw13) ccw13 else ccw13 - 2.0 * PI
+        val sweepDeg = abs(Math.toDegrees(sweep))
+        if (sweepDeg < 32.0 || sweepDeg > 330.0) return null
+
+        val expectedLen = (radius * abs(sweep)).toFloat()
+        if (abs(pathLen - expectedLen) / expectedLen.coerceAtLeast(1f) > 0.22f) return null
+
+        val steps = 48
+        val arcPts = (0..steps).map { i ->
+            val a = a1 + sweep * (i.toDouble() / steps)
+            Point(cx + (radius * cos(a)).toFloat(), cy + (radius * sin(a)).toFloat(), avgP)
+        }
+        return RecognizedShape(
+            kind = ShapeKind.ARC,
+            points = arcPts,
+            center = Point(cx, cy, avgP),
+            anchorStart = arcPts.first(),
+            anchorEnd = arcPts.last()
+        )
     }
 
     /** Detects either a 5-stroke self-intersecting pentagram ★ or a 5-point star perimeter outline ☆. */

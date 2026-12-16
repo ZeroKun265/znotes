@@ -59,7 +59,7 @@ object SvgExporter {
                         val m = layerStrokes[j]
                         if (m.tool != Tool.ERASER) continue
                         val applies = when (m.eraserTarget) {
-                            EraserTarget.ALL -> true
+                            EraserTarget.ALL -> s.tool != Tool.TAPE
                             EraserTarget.HIGHLIGHTER -> s.tool == Tool.HIGHLIGHTER
                             EraserTarget.TAPE -> s.tool == Tool.TAPE
                         }
@@ -275,6 +275,16 @@ object SvgExporter {
             PageItemKind.STICKER -> {
                 val c = if (dark) SmartDarkColors.invertInk(obj.color) else obj.color
                 sb.append("""    <rect x="${fmt(obj.x)}" y="${fmt(obj.y)}" width="${fmt(ew)}" height="${fmt(eh)}" rx="16" fill="${cssHex(c)}" fill-opacity="0.18" stroke="${cssHex(c)}" stroke-width="2"/>""").append('\n')
+            }
+            PageItemKind.SHAPE -> {
+                val fill = if (obj.fillColor != 0) cssHex(obj.fillColor) else "none"
+                val stroke = if (obj.strokeWidth > 0.2f) cssHex(if (dark) SmartDarkColors.invertInk(obj.color) else obj.color) else "none"
+                val sw = fmt(obj.strokeWidth)
+                when ((obj.shapeType ?: "rectangle").lowercase()) {
+                    "circle", "ellipse" -> sb.append("""    <ellipse cx="${fmt(obj.x + ew * 0.5f)}" cy="${fmt(obj.y + eh * 0.5f)}" rx="${fmt(ew * 0.5f)}" ry="${fmt(eh * 0.5f)}" fill="$fill" stroke="$stroke" stroke-width="$sw"/>""").append('\n')
+                    "rounded_rect" -> sb.append("""    <rect x="${fmt(obj.x)}" y="${fmt(obj.y)}" width="${fmt(ew)}" height="${fmt(eh)}" rx="16" fill="$fill" stroke="$stroke" stroke-width="$sw"/>""").append('\n')
+                    else -> sb.append("""    <rect x="${fmt(obj.x)}" y="${fmt(obj.y)}" width="${fmt(ew)}" height="${fmt(eh)}" fill="$fill" stroke="$stroke" stroke-width="$sw"/>""").append('\n')
+                }
             }
         }
         if (rotated) {

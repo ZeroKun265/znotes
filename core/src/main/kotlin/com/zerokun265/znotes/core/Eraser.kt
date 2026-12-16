@@ -96,30 +96,52 @@ object Eraser {
     }
 
     /**
-     * Returns true when [stroke]'s accumulated [Stroke.masks] completely cover
-     * the entire visible body of [stroke], so the stroke should be permanently deleted.
+     * Returns true when [stroke]'s accumulated [Stroke.masks] cover all visible
+     * ink of [stroke], so the stroke should be permanently deleted instead of
+     * leaving an invisible selectable phantom.
      */
     fun isStrokeFullyErased(stroke: Stroke): Boolean {
         if (stroke.points.isEmpty()) return true
         if (stroke.masks.isEmpty()) return false
 
         fun isCovered(q: Point): Boolean =
-            stroke.masks.any { m -> distanceToPolyline(q, m.points) <= m.width * 0.52f }
+            stroke.masks.any { m -> distanceToPolyline(q, m.points) <= m.width * 0.56f + 2.5f }
 
-        val halfW = stroke.width * 0.44f
+        // Filled rectangle study tape: sample a 7x7 interior grid
+        if (stroke.isRectTape && stroke.points.size >= 4) {
+            val tl = stroke.points[0]; val tr = stroke.points[1]; val bl = stroke.points[3]
+            val ux = tr.x - tl.x; val uy = tr.y - tl.y
+            val vx = bl.x - tl.x; val vy = bl.y - tl.y
+            var total = 0; var covered = 0
+            for (iu in 0..6) {
+                val u = 0.10f + (iu / 6f) * 0.80f
+                for (iv in 0..6) {
+                    val v = 0.10f + (iv / 6f) * 0.80f
+                    total++
+                    if (isCovered(Point(tl.x + ux * u + vx * v, tl.y + uy * u + vy * v))) covered++
+                }
+            }
+            return total > 0 && covered.toFloat() / total >= 0.93f
+        }
+
+        val halfW = stroke.width * 0.34f
         if (stroke.points.size == 1) {
             val c = stroke.points[0]
             if (!isCovered(c)) return false
-            if (halfW >= 3f) {
-                if (!isCovered(Point(c.x + halfW, c.y))) return false
-                if (!isCovered(Point(c.x - halfW, c.y))) return false
-                if (!isCovered(Point(c.x, c.y + halfW))) return false
-                if (!isCovered(Point(c.x, c.y - halfW))) return false
+            if (halfW >= 4f) {
+                var hits = 0
+                if (isCovered(Point(c.x + halfW, c.y))) hits++
+                if (isCovered(Point(c.x - halfW, c.y))) hits++
+                if (isCovered(Point(c.x, c.y + halfW))) hits++
+                if (isCovered(Point(c.x, c.y - halfW))) hits++
+                return hits >= 3
             }
             return true
         }
 
-        val step = maxOf(4f, minOf(stroke.width * 0.4f, 12f))
+        var centerTotal = 0; var centerCovered = 0
+        var totalProbes = 0; var coveredProbes = 0
+        val step = maxOf(5f, minOf(stroke.width * 0.42f, 14f))
         for (i in 0 until stroke.points.lastIndex) {
             val a = stroke.points[i]
             val b = stroke.points[i + 1]
@@ -134,25 +156,28 @@ object Eraser {
                 val t = k.toFloat() / steps
                 val cx = a.x + dx * t
                 val cy = a.y + dy * t
-                if (!isCovered(Point(cx, cy))) return false
-                if (halfW >= 3f) {
-                    if (!isCovered(Point(cx + nx * halfW, cy + ny * halfW))) return false
-                    if (!isCovered(Point(cx - nx * halfW, cy - ny * halfW))) return false
-                    if (halfW >= 14f) {
-                        val midW = halfW * 0.5f
-                        if (!isCovered(Point(cx + nx * midW, cy + ny * midW))) return false
-                        if (!isCovered(Point(cx - nx * midW, cy - ny * midW))) return false
-                    }
+                centerTotal++; totalProbes++
+                if (isCovered(Point(cx, cy))) {
+                    centerCovered++; coveredProbes++
+                }
+                if (halfW >= 4f) {
+                    totalProbes += 2
+                    if (isCovered(Point(cx + nx * halfW, cy + ny * halfW))) coveredProbes++
+                    if (isCovered(Point(cx - nx * halfW, cy - ny * halfW))) coveredProbes++
                 }
             }
         }
-        return true
+        if (totalProbes == 0) return true
+        val centerRatio = centerCovered.toFloat() / centerTotal.coerceAtLeast(1)
+        val totalRatio = coveredProbes.toFloat() / totalProbes
+        return (centerRatio >= 0.98f && totalRatio >= 0.90f) || totalRatio >= 0.95f
     }
 
     /**
      * Attaches a precision [EraserMask] to every matching stroke it intersects on
      * [layerId], and permanently deletes any stroke whose accumulated masks now
-     * cover the entire stroke. Returns `null` if no stroke was touched.
+     * cover the entire stroke. Note: Study Tape is NEVER erased unless
+     * `target == EraserTarget.TAPE`. Returns `null` if no stroke was touched.
      */
     fun applyPrecisionMask(
         strokes: List<Stroke>,
@@ -171,7 +196,7 @@ object Eraser {
                 continue
             }
             val targetMatches = s.layerId == layerId && when (target) {
-                EraserTarget.ALL -> true
+                EraserTarget.ALL -> s.tool != Tool.TAPE
                 EraserTarget.HIGHLIGHTER -> s.tool == Tool.HIGHLIGHTER
                 EraserTarget.TAPE -> s.tool == Tool.TAPE
             }

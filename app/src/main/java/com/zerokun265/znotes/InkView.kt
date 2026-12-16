@@ -34,7 +34,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
 
-enum class EditorTool { FOUNTAIN, BALLPOINT, PENCIL, HIGHLIGHTER, TAPE, ERASER, LASSO, LASER, TEXT, HAND }
+enum class EditorTool { FOUNTAIN, BALLPOINT, PENCIL, HIGHLIGHTER, TAPE, ERASER, LASSO, LASER, TEXT, SHAPE, HAND }
 
 /**
  * Interactive handwriting & whiteboard canvas driven by per-tool [ToolPreset]s,
@@ -80,14 +80,23 @@ class InkView(context: Context) : View(context) {
     var onOpenLink: ((PageObject) -> Unit)? = null
     var onResolveLatestEraserPreset: (() -> ToolPreset?)? = null
     var onFingerLongPressCanvas: ((pageIdx: Int, pageX: Float, pageY: Float, screenX: Float, screenY: Float) -> Unit)? = null
+    var onFirstStylusDetected: (() -> Unit)? = null
     var stylusInputHandler: StylusInputHandler? = null
+
+    // Live audio stroke tagging (during recording) & synchronized stroke replay (during playback)
+    var activeAudioClipId: String? = null
+    var activeAudioElapsedMsProvider: (() -> Long)? = null
+    private var audioReplayClipId: String? = null
+    private var audioReplayPosMs: Long? = null
 
     val model = CanvasDocumentModel()
     private val viewport = CanvasViewport()
     private val router = TouchRouter(
-        palmSizeStrictPx = UiUtils.dpF(context, 28f),
-        palmSizeBalancedPx = UiUtils.dpF(context, 44f)
-    )
+        palmSizeStrictPx = UiUtils.dpF(context, 64f),
+        palmSizeBalancedPx = UiUtils.dpF(context, 90f)
+    ).apply {
+        onFirstStylusDetected = { this@InkView.onFirstStylusDetected?.invoke() }
+    }
     private var appSettings = AppSettings()
     private var backdropColor: Int = Color.parseColor("#FFE5E7EB")
 
@@ -100,10 +109,18 @@ class InkView(context: Context) : View(context) {
 
     // Laser pointer state: persists while held down, fades smoothly after lift,
     // resets fade timer & effect immediately if pen goes down again!
-    private val laserStrokes = mutableListOf<MutableList<Point>>()
+    // Each LaserStroke preserves its own color and width permanently.
+    private val laserStrokes = mutableListOf<LaserStroke>()
     private var laserPageIdx = -1
     private var laserPenDown = false
     private var laserLiftMs = 0L
+
+    // Strict ruler side lock (-1 = top side, +1 = bottom side, 0 = unlocked)
+    private var rulerLockSide = 0
+
+    // Live Shape Tool drag-to-create preview state
+    private var shapeStartPt: Point? = null
+    private var shapePreviewObj: PageObject? = null
 
     // Clean eraser cursor + live precision mask state (no red line!)
     private var eraserCursor: Point? = null
@@ -261,7 +278,16 @@ class InkView(context: Context) : View(context) {
             previousDrawPreset = preset
         }
         if (tool != EditorTool.LASSO) clearLassoSelection()
+        if (isBrushTool(tool) || tool == EditorTool.ERASER || tool == EditorTool.LASER) {
+            clearObjectSelection()
+        }
         currentPreset = preset
+        invalidate()
+    }
+
+    fun setAudioReplay(clipId: String?, posMs: Long?) {
+        audioReplayClipId = clipId
+        audioReplayPosMs = posMs
         invalidate()
     }
 
@@ -628,7 +654,7 @@ class InkView(context: Context) : View(context) {
             return true
         }
 
-        handlePointerTouch(event, 0, activeTool)
+        handlePointerTouch(event, 0, activeTool, isStylus = false)
         return true
     }
 
@@ -745,6 +771,8 @@ class InkView(context: Context) : View(context) {
     }
 
     private fun handleRulerTouch(event: MotionEvent): Boolean {
+        val isStylus = event.pointerCount > 0 &&
+            (event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS || event.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (viewport.hitTestRulerRotateHandle(event.x, event.y)) {
@@ -753,7 +781,13 @@ class InkView(context: Context) : View(context) {
                     rulerStartTouchAngle = Math.toDegrees(atan2((event.y - viewport.rulerCenterY).toDouble(), (event.x - viewport.rulerCenterX).toDouble())).toFloat()
                     return true
                 }
-                if (viewport.hitTestRulerBody(event.x, event.y)) {
+                val bodyHit = if (isStylus) {
+                    val (_, ly) = viewport.screenToRulerLocal(event.x, event.y)
+                    abs(ly) <= viewport.rulerThickness * 0.5f - 2f
+                } else {
+                    viewport.hitTestRulerBody(event.x, event.y)
+                }
+                if (bodyHit) {
                     rulerMode = RulerMode.MOVE
                     rulerLastX = event.x; rulerLastY = event.y
                     return true
@@ -824,20 +858,38 @@ class InkView(context: Context) : View(context) {
             router.clearStylusPointerIfEnded(event)
             return true
         }
-        handlePointerTouch(event, stylusIdx, effTool)
+        handlePointerTouch(event, stylusIdx, effTool, isStylus = true)
         router.clearStylusPointerIfEnded(event)
         return true
     }
 
-    private fun handlePointerTouch(event: MotionEvent, pIdx: Int, effTool: EditorTool) {
+    private fun handlePointerTouch(event: MotionEvent, pIdx: Int, effTool: EditorTool, isStylus: Boolean) {
         val rawSx = event.getX(pIdx)
         val rawSy = event.getY(pIdx)
-        val (sx, sy) = snapToRulerIfBrush(rawSx, rawSy, effTool)
-        val pressure = event.getPressure(pIdx)
         val action = event.actionMasked
 
-        if (handleSelectedObjectTouch(action, rawSx, rawSy, deselectOnOutsideDown = true)) return
-        if (handleLassoTransformTouch(action, rawSx, rawSy, deselectOnOutsideDown = true)) return
+        // Only allow active selection handles to hijack touch if we are NOT actively using a brush/eraser/laser
+        val allowObjectHandles = !isBrushTool(effTool) && effTool != EditorTool.ERASER && effTool != EditorTool.LASER
+        if (allowObjectHandles && handleSelectedObjectTouch(action, rawSx, rawSy, deselectOnOutsideDown = true)) return
+        if (allowObjectHandles && handleLassoTransformTouch(action, rawSx, rawSy, deselectOnOutsideDown = true)) return
+
+        // Strict ruler guard: never start drawing underneath the ruler body, and lock to the starting side!
+        if ((action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) &&
+            (pIdx == event.actionIndex || action == MotionEvent.ACTION_DOWN)
+        ) {
+            if (viewport.rulerVisible && isBrushTool(effTool)) {
+                if (viewport.isInsideRulerBody(rawSx, rawSy)) {
+                    rulerLockSide = 0
+                    return
+                }
+                rulerLockSide = viewport.rulerSideForPoint(rawSx, rawSy)
+            } else {
+                rulerLockSide = 0
+            }
+        }
+
+        val (sx, sy) = snapToRulerIfBrush(rawSx, rawSy, effTool)
+        val pressure = event.getPressure(pIdx)
 
         when (action) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> if (pIdx == event.actionIndex || action == MotionEvent.ACTION_DOWN) {
@@ -853,12 +905,8 @@ class InkView(context: Context) : View(context) {
                 if (effTool == EditorTool.TEXT) {
                     val pt = toPagePoint(wx, wy, 1f, activePageIdx)
                     val hitObj = model.hitTestObject(activePageIdx, pt)
-                    if (hitObj != null && hitObj.kind != PageItemKind.TEXT && hitObj.kind != PageItemKind.STICKY_NOTE) {
-                        model.selectObject(activePageIdx, hitObj)
-                        onObjectSelectedChanged?.invoke(hitObj)
-                    } else {
-                        onRequestInlineText?.invoke(activePageIdx, pt.x, pt.y, hitObj)
-                    }
+                    val editable = hitObj?.takeIf { it.kind == PageItemKind.TEXT || it.kind == PageItemKind.STICKY_NOTE }
+                    onRequestInlineText?.invoke(activePageIdx, pt.x, pt.y, editable)
                     activePageIdx = -1
                     invalidate()
                     return
@@ -908,15 +956,19 @@ class InkView(context: Context) : View(context) {
                         if (!currentPreset.laserTail) {
                             laserStrokes.clear()
                         }
-                        laserStrokes.add(mutableListOf(pt))
+                        laserStrokes.add(LaserStroke(mutableListOf(pt), currentPreset.color, currentPreset.width))
+                    }
+                    EditorTool.SHAPE -> {
+                        shapeStartPt = pt
+                        shapePreviewObj = null
                     }
                     else -> {
                         current.clear()
                         current.add(pt)
                         scheduleShapeCheck(effTool)
-                        // Hold stylus still in the same spot -> temporarily switch to latest used Eraser!
+                        // Hold STYLUS still in the same spot -> temporarily switch to latest used Eraser (never finger!)
                         handler.removeCallbacks(holdToEraseRunnable)
-                        if (isBrushTool(effTool)) {
+                        if (isStylus && isBrushTool(effTool)) {
                             handler.postDelayed(holdToEraseRunnable, 520L)
                         }
                     }
@@ -958,7 +1010,8 @@ class InkView(context: Context) : View(context) {
                         }
                     }
                     EditorTool.LASER -> {
-                        val activeList = laserStrokes.lastOrNull() ?: mutableListOf<Point>().also { laserStrokes.add(it) }
+                        val activeList = laserStrokes.lastOrNull()?.points
+                            ?: mutableListOf<Point>().also { laserStrokes.add(LaserStroke(it, currentPreset.color, currentPreset.width)) }
                         if (!currentPreset.laserTail) {
                             activeList.clear()
                             activeList.add(toPagePoint((rawSx - viewport.panX) / viewport.zoom, (rawSy - viewport.panY) / viewport.zoom, 1f, activePageIdx))
@@ -969,6 +1022,13 @@ class InkView(context: Context) : View(context) {
                                 activeList.add(toPagePoint(hwx, hwy, 1f, activePageIdx))
                             }
                             activeList.add(toPagePoint((rawSx - viewport.panX) / viewport.zoom, (rawSy - viewport.panY) / viewport.zoom, 1f, activePageIdx))
+                        }
+                    }
+                    EditorTool.SHAPE -> {
+                        val start = shapeStartPt
+                        if (start != null) {
+                            val curPt = toPagePoint((rawSx - viewport.panX) / viewport.zoom, (rawSy - viewport.panY) / viewport.zoom, 1f, activePageIdx)
+                            shapePreviewObj = buildShapePreviewObject(start, curPt, activePageIdx)
                         }
                     }
                     else -> if (current.isNotEmpty()) {
@@ -1416,8 +1476,43 @@ class InkView(context: Context) : View(context) {
             return
         }
 
+        if (tool == EditorTool.SHAPE) {
+            val preview = shapePreviewObj
+            shapeStartPt = null
+            shapePreviewObj = null
+            if (gestureMaxMovePx < UiUtils.dpF(context, 10f)) {
+                val wx = (upScreenX - viewport.panX) / viewport.zoom
+                val wy = (upScreenY - viewport.panY) / viewport.zoom
+                val pt = toPagePoint(wx, wy, 1f, pageIdx)
+                val hit = model.hitTestObject(pageIdx, pt)
+                if (hit != null && hit.kind == PageItemKind.SHAPE) {
+                    clearLassoSelection()
+                    model.selectObject(pageIdx, hit)
+                    onObjectSelectedChanged?.invoke(hit)
+                } else {
+                    clearObjectSelection()
+                }
+                invalidate()
+            } else if (preview != null && preview.width >= 16f && preview.height >= 16f) {
+                insertObjectOnPage(pageIdx, preview)
+            }
+            return
+        }
+
+        // Tool-scoped selection: drawing with a brush (pen/pencil/highlighter/tape) NEVER selects
+        // images/objects underneath; only Hand/Finger, Lasso, or the matching object tool selects objects!
         if (gestureMaxMovePx < UiUtils.dpF(context, 10f)) {
-            if (tryTapSelectOrReveal(upScreenX, upScreenY)) return
+            if (tool == EditorTool.LASSO) {
+                if (tryTapSelectOrReveal(upScreenX, upScreenY)) return
+            } else if (tool == EditorTool.TAPE) {
+                val wx = (upScreenX - viewport.panX) / viewport.zoom
+                val wy = (upScreenY - viewport.panY) / viewport.zoom
+                val pt = toPagePoint(wx, wy, 1f, pageIdx)
+                if (model.toggleTapeAt(pageIdx, pt)) {
+                    onHistoryChanged?.invoke(); onDocChanged?.invoke(); invalidate()
+                    return
+                }
+            }
         }
 
         val pts = current.toList()
@@ -1446,6 +1541,8 @@ class InkView(context: Context) : View(context) {
             }
             else -> {
                 val prevCount = model.pages().size
+                val tagClipId = activeAudioClipId
+                val tagTimeMs = if (tagClipId != null) activeAudioElapsedMsProvider?.invoke() else null
                 val committed = model.commitGesture(
                     pageIdx = pageIdx,
                     tool = tool,
@@ -1458,7 +1555,9 @@ class InkView(context: Context) : View(context) {
                     smoothingLevel = if (currentPreset.straightLine || shapeSnapped || tool == EditorTool.TAPE) 0 else currentPreset.smoothing,
                     feather = currentPreset.feather,
                     tapeDrawMode = currentPreset.tapeDrawMode,
-                    tapePattern = currentPreset.tapePattern
+                    tapePattern = currentPreset.tapePattern,
+                    audioClipId = tagClipId,
+                    audioTimeMs = tagTimeMs
                 )
                 if (committed) {
                     onHistoryChanged?.invoke()
@@ -1469,6 +1568,37 @@ class InkView(context: Context) : View(context) {
                 }
             }
         }
+    }
+
+    private fun buildShapePreviewObject(start: Point, end: Point, pageIdx: Int): PageObject {
+        val rawLeft = minOf(start.x, end.x)
+        val rawTop = minOf(start.y, end.y)
+        val rawW = abs(end.x - start.x).coerceAtLeast(16f)
+        val rawH = abs(end.y - start.y).coerceAtLeast(16f)
+        val (w, h) = if (currentPreset.shapeType == "circle") {
+            val side = maxOf(rawW, rawH)
+            side to side
+        } else {
+            rawW to rawH
+        }
+        val left = if (end.x >= start.x) start.x else start.x - w
+        val top = if (end.y >= start.y) start.y else start.y - h
+        val layerId = model.pages().getOrNull(pageIdx)?.activeLayerId ?: "layer_1"
+        return PageObject(
+            id = "shape_${System.currentTimeMillis()}_${(Math.random() * 9999).toInt()}",
+            kind = PageItemKind.SHAPE,
+            x = left,
+            y = top,
+            width = w,
+            height = h,
+            color = currentPreset.color,
+            fillColor = currentPreset.shapeFillColor,
+            gradientEndColor = currentPreset.shapeGradientEndColor,
+            strokeWidth = currentPreset.width.coerceIn(1f, 36f),
+            shapeType = currentPreset.shapeType,
+            hasShadow = currentPreset.shapeHasShadow,
+            layerId = layerId
+        )
     }
 
     private fun isBrushTool(tool: EditorTool): Boolean =
@@ -1543,6 +1673,9 @@ class InkView(context: Context) : View(context) {
 
     private fun snapToRulerIfBrush(sx: Float, sy: Float, tool: EditorTool): Pair<Float, Float> {
         if (!viewport.rulerVisible || !isBrushTool(tool)) return sx to sy
+        if (rulerLockSide != 0) {
+            return viewport.clipAndSnapToRulerSide(sx, sy, rulerLockSide)
+        }
         return viewport.snapPointToRulerEdge(sx, sy)
     }
 
@@ -1556,6 +1689,9 @@ class InkView(context: Context) : View(context) {
         shapeSnapped = false
         snappedShape = null
         holdSpotPagePt = null
+        rulerLockSide = 0
+        shapeStartPt = null
+        shapePreviewObj = null
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -1589,6 +1725,8 @@ class InkView(context: Context) : View(context) {
         viewport.draw(
             canvas,
             CanvasViewport.DrawParams(
+                context = context,
+                onRequestRedraw = { postInvalidate() },
                 viewWidth = width,
                 viewHeight = height,
                 backdropColor = backdropColor,
@@ -1597,8 +1735,6 @@ class InkView(context: Context) : View(context) {
                 current = current,
                 laserPageIdx = laserPageIdx,
                 laserStrokes = laserStrokes,
-                laserColor = currentPreset.color,
-                laserWidth = currentPreset.width,
                 laserLife = laserLife,
                 laserTail = currentPreset.laserTail,
                 activeTool = activeGestureTool,
@@ -1620,7 +1756,10 @@ class InkView(context: Context) : View(context) {
                 liveEraseMask = activeLiveMask,
                 objPreviewRect = objPreviewRect,
                 objPreviewRotationDeg = objPreviewRotationDeg,
-                editingObjectId = editingObjectId
+                shapePreviewObj = shapePreviewObj,
+                editingObjectId = editingObjectId,
+                audioReplayClipId = audioReplayClipId,
+                audioReplayPosMs = audioReplayPosMs
             )
         )
 
@@ -1645,6 +1784,7 @@ class InkView(context: Context) : View(context) {
         EditorToolSlot.LASSO -> EditorTool.LASSO
         EditorToolSlot.LASER -> EditorTool.LASER
         EditorToolSlot.TEXT -> EditorTool.TEXT
+        EditorToolSlot.SHAPE -> EditorTool.SHAPE
         else -> EditorTool.HAND
     }
 }

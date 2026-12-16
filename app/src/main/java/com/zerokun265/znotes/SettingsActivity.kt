@@ -38,6 +38,8 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var store: SettingsStore
     private lateinit var settings: AppSettings
     private lateinit var stylusTester: StylusInputHandler
+    private lateinit var scrollView: ScrollView
+    private lateinit var contentCol: LinearLayout
     private var stylusTestStatusView: TextView? = null
 
     private val exportBackupLauncher = registerForActivityResult(CreateDocument("application/zip")) { uri ->
@@ -45,6 +47,12 @@ class SettingsActivity : AppCompatActivity() {
     }
     private val importBackupLauncher = registerForActivityResult(OpenDocument()) { uri ->
         if (uri != null) runBackupRestore(uri)
+    }
+    private val exportSettingsLauncher = registerForActivityResult(CreateDocument("application/json")) { uri ->
+        if (uri != null) runSettingsProfileExport(uri)
+    }
+    private val importSettingsLauncher = registerForActivityResult(OpenDocument()) { uri ->
+        if (uri != null) runSettingsProfileImport(uri)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -64,6 +72,14 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         setContentView(buildContent())
+        savedInstanceState?.getInt("scrollY", 0)?.let { y ->
+            if (y > 0) scrollView.post { scrollView.scrollTo(0, y) }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (::scrollView.isInitialized) outState.putInt("scrollY", scrollView.scrollY)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -112,26 +128,30 @@ class SettingsActivity : AppCompatActivity() {
         }
         root.addView(toolbar)
 
-        val ui = SettingsUiBuilder(this, settings)
-        val col = LinearLayout(this).apply {
+        contentCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val h = UiUtils.dp(context, 16)
             setPadding(h, UiUtils.dp(context, 4), h, UiUtils.dp(context, 32))
             UiUtils.applyBottomInsets(this, UiUtils.dp(context, 32))
         }
+        populateSections()
 
-        addDisplaySection(col, ui)
-        addCloudBackupSection(col, ui)
-        addStylusSection(col, ui)
-        addLanguageSection(col, ui)
-        addAboutSection(col, ui)
-
-        val scroll = ScrollView(this).apply {
+        scrollView = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
-            addView(col)
+            addView(contentCol)
         }
-        root.addView(scroll)
+        root.addView(scrollView)
         return root
+    }
+
+    private fun populateSections() {
+        val ui = SettingsUiBuilder(this, settings)
+        contentCol.removeAllViews()
+        addDisplaySection(contentCol, ui)
+        addCloudBackupSection(contentCol, ui)
+        addStylusSection(contentCol, ui)
+        addLanguageSection(contentCol, ui)
+        addAboutSection(contentCol, ui)
     }
 
     private fun addDisplaySection(col: LinearLayout, ui: SettingsUiBuilder) {
@@ -201,11 +221,19 @@ class SettingsActivity : AppCompatActivity() {
                     "Nextcloud WebDAV sync is planned for a future FOSS release.")
             })
             addView(ui.divider())
-            addView(ui.actionRow(getString(R.string.export_backup), getString(R.string.export_backup_sub)) {
+            addView(ui.actionRow("Export Settings, Templates & Palettes", "Save app settings, palettes, tool presets & defaults (.json)") {
+                exportSettingsLauncher.launch("znotes-settings.json")
+            })
+            addView(ui.divider())
+            addView(ui.actionRow("Import Settings, Templates & Palettes", "Restore settings, templates & palettes without touching notebooks") {
+                importSettingsLauncher.launch(arrayOf("application/json", "application/zip", "*/*"))
+            })
+            addView(ui.divider())
+            addView(ui.actionRow("Full Device Backup (App State + Notebooks)", "Single ZIP with all settings, templates, palettes & notebooks") {
                 exportBackupLauncher.launch("znotes-backup.zip")
             })
             addView(ui.divider())
-            addView(ui.actionRow(getString(R.string.import_backup), getString(R.string.import_backup_sub)) {
+            addView(ui.actionRow("Restore Full Device Backup (.zip)", "Restore complete app state and all notebooks on a new device") {
                 importBackupLauncher.launch(arrayOf("application/zip", "*/*"))
             })
             addView(ui.divider())
@@ -329,15 +357,50 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun updateSettings(updated: AppSettings, recreateUi: Boolean) {
+        val themeOrLangChanged = updated.viewMode != settings.viewMode ||
+            updated.colorTheme != settings.colorTheme ||
+            updated.language != settings.language
         settings = updated
         if (::stylusTester.isInitialized) stylusTester.settings = updated
         ThemeHelper.applyWindowFlags(this, settings)
         Thread { store.save(updated) }.start()
-        if (recreateUi) {
+        if (themeOrLangChanged) {
             ThemeHelper.applyNightMode(updated.viewMode)
             ThemeHelper.applyLanguage(updated.language)
             recreate()
+        } else if (recreateUi && ::contentCol.isInitialized) {
+            // Refresh labels in-place while keeping exact scroll position!
+            val savedY = scrollView.scrollY
+            populateSections()
+            scrollView.post { scrollView.scrollTo(0, savedY) }
         }
+    }
+
+    private fun runSettingsProfileExport(uri: android.net.Uri) {
+        Thread {
+            val res = runCatching { BackupManager.exportSettingsProfile(this, uri) }
+            runOnUiThread {
+                res.onSuccess { Toast.makeText(this, "Settings, templates & palettes exported", Toast.LENGTH_SHORT).show() }
+                    .onFailure { Toast.makeText(this, it.message ?: "Export failed", Toast.LENGTH_LONG).show() }
+            }
+        }.start()
+    }
+
+    private fun runSettingsProfileImport(uri: android.net.Uri) {
+        Thread {
+            val res = runCatching { BackupManager.importSettingsProfile(this, uri) }
+            runOnUiThread {
+                res.onSuccess { loaded ->
+                    settings = loaded
+                    ThemeHelper.applyNightMode(loaded.viewMode)
+                    ThemeHelper.applyLanguage(loaded.language)
+                    Toast.makeText(this, "Settings, templates & palettes imported", Toast.LENGTH_SHORT).show()
+                    recreate()
+                }.onFailure {
+                    Toast.makeText(this, it.message ?: "Import failed", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
     }
 
     private fun runBackupExport(uri: android.net.Uri) {

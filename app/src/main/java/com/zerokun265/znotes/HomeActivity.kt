@@ -392,7 +392,10 @@ class HomeActivity : AppCompatActivity() {
 
     private fun batchDelete() {
         val (folders, notes) = selectedEntities()
-        BatchActionHelper.deleteSelected(this, library, store, folders, notes, appSettings.trashRetention, inTrashMode) { exitSelectionMode() }
+        BatchActionHelper.deleteSelected(this, library, store, folders, notes, appSettings.trashRetention, inTrashMode) {
+            HomeItemActions.pruneTrashedFromTabs(this, library)
+            exitSelectionMode()
+        }
     }
 
     private fun batchDuplicate() {

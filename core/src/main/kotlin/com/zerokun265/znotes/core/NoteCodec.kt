@@ -135,6 +135,8 @@ object NoteCodec {
         patternColor = ColorHex.format(patternColor),
         paperColor = ColorHex.format(paperColor),
         backgroundAsset = backgroundAsset,
+        pdfAssetPath = pdfAssetPath,
+        pdfPageIndex = pdfPageIndex,
         strokes = strokes.map { it.toDto() },
         objects = objects.map { it.toDto() },
         layers = layers.map { PageLayerDto(it.id, it.name, it.visible, it.locked) },
@@ -159,7 +161,9 @@ object NoteCodec {
         tapePattern = tapePattern.name.lowercase(),
         isRectTape = isRectTape,
         eraserTarget = eraserTarget.name.lowercase(),
-        masks = masks.map { m -> EraserMaskDto(m.points.map { PointDto(it.x, it.y, it.pressure) }, m.width) }
+        masks = masks.map { m -> EraserMaskDto(m.points.map { PointDto(it.x, it.y, it.pressure) }, m.width) },
+        audioClipId = audioClipId,
+        audioTimeMs = audioTimeMs
     )
 
     private fun PageObject.toDto() = PageObjectDto(
@@ -181,6 +185,11 @@ object NoteCodec {
         collapsed = collapsed,
         isBookmark = isBookmark,
         rotation = rotation,
+        shapeType = shapeType,
+        fillColor = ColorHex.format(fillColor),
+        gradientEndColor = ColorHex.format(gradientEndColor),
+        strokeWidth = strokeWidth,
+        hasShadow = hasShadow,
         layerId = layerId
     )
 
@@ -196,6 +205,8 @@ object NoteCodec {
             patternColor = runCatching { ColorHex.parse(patternColor) }.getOrDefault(TemplateSpec.DEFAULT_PATTERN_COLOR),
             paperColor = runCatching { ColorHex.parse(paperColor) }.getOrDefault(TemplateSpec.DEFAULT_PAPER_COLOR),
             backgroundAsset = backgroundAsset,
+            pdfAssetPath = pdfAssetPath,
+            pdfPageIndex = pdfPageIndex,
             objects = objects.map { it.toModel() },
             layers = modelLayers,
             activeLayerId = activeLayerId.ifBlank { modelLayers.first().id },
@@ -220,7 +231,9 @@ object NoteCodec {
         tapePattern = parseEnum(tapePattern, TapePattern.STRIPED),
         isRectTape = isRectTape,
         eraserTarget = parseEnum(eraserTarget, EraserTarget.ALL),
-        masks = masks.map { m -> EraserMask(m.points.map { Point(it.x, it.y, it.pressure) }, m.width) }
+        masks = masks.map { m -> EraserMask(m.points.map { Point(it.x, it.y, it.pressure) }, m.width) },
+        audioClipId = audioClipId,
+        audioTimeMs = audioTimeMs
     )
 
     private fun PageObjectDto.toModel() = PageObject(
@@ -242,6 +255,11 @@ object NoteCodec {
         collapsed = collapsed,
         isBookmark = isBookmark,
         rotation = rotation,
+        shapeType = shapeType,
+        fillColor = runCatching { ColorHex.parse(fillColor) }.getOrDefault(0),
+        gradientEndColor = runCatching { ColorHex.parse(gradientEndColor) }.getOrDefault(0),
+        strokeWidth = strokeWidth,
+        hasShadow = hasShadow,
         layerId = layerId.ifBlank { DEFAULT_LAYER_ID }
     )
 

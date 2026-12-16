@@ -26,20 +26,23 @@ library.json
     pages/1.json ...      numbered from 1, in order
         {"width":1000,"height":1414,"template":"dots","patternSpacing":40.0,
          "patternColor":"#FF808080","paperColor":"#FFFFFFFF","backgroundAsset":null,
+         "pdfAssetPath":null,"pdfPageIndex":null,
          "bookmarked":false,"extractedText":"","isCover":false,"coverStyle":"none",
          "activeLayerId":"layer_1",
          "layers":[{"id":"layer_1","name":"Layer 1","visible":true,"locked":false}],
-         "objects":[{"id":"uuid","kind":"text|image|sticker|sticky_note|link",
+         "objects":[{"id":"uuid","kind":"text|image|sticker|sticky_note|link|shape",
                      "x":100,"y":120,"width":300,"height":140,"layerId":"layer_1",
                      "text":"","color":"#FF000000","bgColor":null,"fontSize":28.0,
                      "bold":false,"italic":false,"underline":false,"strikethrough":false,
-                     "linkUrl":null,"linkPageIndex":null,"collapsed":false,"isBookmark":false,"rotation":0.0}],
+                     "linkUrl":null,"linkPageIndex":null,"collapsed":false,"isBookmark":false,"rotation":0.0,
+                     "shapeType":"rectangle","fillColor":0,"gradientEndColor":0,"strokeWidth":4.0,"hasShadow":false}],
          "strokes":[{"tool":"pen","color":"#FF000000","width":3.0,"layerId":"layer_1",
                      "style":"solid","opacity":1.0,"revealed":false,"roundCap":true,
                      "feather":0.5,"tapePattern":"striped","isRectTape":false,"eraserTarget":"all",
+                     "audioClipId":null,"audioTimeMs":null,
                      "masks":[{"width":24.0,"points":[[15.0,20.0,1.0]]}],
                      "points":[[10.0,20.0,0.5]]}]}
-    assets/               images, rendered document pages, and audio recordings
+    assets/               images, embedded PDFs (`source.pdf`), and audio recordings (`.m4a`)
 
 - template: plain | dots | grid | rule | cornell_rule | cornell_grid | staff | weekly.
 - kind: notebook | whiteboard. tool: pen | ballpoint | pencil | highlighter | tape | eraser | laser.
@@ -65,5 +68,6 @@ library.json
                   "toolPresets":[{"id":"...","slot":"FOUNTAIN","iconColor":0,"paletteId":"classic","color":-15658735,"width":4.5,"quickSizes":[2.5,4.5,8.0],"roundCap":true,"feather":0.5,"tapePattern":"striped",...}],
                   "activeToolPresetId":"preset_fountain",
                   "defaultNotebookTemplate":{"template":"rule","spacing":40.0,...},"defaultNotebookCover":"none",
+                  "globalQuickSizes":[3.0,6.0,16.0],"lastEditorSettingsTab":0,"hasStylusEverBeenUsed":false,
                   "trashRetention":"INSTANT|DAYS_7|DAYS_14|DAYS_30|DAYS_60|DAYS_90|NEVER"}
 - Readers ignore unknown keys and reject a newer version.
