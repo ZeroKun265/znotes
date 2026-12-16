@@ -23,6 +23,42 @@ object UiUtils {
     fun colorPrimary(context: Context): Int =
         MaterialColors.getColor(context, androidx.appcompat.R.attr.colorPrimary, Color.parseColor("#FF2563EB"))
 
+    fun isDarkTheme(context: Context): Boolean {
+        val mode = context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
+        return mode == android.content.res.Configuration.UI_MODE_NIGHT_YES
+    }
+
+    /**
+     * Returns Triple(pillFillColor, borderColor, textColor) with guaranteed contrast
+     * even for pure black tags on dark/OLED themes or white tags on light themes.
+     */
+    fun contrastingTagColors(context: Context, tagColor: Int): Triple<Int, Int, Int> {
+        val dark = isDarkTheme(context)
+        val r = Color.red(tagColor); val g = Color.green(tagColor); val b = Color.blue(tagColor)
+        val lum = (r * 299 + g * 587 + b * 114) / 1000
+        return if (dark) {
+            if (lum < 70) {
+                // Dark/black tag on dark theme -> lifted slate pill, crisp light border, white text
+                Triple(Color.argb(220, 42, 47, 56), Color.parseColor("#FFCBD5E1"), Color.parseColor("#FFF8FAFC"))
+            } else {
+                val fill = Color.argb(56, r, g, b)
+                val border = Color.rgb((r + 90).coerceAtMost(255), (g + 90).coerceAtMost(255), (b + 90).coerceAtMost(255))
+                val text = Color.rgb((r + 120).coerceAtMost(255), (g + 120).coerceAtMost(255), (b + 120).coerceAtMost(255))
+                Triple(fill, border, text)
+            }
+        } else {
+            if (lum > 205) {
+                // Very light/white tag on light theme -> soft grey pill, dark border, dark text
+                Triple(Color.parseColor("#FFF1F5F9"), Color.parseColor("#FF475569"), Color.parseColor("#FF0F172A"))
+            } else {
+                val fill = Color.argb(38, r, g, b)
+                val border = Color.argb(210, r, g, b)
+                val text = Color.rgb((r * 0.72f).toInt(), (g * 0.72f).toInt(), (b * 0.72f).toInt())
+                Triple(fill, border, text)
+            }
+        }
+    }
+
     fun applyBottomInsets(view: View, baseBottomPx: Int = 0) {
         val baseLeft = view.paddingLeft
         val baseTop = view.paddingTop

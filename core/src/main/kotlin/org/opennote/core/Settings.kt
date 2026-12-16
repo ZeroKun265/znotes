@@ -6,10 +6,10 @@ import kotlinx.serialization.Serializable
 enum class ViewMode { SYSTEM, LIGHT, DARK, OLED }
 
 @Serializable
-enum class ColorTheme { DYNAMIC, BLUE, PURPLE, EMERALD, AMBER, ROSE }
+enum class ColorTheme { DYNAMIC, BLUE, PURPLE, EMERALD, AMBER, ROSE, TEAL, INDIGO, ORANGE, SLATE, MINT, PINK }
 
 @Serializable
-enum class AppIconChoice { DEFAULT_BLUE, MINIMAL_LIGHT, OLED_BLACK, WARM_PAPER }
+enum class AppIconChoice { DEFAULT_BLUE, MINIMAL_LIGHT, OLED_BLACK, WARM_PAPER, EMERALD, PURPLE, ROSE, TEAL }
 
 @Serializable
 enum class StylusButtonAction { ERASER_HOLD, TOGGLE_PEN_ERASER, HIGHLIGHTER_HOLD, PAN_HOLD, UNDO, NONE }
@@ -37,12 +37,15 @@ enum class EditorToolSlot(val label: String) {
     BALLPOINT("Ballpoint Pen"),
     PENCIL("Pencil"),
     HIGHLIGHTER("Highlighter"),
+    TAPE("Study Tape"),
     ERASER("Eraser"),
     LASSO("Lasso"),
     LASER("Laser Pen"),
     TEXT("Text Box"),
+    STICKY_NOTE("Sticky Note"),
     IMAGE("Insert Image"),
     STICKER("Stickers"),
+    LINK("Hyperlink"),
     RULER("Ruler"),
     HAND("Pan / Hand")
 }
@@ -99,12 +102,15 @@ object DefaultPalettes {
         EditorToolSlot.BALLPOINT,
         EditorToolSlot.PENCIL,
         EditorToolSlot.HIGHLIGHTER,
+        EditorToolSlot.TAPE,
         EditorToolSlot.ERASER,
         EditorToolSlot.LASSO,
         EditorToolSlot.LASER,
         EditorToolSlot.TEXT,
+        EditorToolSlot.STICKY_NOTE,
         EditorToolSlot.IMAGE,
         EditorToolSlot.STICKER,
+        EditorToolSlot.LINK,
         EditorToolSlot.RULER,
         EditorToolSlot.HAND
     )
@@ -133,6 +139,15 @@ data class AppSettings(
     val pinEditorToolbar: Boolean = true,
     val highlighterProminent: Boolean = true,
     val rulerMetric: Boolean = true,
+    val twoFingerTapUndo: Boolean = true,
+    val threeFingerTapRedo: Boolean = true,
+    val doubleTapZoom: Boolean = false,
+    val strokeSmoothing: Int = 2,
+    val laserDurationMs: Long = 2200L,
+    val eraserAutoDeselect: Boolean = false,
+    val eraserPrecision: Boolean = false,
+    val eraserHighlightOnly: Boolean = false,
+    val eraserTapeOnly: Boolean = false,
     val activePaletteId: String = "classic",
     val customPalettes: List<ColorPalette> = emptyList(),
     val toolbarOrder: List<EditorToolSlot> = DefaultPalettes.defaultToolbarOrder(),

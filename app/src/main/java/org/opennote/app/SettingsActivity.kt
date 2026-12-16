@@ -118,6 +118,8 @@ class SettingsActivity : AppCompatActivity() {
             addView(ui.divider())
             addView(ui.actionRow(getString(R.string.app_icon), SettingsDialogs.iconLabel(settings.appIcon)) {
                 SettingsDialogs.pickAppIcon(this@SettingsActivity, settings.appIcon) {
+                    AppIconManager.applyIcon(this@SettingsActivity, it)
+                    Toast.makeText(this@SettingsActivity, "App icon updated", Toast.LENGTH_SHORT).show()
                     updateSettings(settings.copy(appIcon = it), recreateUi = true)
                 }
             })
@@ -189,6 +191,18 @@ class SettingsActivity : AppCompatActivity() {
                     StylusButtonAction.entries.map { it to SettingsDialogs.stylusActionLabel(it) }, settings.stylusSecondaryAction) {
                     updateSettings(settings.copy(stylusSecondaryAction = it), recreateUi = true)
                 }
+            })
+            addView(ui.divider())
+            addView(ui.switchRow("2-Finger Tap to Undo", "Quickly tap canvas with two fingers to undo", settings.twoFingerTapUndo) {
+                updateSettings(settings.copy(twoFingerTapUndo = it), recreateUi = false)
+            })
+            addView(ui.divider())
+            addView(ui.switchRow("3-Finger Tap to Redo", "Quickly tap canvas with three fingers to redo", settings.threeFingerTapRedo) {
+                updateSettings(settings.copy(threeFingerTapRedo = it), recreateUi = false)
+            })
+            addView(ui.divider())
+            addView(ui.switchRow("Double-Tap to Zoom", "Double-tap canvas in Hand mode to toggle zoom", settings.doubleTapZoom) {
+                updateSettings(settings.copy(doubleTapZoom = it), recreateUi = false)
             })
         })
     }

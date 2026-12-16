@@ -6,12 +6,12 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
-import android.view.Menu
-import android.view.MenuItem
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -20,11 +20,9 @@ import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.R as MaterialR
@@ -41,28 +39,21 @@ import java.io.ByteArrayOutputStream
 import java.util.UUID
 
 /**
- * Full-screen FreeNotes-parity notebook & whiteboard editor supporting multi-tab
- * switching, in-app split screen, layers, lasso, shapes, brushes, palettes,
- * page browser (thumbnails/bookmarks/notes/outlines), audio, timer, video,
- * PIN lock, history versions, and PDF/PNG/.onote export.
+ * Full-screen FreeNotes-parity notebook & whiteboard editor with a compact
+ * unified top tabs/actions bar (zero wasted vertical space above tabs),
+ * brush/eraser/tape/laser configuration sheets, directly selectable & resizable
+ * objects (text, images, stickers, sticky notes, hyperlinks), full lasso menu,
+ * two-page spread, split screen, layers, audio, timer, video, and export.
  */
 class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
 
     companion object {
         const val EXTRA_NOTE_ID = "note_id"
-        private const val ID_UNDO = 1
-        private const val ID_REDO = 2
-        private const val ID_PAGES = 3
-        private const val ID_LAYERS = 4
-        private const val ID_SEARCH = 5
-        private const val ID_AUDIO = 6
-        private const val ID_SETTINGS_SHEET = 7
     }
 
     private lateinit var store: LibraryStore
     private lateinit var settingsStore: SettingsStore
     private lateinit var appSettings: AppSettings
-    private lateinit var toolbar: MaterialToolbar
     private lateinit var tabsHelper: EditorTabsHelper
     private lateinit var toolbarHelper: EditorToolbarHelper
     private lateinit var toolStripView: View
@@ -72,7 +63,11 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     private lateinit var videoContainer: FrameLayout
     private lateinit var zoomPill: TextView
     private lateinit var pagePill: TextView
-    private lateinit var lassoPill: LinearLayout
+    private lateinit var lassoPillContainer: HorizontalScrollView
+    private lateinit var lassoModeBtn: MaterialButton
+    private lateinit var objectPillContainer: HorizontalScrollView
+    private lateinit var objEditBtn: MaterialButton
+    private lateinit var objOpenLinkBtn: MaterialButton
 
     private var library: Library = Library()
     private var noteId: String? = null
@@ -121,9 +116,6 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         noteId = intent.getStringExtra(EXTRA_NOTE_ID)
 
         setContentView(buildRoot())
-        setSupportActionBar(toolbar)
-        supportActionBar?.setDisplayHomeAsUpEnabled(true)
-
         noteId?.let { loadNoteAsync(it) }
     }
 
@@ -131,37 +123,56 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         val surface = ThemeHelper.surfaceColor(this, appSettings)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(surface) }
 
-        toolbar = MaterialToolbar(this).apply {
-            title = noteTitle
-            navigationIcon = ContextCompat.getDrawable(this@EditorActivity, R.drawable.ic_arrow_back)
-            setNavigationContentDescription("Back")
-            setBackgroundColor(surface)
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-        }
-        ViewCompat.setOnApplyWindowInsetsListener(toolbar) { v, insets ->
-            val top = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
-            v.setPadding(v.paddingLeft, top, v.paddingRight, 0); insets
-        }
-        root.addView(toolbar)
-
+        // Compact unified top tabs + quick actions bar directly under the status bar!
         tabsHelper = EditorTabsHelper(
             context = this,
             settings = appSettings,
+            onBack = { finish() },
             onSwitchTab = { targetId -> persistIfDirty(); noteId = targetId; unlocked = false; loadNoteAsync(targetId) },
             onCloseTab = { closeId -> closeTab(closeId) },
-            onAddTab = { pickNoteForTabOrSplit(isSplit = false) }
+            onAddTab = { pickNoteForTabOrSplit(isSplit = false) },
+            onUndo = { ink.undo() },
+            onRedo = { ink.redo() },
+            onPages = { EditorActions.openPageManager(this, ink, ::applyUpdatedDoc) },
+            onLayers = { openLayersSheet() },
+            onSearch = { StudyToolsHelper.showPageSearchDialog(this, ink.getDocument()) { ink.scrollToPage(it) } },
+            onSettings = { EditorSettingsSheet.show(this, ink.getDocument(), appSettings, splitInk.visibility == View.VISIBLE, this) }
         )
+        ViewCompat.setOnApplyWindowInsetsListener(tabsHelper.view) { v, insets ->
+            val top = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
+            v.setPadding(v.paddingLeft, top + UiUtils.dp(this, 2), v.paddingRight, UiUtils.dp(this, 2))
+            insets
+        }
         root.addView(tabsHelper.view)
 
         toolbarHelper = EditorToolbarHelper(
             context = this,
             settings = appSettings,
             onToolChanged = { ink.activeTool = it },
+            onConfigureTool = { tool ->
+                BrushConfigPopover.show(
+                    context = this,
+                    tool = tool,
+                    ink = ink,
+                    settings = appSettings,
+                    allTapeRevealed = ink.getDocument().allTapeRevealed,
+                    onSettingsChanged = { updateAppSettings(it, refreshToolbar = false) },
+                    onToggleAllTape = { ink.setAllTapeRevealed(it) },
+                    onClearPage = { confirmClearPage() },
+                    onInkVisualChanged = { ink.invalidate() }
+                )
+            },
             onColorChanged = { ink.penColor = it },
             onWidthChanged = { w -> ink.penWidth = w; ink.highlighterWidth = w * 6f },
             onToggleRuler = { ink.rulerVisible = !ink.rulerVisible; ink.rulerVisible },
             onInsertImage = { insertImageLauncher.launch(arrayOf("image/*")) },
             onInsertSticker = { insertStickerPrompt() },
+            onInsertStickyNote = {
+                StudyToolsHelper.showStickyNoteDialog(this, 180f, 220f, null) { ink.insertObjectOnCurrentPage(it) }
+            },
+            onInsertLink = {
+                StudyToolsHelper.showLinkDialog(this, 180f, 220f, doc.pages.size.coerceAtLeast(1), null) { ink.insertObjectOnCurrentPage(it) }
+            },
             onOpenPalettes = { PaletteDialog.show(this, appSettings) { updateAppSettings(it) } },
             onCustomizeToolbar = { ToolbarCustomizeDialog.show(this, appSettings.toolbarOrder) { updateAppSettings(appSettings.copy(toolbarOrder = it)) } }
         )
@@ -182,15 +193,23 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             applySettings(appSettings)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
             onDocChanged = { doc = getDocument(); dirty = true; saveAsync(noteId, doc) }
-            onHistoryChanged = { invalidateOptionsMenu() }
+            onHistoryChanged = { refreshTopActions() }
             onActivePageChanged = { updatePageHud(it) }
             onZoomChanged = { updateZoomHud(it) }
-            onLassoStateChanged = { hasSel -> lassoPill.visibility = if (hasSel) View.VISIBLE else View.GONE }
+            onToolAutoChanged = { toolbarHelper.syncSelectedTool(it) }
+            onLassoStateChanged = { hasSel ->
+                lassoPillContainer.visibility = if (hasSel) View.VISIBLE else View.GONE
+                if (hasSel) objectPillContainer.visibility = View.GONE
+            }
+            onObjectSelectedChanged = { sel ->
+                updateObjectPill(sel)
+            }
             onRequestTextBox = { pIdx, wx, wy, existing ->
                 StudyToolsHelper.showTextBoxDialog(this@EditorActivity, wx, wy, penColor, existing) { obj ->
                     if (existing == null) insertObjectOnCurrentPage(obj) else updateObjectOnPage(pIdx, obj)
                 }
             }
+            onOpenLink = { linkObj -> openHyperlink(linkObj) }
         }
         splitInk = InkView(this).apply {
             penColor = UiUtils.PEN_COLORS.first()
@@ -216,14 +235,14 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
 
     private fun addOverlayHuds(workArea: FrameLayout) {
         fun pillBg() = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE; cornerRadius = UiUtils.dpF(this@EditorActivity, 14f)
-            setColor(Color.argb(185, 24, 24, 27))
+            shape = GradientDrawable.RECTANGLE; cornerRadius = UiUtils.dpF(this@EditorActivity, 16f)
+            setColor(Color.argb(205, 24, 24, 27))
         }
         zoomPill = TextView(this).apply {
             text = "100% 🔓"; textSize = 11f; setTextColor(Color.WHITE); background = pillBg()
             setPadding(UiUtils.dp(context, 10), UiUtils.dp(context, 4), UiUtils.dp(context, 10), UiUtils.dp(context, 4))
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
-                setMargins(UiUtils.dp(context, 12), UiUtils.dp(context, 10), 0, 0)
+                setMargins(UiUtils.dp(context, 10), UiUtils.dp(context, 8), 0, 0)
             }
             setOnClickListener { ink.zoomLocked = !ink.zoomLocked; updateZoomHud(ink.zoomPercent()) }
             setOnLongClickListener { ink.resetView(); true }
@@ -232,7 +251,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             text = "1 / 1"; textSize = 11f; setTextColor(Color.WHITE); background = pillBg()
             setPadding(UiUtils.dp(context, 10), UiUtils.dp(context, 4), UiUtils.dp(context, 10), UiUtils.dp(context, 4))
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
-                setMargins(0, UiUtils.dp(context, 10), UiUtils.dp(context, 12), 0)
+                setMargins(0, UiUtils.dp(context, 8), UiUtils.dp(context, 10), 0)
             }
             setOnClickListener {
                 if (doc.kind == NoteKind.NOTEBOOK) {
@@ -240,23 +259,127 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
                 }
             }
         }
-        lassoPill = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; visibility = View.GONE; background = pillBg()
-            setPadding(UiUtils.dp(context, 8), UiUtils.dp(context, 2), UiUtils.dp(context, 8), UiUtils.dp(context, 2))
-            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-                bottomMargin = UiUtils.dp(context, 16)
-            }
-            addView(lassoBtn("Recolor") { ColorPickerDialog.show(this@EditorActivity, "Recolor Selection", ink.penColor) { ink.recolorLassoSelection(it) } })
-            addView(lassoBtn("Delete") { ink.deleteLassoSelection() })
-            addView(lassoBtn("Done") { ink.clearLassoSelection() })
+
+        // Expanded Floating Lasso Action Bar
+        val lassoRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; background = pillBg()
+            setPadding(UiUtils.dp(context, 6), UiUtils.dp(context, 2), UiUtils.dp(context, 6), UiUtils.dp(context, 2))
         }
-        workArea.addView(zoomPill); workArea.addView(pagePill); workArea.addView(lassoPill)
+        lassoModeBtn = pillBtn("Free") {
+            ink.lassoBoxMode = !ink.lassoBoxMode
+            lassoModeBtn.text = if (ink.lassoBoxMode) "Box" else "Free"
+        }
+        lassoRow.addView(lassoModeBtn)
+        lassoRow.addView(pillBtn("Copy") { if (ink.copyLassoSelection()) Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show() })
+        lassoRow.addView(pillBtn("Cut") { ink.cutLassoSelection() })
+        lassoRow.addView(pillBtn("Paste") { ink.pasteLassoSelection() })
+        lassoRow.addView(pillBtn("Dup") { ink.duplicateLassoSelection() })
+        lassoRow.addView(pillBtn("A+") { ink.scaleLassoSelection(1.15f) })
+        lassoRow.addView(pillBtn("A-") { ink.scaleLassoSelection(0.87f) })
+        lassoRow.addView(pillBtn("Color") { ColorPickerDialog.show(this, "Recolor Selection", ink.penColor) { ink.recolorLassoSelection(it) } })
+        lassoRow.addView(pillBtn("Delete") { ink.deleteLassoSelection() })
+        lassoRow.addView(pillBtn("Done") { ink.clearLassoSelection() })
+
+        lassoPillContainer = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false; visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                bottomMargin = UiUtils.dp(context, 16); marginStart = UiUtils.dp(context, 12); marginEnd = UiUtils.dp(context, 12)
+            }
+            addView(lassoRow)
+        }
+
+        // Direct Selected Object Action Bar (Text, Image, Sticker, Sticky Note, Link)
+        val objRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; background = pillBg()
+            setPadding(UiUtils.dp(context, 6), UiUtils.dp(context, 2), UiUtils.dp(context, 6), UiUtils.dp(context, 2))
+        }
+        objEditBtn = pillBtn("Edit") { editSelectedObject() }
+        objOpenLinkBtn = pillBtn("Open Link") { ink.selectedObject()?.let { openHyperlink(it) } }
+        objRow.addView(objOpenLinkBtn)
+        objRow.addView(objEditBtn)
+        objRow.addView(pillBtn("Duplicate") { ink.duplicateSelectedObject() })
+        objRow.addView(pillBtn("Front") { ink.bringSelectedObjectToFront() })
+        objRow.addView(pillBtn("Delete") { ink.deleteSelectedObject() })
+        objRow.addView(pillBtn("Done") { ink.clearObjectSelection() })
+
+        objectPillContainer = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false; visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                bottomMargin = UiUtils.dp(context, 16); marginStart = UiUtils.dp(context, 12); marginEnd = UiUtils.dp(context, 12)
+            }
+            addView(objRow)
+        }
+
+        workArea.addView(zoomPill)
+        workArea.addView(pagePill)
+        workArea.addView(lassoPillContainer)
+        workArea.addView(objectPillContainer)
     }
 
-    private fun lassoBtn(label: String, onClick: () -> Unit) = MaterialButton(this, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
-        text = label; textSize = 11f; setTextColor(Color.WHITE); strokeWidth = 0
+    private fun updateObjectPill(obj: PageObject?) {
+        if (obj == null) {
+            objectPillContainer.visibility = View.GONE
+            return
+        }
+        lassoPillContainer.visibility = View.GONE
+        objEditBtn.visibility = if (obj.kind == PageItemKind.TEXT || obj.kind == PageItemKind.STICKY_NOTE || obj.kind == PageItemKind.LINK) View.VISIBLE else View.GONE
+        objOpenLinkBtn.visibility = if (obj.kind == PageItemKind.LINK) View.VISIBLE else View.GONE
+        objectPillContainer.visibility = View.VISIBLE
+    }
+
+    private fun editSelectedObject() {
+        val obj = ink.selectedObject() ?: return
+        val pIdx = ink.selectedObjectPageIndex()
+        when (obj.kind) {
+            PageItemKind.TEXT -> StudyToolsHelper.showTextBoxDialog(this, obj.x, obj.y, obj.color, obj) { ink.updateObjectOnPage(pIdx, it) }
+            PageItemKind.STICKY_NOTE -> StudyToolsHelper.showStickyNoteDialog(this, obj.x, obj.y, obj) { ink.updateObjectOnPage(pIdx, it) }
+            PageItemKind.LINK -> StudyToolsHelper.showLinkDialog(this, obj.x, obj.y, doc.pages.size.coerceAtLeast(1), obj) { ink.updateObjectOnPage(pIdx, it) }
+            else -> Unit
+        }
+    }
+
+    private fun openHyperlink(obj: PageObject) {
+        obj.linkPageIndex?.let { target ->
+            if (target in doc.pages.indices) {
+                ink.clearObjectSelection()
+                ink.scrollToPage(target)
+                return
+            }
+        }
+        val raw = obj.linkUrl?.trim().orEmpty()
+        if (raw.isNotEmpty()) {
+            val normalized = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://$raw"
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(normalized))) }
+                .onFailure { Toast.makeText(this, "Could not open link", Toast.LENGTH_SHORT).show() }
+        }
+    }
+
+    private fun pillBtn(label: String, onClick: () -> Unit) = MaterialButton(this, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
+        text = label; textSize = 11f; setTextColor(Color.WHITE); strokeWidth = 0; minWidth = 0; minimumWidth = 0
         setPadding(UiUtils.dp(context, 8), 0, UiUtils.dp(context, 8), 0)
         setOnClickListener { onClick() }
+    }
+
+    private fun openLayersSheet() {
+        val curIdx = ink.currentPageIndex()
+        val curDoc = ink.getDocument()
+        LayerSheet.show(this, curDoc.pages[curIdx]) { updatedPage ->
+            val pages = curDoc.pages.mapIndexed { i, p -> if (i == curIdx) updatedPage else p }
+            applyUpdatedDoc(curDoc.copy(pages = pages), null, true)
+        }
+    }
+
+    private fun confirmClearPage() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Clear Page?")
+            .setMessage("Remove all strokes and objects on the current page? (You can Undo this.)")
+            .setPositiveButton("Clear") { _, _ -> ink.clearCurrentPage() }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun refreshTopActions() {
+        tabsHelper.updateActionState(ink.canUndo(), ink.canRedo(), doc.kind == NoteKind.NOTEBOOK)
     }
 
     private fun loadNoteAsync(id: String) {
@@ -291,12 +414,11 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
 
     private fun presentDoc(loadedDoc: NotebookDoc) {
         doc = loadedDoc
-        supportActionBar?.title = noteTitle
         ink.setDocument(loadedDoc)
         updatePageHud(0)
         updateZoomHud(ink.zoomPercent())
         tabsHelper.render(appSettings.openTabNoteIds, noteId, library)
-        invalidateOptionsMenu()
+        refreshTopActions()
     }
 
     private fun ensureTabOpen(id: String) {
@@ -347,52 +469,11 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
 
     private fun updatePageHud(idx: Int) {
         val text = if (doc.kind == NoteKind.WHITEBOARD) "∞ Whiteboard" else "${idx + 1} / ${doc.pages.size}"
-        toolbar.subtitle = text
         pagePill.text = text
     }
 
     private fun updateZoomHud(pct: Int) {
         zoomPill.text = if (ink.zoomLocked) "$pct% 🔒" else "$pct% 🔓"
-    }
-
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menu.add(0, ID_UNDO, 0, "Undo").apply { setIcon(R.drawable.ic_undo); setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS) }
-        menu.add(0, ID_REDO, 1, "Redo").apply { setIcon(R.drawable.ic_redo); setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS) }
-        if (doc.kind == NoteKind.NOTEBOOK) {
-            menu.add(0, ID_PAGES, 2, "Pages").apply { setIcon(R.drawable.ic_pages); setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS) }
-        }
-        menu.add(0, ID_LAYERS, 3, "Layers").apply { setIcon(R.drawable.ic_layers); setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM) }
-        menu.add(0, ID_SEARCH, 4, "Search").apply { setIcon(android.R.drawable.ic_menu_search); setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM) }
-        menu.add(0, ID_AUDIO, 5, "Audio Notes")
-        menu.add(0, ID_SETTINGS_SHEET, 6, "Editor Settings").apply { setIcon(R.drawable.ic_settings); setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS) }
-        return true
-    }
-
-    override fun onPrepareOptionsMenu(menu: Menu): Boolean {
-        menu.findItem(ID_UNDO)?.apply { isEnabled = ink.canUndo(); icon?.alpha = if (isEnabled) 255 else 90 }
-        menu.findItem(ID_REDO)?.apply { isEnabled = ink.canRedo(); icon?.alpha = if (isEnabled) 255 else 90 }
-        return super.onPrepareOptionsMenu(menu)
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        when (item.itemId) {
-            ID_UNDO -> ink.undo()
-            ID_REDO -> ink.redo()
-            ID_PAGES -> EditorActions.openPageManager(this, ink, ::applyUpdatedDoc)
-            ID_LAYERS -> {
-                val curIdx = ink.currentPageIndex()
-                val curDoc = ink.getDocument()
-                LayerSheet.show(this, curDoc.pages[curIdx]) { updatedPage ->
-                    val pages = curDoc.pages.mapIndexed { i, p -> if (i == curIdx) updatedPage else p }
-                    applyUpdatedDoc(curDoc.copy(pages = pages), null, true)
-                }
-            }
-            ID_SEARCH -> StudyToolsHelper.showPageSearchDialog(this, ink.getDocument()) { ink.scrollToPage(it) }
-            ID_AUDIO -> openAudioDialog()
-            ID_SETTINGS_SHEET -> EditorSettingsSheet.show(this, ink.getDocument(), appSettings, splitInk.visibility == View.VISIBLE, this)
-            else -> return super.onOptionsItemSelected(item)
-        }
-        return true
     }
 
     private fun openAudioDialog() {
@@ -417,7 +498,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         )
     }
 
-    private fun insertImageFromUri(uri: android.net.Uri) {
+    private fun insertImageFromUri(uri: Uri) {
         Thread {
             val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@Thread
             val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@Thread
@@ -446,6 +527,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         ink.setDocument(updated, preserveViewport = preserveViewport)
         if (scrollTo != null) ink.scrollToPage(scrollTo)
         dirty = true
+        refreshTopActions()
         saveAsync(noteId, updated)
     }
 
@@ -486,7 +568,6 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     }
 
     override fun onPause() { super.onPause(); persistIfDirty() }
-    override fun onSupportNavigateUp(): Boolean { finish(); return true }
 
     // ---- EditorSettingsCallbacks ----
     override fun onExportPdf() = exportPdfLauncher.launch("$noteTitle.pdf")
@@ -502,6 +583,8 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     override fun onToggleSmartDark(enabled: Boolean) = applyUpdatedDoc(ink.getDocument().copy(smartDarkInversion = enabled), null, true)
     override fun onTogglePinToolbar(enabled: Boolean) = updateAppSettings(appSettings.copy(pinEditorToolbar = enabled))
     override fun onCustomizeToolbar() = ToolbarCustomizeDialog.show(this, appSettings.toolbarOrder) { updateAppSettings(appSettings.copy(toolbarOrder = it)) }
+    override fun onOpenAudio() = openAudioDialog()
+    override fun onToggleAllTape(revealed: Boolean) = ink.setAllTapeRevealed(revealed)
     override fun onOpenTimer() = StudyToolsHelper.showStudyTimerDialog(this)
     override fun onOpenVideo() {
         videoContainer.removeAllViews()
@@ -513,6 +596,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     }
     override fun onToggleAutoAddPage(enabled: Boolean) = applyUpdatedDoc(ink.getDocument().copy(autoAddPage = enabled), null, true)
     override fun onToggleTurnHorizontal(horizontal: Boolean) = applyUpdatedDoc(ink.getDocument().copy(turnHorizontal = horizontal), null, false)
+    override fun onToggleTwoPageSpread(enabled: Boolean) = applyUpdatedDoc(ink.getDocument().copy(twoPageSpread = enabled), null, false)
     override fun onCopyCurrentPage() {
         val cur = ink.getDocument(); val idx = ink.currentPageIndex()
         val list = cur.pages.toMutableList(); list.add(idx + 1, cur.pages[idx].copy())
@@ -531,6 +615,9 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         applyUpdatedDoc(cur.copy(pages = pages), null, true)
     }
     override fun onToggleShapeRecognition(enabled: Boolean) = updateAppSettings(appSettings.copy(shapeRecognition = enabled), false)
+    override fun onToggleTwoFingerUndo(enabled: Boolean) = updateAppSettings(appSettings.copy(twoFingerTapUndo = enabled), false)
+    override fun onToggleThreeFingerRedo(enabled: Boolean) = updateAppSettings(appSettings.copy(threeFingerTapRedo = enabled), false)
+    override fun onToggleDoubleTapZoom(enabled: Boolean) = updateAppSettings(appSettings.copy(doubleTapZoom = enabled), false)
     override fun onToggleRulerUnits(metric: Boolean) = updateAppSettings(appSettings.copy(rulerMetric = metric), false)
     override fun onPickPalmRejection() {
         SettingsDialogs.pickEnum(this, getString(R.string.palm_rejection),

@@ -7,7 +7,11 @@ data class Point(val x: Float, val y: Float, val pressure: Float = 1f)
 
 /** Drawing brush and tool types. */
 @Serializable
-enum class Tool { PEN, BALLPOINT, PENCIL, HIGHLIGHTER, ERASER, LASER }
+enum class Tool { PEN, BALLPOINT, PENCIL, HIGHLIGHTER, TAPE, ERASER, LASER }
+
+/** Line style for pens & technical/underline strokes. */
+@Serializable
+enum class StrokeStyle { SOLID, DASHED, DOTTED, WAVY, ZIGZAG, DOUBLE }
 
 /** Page background pattern templates. */
 @Serializable

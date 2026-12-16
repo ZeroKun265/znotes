@@ -10,7 +10,10 @@ data class Stroke(
     val color: Int,
     val width: Float,
     val tool: Tool = Tool.PEN,
-    val layerId: String = DEFAULT_LAYER_ID
+    val layerId: String = DEFAULT_LAYER_ID,
+    val style: StrokeStyle = StrokeStyle.SOLID,
+    val opacity: Float = 1f,
+    val revealed: Boolean = false
 )
 
 @Serializable
@@ -22,9 +25,9 @@ data class PageLayer(
 )
 
 @Serializable
-enum class PageItemKind { IMAGE, TEXT, STICKER }
+enum class PageItemKind { IMAGE, TEXT, STICKER, STICKY_NOTE, LINK }
 
-/** Movable/resizable embedded element on a page (image, text box, or FOSS vector sticker). */
+/** Movable/resizable embedded element on a page (image, rich text, sticker, sticky note, hyperlink). */
 @Serializable
 data class PageObject(
     val id: String,
@@ -35,9 +38,16 @@ data class PageObject(
     val height: Float,
     val text: String = "",
     val color: Int = 0xFF111827.toInt(),
+    val bgColor: Int = 0,
     val fontSize: Float = 28f,
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val underline: Boolean = false,
+    val strikethrough: Boolean = false,
     val assetPath: String? = null,
     val stickerId: String? = null,
+    val linkUrl: String? = null,
+    val linkPageIndex: Int? = null,
     val layerId: String = DEFAULT_LAYER_ID
 )
 
@@ -136,6 +146,8 @@ data class NotebookDoc(
     val audioClips: List<AudioClip> = emptyList(),
     val assets: Map<String, ByteArray> = emptyMap(),
     val turnHorizontal: Boolean = false,
+    val twoPageSpread: Boolean = false,
+    val allTapeRevealed: Boolean = false,
     val autoAddPage: Boolean = false,
     val smartDarkInversion: Boolean = false,
     val lockPinHash: String? = null

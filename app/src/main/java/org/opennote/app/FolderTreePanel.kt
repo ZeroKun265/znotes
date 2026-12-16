@@ -36,6 +36,7 @@ class FolderTreePanel(
     private val context: Context,
     private val settings: AppSettings,
     private val onSelectFolder: (String?) -> Unit,
+    private val onSelectFavorites: () -> Unit = {},
     private val onSelectUnfiled: () -> Unit = {},
     private val onSelectTrash: () -> Unit = {}
 ) {
@@ -46,6 +47,8 @@ class FolderTreePanel(
         clipToPadding = false
     }
     private val treeAdapter = TreeAdapter()
+    private val favRow = LinearLayout(context)
+    private val favLabel = TextView(context)
     private val unfiledRow = LinearLayout(context)
     private val unfiledLabel = TextView(context)
     private val trashRow = LinearLayout(context)
@@ -54,6 +57,7 @@ class FolderTreePanel(
     private var activeFolderId: String? = null
     private var inTrashMode: Boolean = false
     private var inUnfiledMode: Boolean = false
+    private var inFavoritesMode: Boolean = false
 
     val view: LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
@@ -65,6 +69,7 @@ class FolderTreePanel(
         val inner = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+            addView(buildFavoritesHeader())
             addView(buildUnfiledHeader())
             addView(TextView(context).apply {
                 text = "Folders"
@@ -92,15 +97,23 @@ class FolderTreePanel(
         recycler.adapter = treeAdapter
     }
 
-    fun update(library: Library, currentFolderId: String?, inTrash: Boolean = false, inUnfiled: Boolean = false) {
+    fun update(library: Library, currentFolderId: String?, inTrash: Boolean = false, inUnfiled: Boolean = false, inFavorites: Boolean = false) {
         currentLibrary = library
         activeFolderId = currentFolderId
         inTrashMode = inTrash
         inUnfiledMode = inUnfiled
+        inFavoritesMode = inFavorites
         library.folderPath(currentFolderId).dropLast(1).forEach { expandedIds.add(it.id) }
+        val activeBg = UiUtils.themeColor(context, MaterialR.attr.colorPrimaryContainer, Color.LTGRAY)
+        val favCount = library.favoriteNotes().size
+        favLabel.text = if (favCount > 0) "Favorites ($favCount)" else "Favorites"
+        favRow.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = UiUtils.dpF(context, 10f)
+            setColor(if (inFavorites) activeBg else Color.TRANSPARENT)
+        }
         val unfiledCount = library.notesIn(null).size
         unfiledLabel.text = if (unfiledCount > 0) "Unfiled ($unfiledCount)" else "Unfiled"
-        val activeBg = UiUtils.themeColor(context, MaterialR.attr.colorPrimaryContainer, Color.LTGRAY)
         unfiledRow.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = UiUtils.dpF(context, 10f)
@@ -116,13 +129,37 @@ class FolderTreePanel(
         rebuildRows()
     }
 
+    private fun buildFavoritesHeader(): LinearLayout {
+        favRow.apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(UiUtils.dp(context, 12), UiUtils.dp(context, 9), UiUtils.dp(context, 10), UiUtils.dp(context, 9))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(UiUtils.dp(context, 6), UiUtils.dp(context, 8), UiUtils.dp(context, 6), UiUtils.dp(context, 2))
+            }
+            addView(ImageView(context).apply {
+                setImageDrawable(ContextCompat.getDrawable(context, R.drawable.ic_star))
+                imageTintList = ColorStateList.valueOf(Color.parseColor("#FFF59E0B"))
+                layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 18), UiUtils.dp(context, 18)).apply { marginEnd = UiUtils.dp(context, 8) }
+            })
+            favLabel.apply {
+                text = "Favorites"
+                textSize = 13f
+                setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurface, Color.BLACK))
+            }
+            addView(favLabel)
+            setOnClickListener { onSelectFavorites() }
+        }
+        return favRow
+    }
+
     private fun buildUnfiledHeader(): LinearLayout {
         unfiledRow.apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(UiUtils.dp(context, 12), UiUtils.dp(context, 9), UiUtils.dp(context, 10), UiUtils.dp(context, 9))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                setMargins(UiUtils.dp(context, 6), UiUtils.dp(context, 8), UiUtils.dp(context, 6), UiUtils.dp(context, 2))
+                setMargins(UiUtils.dp(context, 6), UiUtils.dp(context, 2), UiUtils.dp(context, 6), UiUtils.dp(context, 2))
             }
             addView(ImageView(context).apply {
                 setImageDrawable(ContextCompat.getDrawable(context, R.drawable.ic_document))
@@ -240,7 +277,7 @@ class FolderTreePanel(
 
         override fun onBindViewHolder(holder: Holder, position: Int) {
             val item = rows[position]
-            val isSelected = !inTrashMode && !inUnfiledMode && item.folder?.id == activeFolderId
+            val isSelected = !inTrashMode && !inUnfiledMode && !inFavoritesMode && item.folder?.id == activeFolderId
             val indent = UiUtils.dp(context, 6 + item.depth * 14)
             holder.row.setPadding(indent, UiUtils.dp(context, 7), UiUtils.dp(context, 8), UiUtils.dp(context, 7))
 

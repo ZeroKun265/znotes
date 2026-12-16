@@ -37,6 +37,8 @@ object NoteCodec {
                 outlines = doc.outlines,
                 audioClips = doc.audioClips,
                 turnHorizontal = doc.turnHorizontal,
+                twoPageSpread = doc.twoPageSpread,
+                allTapeRevealed = doc.allTapeRevealed,
                 autoAddPage = doc.autoAddPage,
                 smartDarkInversion = doc.smartDarkInversion,
                 lockPinHash = doc.lockPinHash
@@ -98,6 +100,8 @@ object NoteCodec {
                 audioClips = m.audioClips,
                 assets = assets,
                 turnHorizontal = m.turnHorizontal,
+                twoPageSpread = m.twoPageSpread,
+                allTapeRevealed = m.allTapeRevealed,
                 autoAddPage = m.autoAddPage,
                 smartDarkInversion = m.smartDarkInversion,
                 lockPinHash = m.lockPinHash
@@ -144,7 +148,10 @@ object NoteCodec {
         color = ColorHex.format(color),
         width = width,
         points = points.map { PointDto(it.x, it.y, it.pressure) },
-        layerId = layerId
+        layerId = layerId,
+        style = style.name.lowercase(),
+        opacity = opacity,
+        revealed = revealed
     )
 
     private fun PageObject.toDto() = PageObjectDto(
@@ -153,9 +160,16 @@ object NoteCodec {
         x = x, y = y, width = width, height = height,
         text = text,
         color = ColorHex.format(color),
+        bgColor = ColorHex.format(bgColor),
         fontSize = fontSize,
+        bold = bold,
+        italic = italic,
+        underline = underline,
+        strikethrough = strikethrough,
         assetPath = assetPath,
         stickerId = stickerId,
+        linkUrl = linkUrl,
+        linkPageIndex = linkPageIndex,
         layerId = layerId
     )
 
@@ -184,7 +198,10 @@ object NoteCodec {
         color = ColorHex.parse(color),
         width = width,
         tool = parseEnum(tool, Tool.PEN),
-        layerId = layerId.ifBlank { DEFAULT_LAYER_ID }
+        layerId = layerId.ifBlank { DEFAULT_LAYER_ID },
+        style = parseEnum(style, StrokeStyle.SOLID),
+        opacity = opacity.coerceIn(0.05f, 1f),
+        revealed = revealed
     )
 
     private fun PageObjectDto.toModel() = PageObject(
@@ -193,9 +210,16 @@ object NoteCodec {
         x = x, y = y, width = width, height = height,
         text = text,
         color = runCatching { ColorHex.parse(color) }.getOrDefault(0xFF111827.toInt()),
+        bgColor = runCatching { ColorHex.parse(bgColor) }.getOrDefault(0),
         fontSize = fontSize,
+        bold = bold,
+        italic = italic,
+        underline = underline,
+        strikethrough = strikethrough,
         assetPath = assetPath,
         stickerId = stickerId,
+        linkUrl = linkUrl,
+        linkPageIndex = linkPageIndex,
         layerId = layerId.ifBlank { DEFAULT_LAYER_ID }
     )
 

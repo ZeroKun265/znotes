@@ -2,12 +2,15 @@ package org.opennote.app
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
 import android.view.Gravity
+import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -16,10 +19,12 @@ import org.opennote.core.NotebookDoc
 import org.opennote.core.PageItemKind
 import org.opennote.core.PageObject
 import java.util.UUID
+import kotlin.math.roundToInt
 
 /**
- * Study & page utility dialogs for [EditorActivity]: Study Timer (Pomodoro/Stopwatch),
- * In-Document Search, Go-To-Page, Text Box Editor, and Expand Page.
+ * Study & object dialogs for [EditorActivity]: Study Timer, In-Document Search,
+ * Go-To-Page, Rich Text Box Editor, Sticky Note Editor, Hyperlink Editor, and
+ * Expand Page.
  */
 object StudyToolsHelper {
 
@@ -46,7 +51,7 @@ object StudyToolsHelper {
     }
 
     fun showPageSearchDialog(context: Context, doc: NotebookDoc, onJumpPage: (Int) -> Unit) {
-        val input = EditText(context).apply { hint = "Search text, text boxes, outlines..."; setSingleLine(true) }
+        val input = EditText(context).apply { hint = "Search text, sticky notes, links, outlines..."; setSingleLine(true) }
         val resultsCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         lateinit var dialog: androidx.appcompat.app.AlertDialog
 
@@ -59,8 +64,17 @@ object StudyToolsHelper {
                 matches.add(it.pageIndex to "Outline: ${it.title}")
             }
             doc.pages.forEachIndexed { idx, p ->
-                p.objects.filter { it.kind == PageItemKind.TEXT && it.text.contains(query, ignoreCase = true) }
-                    .forEach { matches.add(idx to "Text: ${it.text.take(60)}") }
+                p.objects.filter {
+                    (it.kind == PageItemKind.TEXT || it.kind == PageItemKind.STICKY_NOTE || it.kind == PageItemKind.LINK) &&
+                        it.text.contains(query, ignoreCase = true)
+                }.forEach {
+                    val tag = when (it.kind) {
+                        PageItemKind.STICKY_NOTE -> "Sticky"
+                        PageItemKind.LINK -> "Link"
+                        else -> "Text"
+                    }
+                    matches.add(idx to "$tag: ${it.text.take(60)}")
+                }
                 if (p.extractedText.contains(query, ignoreCase = true)) {
                     val pos = p.extractedText.indexOf(query, ignoreCase = true)
                     val snip = p.extractedText.substring(maxOf(0, pos - 20), minOf(p.extractedText.length, pos + 50)).replace('\n', ' ')
@@ -107,6 +121,7 @@ object StudyToolsHelper {
             .show()
     }
 
+    /** Rich text box editor supporting font size, bold, italic, underline, strikethrough & color. */
     fun showTextBoxDialog(
         context: Context,
         wx: Float,
@@ -115,15 +130,91 @@ object StudyToolsHelper {
         existing: PageObject?,
         onSave: (PageObject) -> Unit
     ) {
+        var fontSize = (existing?.fontSize ?: 30f).roundToInt().coerceIn(14, 64)
+        var isBold = existing?.bold ?: false
+        var isItalic = existing?.italic ?: false
+        var isUnderline = existing?.underline ?: false
+        var isStrike = existing?.strikethrough ?: false
+        var textColor = existing?.color ?: defaultColor
+
         val input = EditText(context).apply {
             hint = "Enter text..."
             setText(existing?.text.orEmpty())
             minLines = 3
         }
+
+        val fmtRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, UiUtils.dp(context, 8), 0, UiUtils.dp(context, 8))
+        }
+        val primary = UiUtils.colorPrimary(context)
+        val activeBg = UiUtils.themeColor(context, MaterialR.attr.colorPrimaryContainer, Color.LTGRAY)
+        val normalBg = UiUtils.themeColor(context, MaterialR.attr.colorSurfaceContainerHigh, Color.DKGRAY)
+
+        fun togglePill(label: String, initial: Boolean, onFlip: (Boolean) -> Unit): TextView {
+            var state = initial
+            fun style(tv: TextView) {
+                tv.background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE; cornerRadius = UiUtils.dpF(context, 8f)
+                    setColor(if (state) activeBg else normalBg)
+                }
+                tv.setTextColor(if (state) primary else UiUtils.themeColor(context, MaterialR.attr.colorOnSurface, Color.BLACK))
+            }
+            return TextView(context).apply {
+                text = label; textSize = 14f; gravity = Gravity.CENTER
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(UiUtils.dp(context, 12), UiUtils.dp(context, 6), UiUtils.dp(context, 12), UiUtils.dp(context, 6))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = UiUtils.dp(context, 6)
+                }
+                style(this)
+                setOnClickListener { state = !state; onFlip(state); style(this) }
+            }
+        }
+
+        fmtRow.addView(togglePill("B", isBold) { isBold = it })
+        fmtRow.addView(togglePill("I", isItalic) { isItalic = it })
+        fmtRow.addView(togglePill("U", isUnderline) { isUnderline = it })
+        fmtRow.addView(togglePill("S", isStrike) { isStrike = it })
+
+        val colorDot = View(context).apply {
+            val sz = UiUtils.dp(context, 28)
+            layoutParams = LinearLayout.LayoutParams(sz, sz).apply { marginStart = UiUtils.dp(context, 8) }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL; setColor(textColor); setStroke(UiUtils.dp(context, 2), primary)
+            }
+            setOnClickListener {
+                ColorPickerDialog.show(context, "Text Color", textColor) { picked ->
+                    textColor = picked
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL; setColor(textColor); setStroke(UiUtils.dp(context, 2), primary)
+                    }
+                }
+            }
+        }
+        fmtRow.addView(colorDot)
+
+        val sizeLabel = TextView(context).apply { text = "Font size: ${fontSize}pt"; textSize = 12f }
+        val sizeBar = SeekBar(context).apply {
+            max = 50
+            progress = fontSize - 14
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                    fontSize = 14 + p; sizeLabel.text = "Font size: ${fontSize}pt"
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) = Unit
+                override fun onStopTrackingTouch(sb: SeekBar?) = Unit
+            })
+        }
+
         val body = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             val p = UiUtils.dp(context, 20); setPadding(p, UiUtils.dp(context, 10), p, UiUtils.dp(context, 6))
             addView(input)
+            addView(fmtRow)
+            addView(sizeLabel)
+            addView(sizeBar)
         }
         MaterialAlertDialogBuilder(context)
             .setTitle(if (existing == null) "Add Text Box" else "Edit Text Box")
@@ -131,19 +222,163 @@ object StudyToolsHelper {
             .setPositiveButton("Save") { _, _ ->
                 val txt = input.text.toString().trim()
                 if (txt.isNotEmpty()) {
-                    val obj = existing?.copy(text = txt) ?: PageObject(
+                    val obj = (existing ?: PageObject(
                         id = UUID.randomUUID().toString(),
                         kind = PageItemKind.TEXT,
                         x = wx,
                         y = wy,
                         width = 420f,
-                        height = 140f,
+                        height = 140f
+                    )).copy(
                         text = txt,
-                        color = defaultColor,
-                        fontSize = 30f
+                        color = textColor,
+                        fontSize = fontSize.toFloat(),
+                        bold = isBold,
+                        italic = isItalic,
+                        underline = isUnderline,
+                        strikethrough = isStrike
                     )
                     onSave(obj)
                 }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /** Sticky note dialog with pastel note color picker and body text. */
+    fun showStickyNoteDialog(
+        context: Context,
+        wx: Float,
+        wy: Float,
+        existing: PageObject?,
+        onSave: (PageObject) -> Unit
+    ) {
+        val stickyColors = listOf(
+            Color.parseColor("#FFFFF59D"), // Pastel Yellow
+            Color.parseColor("#FFF8BBD0"), // Pastel Pink
+            Color.parseColor("#FFBBDEFB"), // Pastel Blue
+            Color.parseColor("#FFC8E6C9"), // Pastel Green
+            Color.parseColor("#FFE1BEE7"), // Pastel Lavender
+            Color.parseColor("#FFFFE0B2")  // Pastel Peach
+        )
+        var chosenBg = existing?.bgColor?.takeIf { it != 0 } ?: stickyColors.first()
+        val input = EditText(context).apply {
+            hint = "Write a sticky note..."
+            setText(existing?.text.orEmpty())
+            minLines = 4
+        }
+
+        val swatches = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, UiUtils.dp(context, 10), 0, UiUtils.dp(context, 6))
+        }
+        val dots = mutableListOf<Pair<Int, View>>()
+        val primary = UiUtils.colorPrimary(context)
+        fun refreshDots() {
+            dots.forEach { (c, v) ->
+                v.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL; setColor(c)
+                    setStroke(UiUtils.dp(context, if (c == chosenBg) 3 else 1), if (c == chosenBg) primary else Color.argb(90, 100, 100, 100))
+                }
+            }
+        }
+        val sz = UiUtils.dp(context, 32)
+        stickyColors.forEach { c ->
+            val v = View(context).apply {
+                layoutParams = LinearLayout.LayoutParams(sz, sz).apply { marginEnd = UiUtils.dp(context, 10) }
+                setOnClickListener { chosenBg = c; refreshDots() }
+            }
+            dots.add(c to v)
+            swatches.addView(v)
+        }
+        refreshDots()
+
+        val body = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val p = UiUtils.dp(context, 20); setPadding(p, UiUtils.dp(context, 10), p, UiUtils.dp(context, 6))
+            addView(input)
+            addView(swatches)
+        }
+
+        MaterialAlertDialogBuilder(context)
+            .setTitle(if (existing == null) "Add Sticky Note" else "Edit Sticky Note")
+            .setView(body)
+            .setPositiveButton("Save") { _, _ ->
+                val txt = input.text.toString().trim()
+                if (txt.isNotEmpty()) {
+                    val obj = (existing ?: PageObject(
+                        id = UUID.randomUUID().toString(),
+                        kind = PageItemKind.STICKY_NOTE,
+                        x = wx,
+                        y = wy,
+                        width = 300f,
+                        height = 240f,
+                        color = Color.parseColor("#FF1F2937"),
+                        fontSize = 24f
+                    )).copy(text = txt, bgColor = chosenBg)
+                    onSave(obj)
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /** Hyperlink dialog supporting both internal page links (Page 1..N) and external web URLs. */
+    fun showLinkDialog(
+        context: Context,
+        wx: Float,
+        wy: Float,
+        totalPages: Int,
+        existing: PageObject?,
+        onSave: (PageObject) -> Unit
+    ) {
+        val labelInput = EditText(context).apply {
+            hint = "Link label (e.g. See Chapter 2 or Reference)"
+            setText(existing?.text.orEmpty())
+            setSingleLine(true)
+        }
+        val urlInput = EditText(context).apply {
+            hint = "External URL (https://...) — leave empty for page link"
+            setText(existing?.linkUrl.orEmpty())
+            setSingleLine(true)
+        }
+        val pageInput = EditText(context).apply {
+            hint = "OR jump to Page (1–$totalPages)"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            existing?.linkPageIndex?.let { setText((it + 1).toString()) }
+        }
+
+        val body = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val p = UiUtils.dp(context, 20); setPadding(p, UiUtils.dp(context, 10), p, UiUtils.dp(context, 6))
+            addView(labelInput)
+            addView(urlInput)
+            addView(pageInput)
+        }
+
+        MaterialAlertDialogBuilder(context)
+            .setTitle(if (existing == null) "Add Hyperlink" else "Edit Hyperlink")
+            .setView(body)
+            .setPositiveButton("Save") { _, _ ->
+                val url = urlInput.text.toString().trim().takeIf { it.isNotEmpty() }
+                val pageNum = pageInput.text.toString().trim().toIntOrNull()?.takeIf { it in 1..totalPages }
+                val pageIdx = if (url == null && pageNum != null) pageNum - 1 else null
+                if (url == null && pageIdx == null) return@setPositiveButton
+                val lbl = labelInput.text.toString().trim().ifEmpty {
+                    if (pageIdx != null) "Go to Page ${pageIdx + 1}" else url!!
+                }
+                val obj = (existing ?: PageObject(
+                    id = UUID.randomUUID().toString(),
+                    kind = PageItemKind.LINK,
+                    x = wx,
+                    y = wy,
+                    width = 320f,
+                    height = 68f,
+                    color = Color.parseColor("#FF2563EB"),
+                    fontSize = 22f
+                )).copy(text = lbl, linkUrl = url, linkPageIndex = pageIdx)
+                onSave(obj)
             }
             .setNegativeButton("Cancel", null)
             .show()

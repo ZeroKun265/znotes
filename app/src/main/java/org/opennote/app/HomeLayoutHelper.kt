@@ -40,6 +40,7 @@ class HomeLayoutHelper(
     private val onToggleViewStyle: () -> Unit = {},
     private val onOpenSortMenu: (View) -> Unit = {},
     private val onSelectTreeFolder: (String?) -> Unit = {},
+    private val onSelectFavorites: () -> Unit = {},
     private val onSelectUnfiled: () -> Unit = {},
     private val onSelectTrash: () -> Unit = {}
 ) {
@@ -100,7 +101,7 @@ class HomeLayoutHelper(
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         }
-        folderTree = FolderTreePanel(context, settings, onSelectTreeFolder, onSelectUnfiled, onSelectTrash)
+        folderTree = FolderTreePanel(context, settings, onSelectTreeFolder, onSelectFavorites, onSelectUnfiled, onSelectTrash)
         folderTree.view.visibility = if (settings.showFolderTree) View.VISIBLE else View.GONE
         split.addView(folderTree.view)
 
@@ -250,10 +251,21 @@ class HomeLayoutHelper(
         tagFilterChip.text = if (selectedTagCount > 0) "Tags ($selectedTagCount) ▾" else "Tags ▾"
     }
 
-    fun renderBreadcrumbs(inTrash: Boolean, inUnfiled: Boolean, path: List<Folder>, onJumpRoot: () -> Unit, onJumpFolder: (Int) -> Unit) {
+    fun renderBreadcrumbs(
+        inTrash: Boolean,
+        inUnfiled: Boolean,
+        inFavorites: Boolean,
+        path: List<Folder>,
+        onJumpRoot: () -> Unit,
+        onJumpFolder: (Int) -> Unit
+    ) {
         breadcrumbRow.removeAllViews()
         if (inTrash) {
             breadcrumbRow.addView(crumbChip("Trash Bin") {})
+            return
+        }
+        if (inFavorites) {
+            breadcrumbRow.addView(crumbChip("★ Favorites") {})
             return
         }
         if (inUnfiled) {

@@ -266,7 +266,11 @@ class HomeItemView(context: Context, private val settings: AppSettings = AppSett
                 styleBadge(Color.argb(180, 30, 41, 59), Color.WHITE)
             }
         }
-        titleView.text = if (note.locked) "🔒 ${note.title}" else note.title
+        val prefix = buildString {
+            if (note.favorite) append("★ ")
+            if (note.locked) append("🔒 ")
+        }
+        titleView.text = prefix + note.title
         val tplName = note.template.name.lowercase().replaceFirstChar { it.uppercase() }
         val delAt = note.deletedAt
         val whenText = if (delAt != null) {
@@ -293,16 +297,18 @@ class HomeItemView(context: Context, private val settings: AppSettings = AppSett
         tagRow.visibility = View.VISIBLE
         tags.take(3).forEach { tag ->
             val c = runCatching { ColorHex.parse(tag.color) }.getOrDefault(Color.BLUE)
+            val (fill, border, txt) = UiUtils.contrastingTagColors(context, c)
             tagRow.addView(TextView(context).apply {
                 text = tag.name
                 textSize = 9.5f
                 maxLines = 1
-                setTextColor(c)
-                setPadding(UiUtils.dp(context, 5), UiUtils.dp(context, 1), UiUtils.dp(context, 5), UiUtils.dp(context, 1))
+                setTextColor(txt)
+                setPadding(UiUtils.dp(context, 6), UiUtils.dp(context, 2), UiUtils.dp(context, 6), UiUtils.dp(context, 2))
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = UiUtils.dpF(context, 6f)
-                    setColor(Color.argb(30, Color.red(c), Color.green(c), Color.blue(c)))
+                    cornerRadius = UiUtils.dpF(context, 8f)
+                    setColor(fill)
+                    setStroke(UiUtils.dp(context, 1), border)
                 }
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                     topMargin = UiUtils.dp(context, 3)

@@ -11,12 +11,14 @@ library.json
      "notes":[{"id":"uuid","title":"Physics","folderId":null,"tagIds":[],"modified":0,
                "created":0,"sortOrder":0,"deletedAt":null,"kind":"notebook",
                "template":"dots","patternSpacing":40.0,
-               "patternColor":"#FF808080","paperColor":"#FFFFFFFF","pageCount":1}],
+               "patternColor":"#FF808080","paperColor":"#FFFFFFFF","pageCount":1,
+               "cover":"none","locked":false,"favorite":false}],
      "tags":[{"id":"uuid","name":"Exam","color":"#FFFF0000"}]}
 
 .onote: a ZIP with UTF-8 JSON
     manifest.json         {"format":"onote","version":1,"pages":2,"kind":"notebook","cover":"none",
-                           "turnHorizontal":false,"autoAddPage":false,"smartDarkInversion":false,
+                           "turnHorizontal":false,"twoPageSpread":false,"autoAddPage":false,
+                           "smartDarkInversion":false,"allTapeRevealed":false,
                            "lockPinHash":null,"outlines":[],"audioClips":[],
                            "defaultTemplate":{"template":"dots","spacing":40.0,
                                               "patternColor":"#FF808080","paperColor":"#FFFFFFFF",
@@ -26,21 +28,31 @@ library.json
          "patternColor":"#FF808080","paperColor":"#FFFFFFFF","backgroundAsset":null,
          "bookmarked":false,"extractedText":"","activeLayerId":"layer_1",
          "layers":[{"id":"layer_1","name":"Layer 1","visible":true,"locked":false}],
-         "objects":[],
+         "objects":[{"id":"uuid","kind":"text|image|sticker|sticky_note|link",
+                     "x":100,"y":120,"width":300,"height":140,"layerId":"layer_1",
+                     "text":"","color":"#FF000000","bgColor":null,"fontSize":28.0,
+                     "bold":false,"italic":false,"underline":false,"strikethrough":false,
+                     "linkUrl":null,"linkPageIndex":null}],
          "strokes":[{"tool":"pen","color":"#FF000000","width":3.0,"layerId":"layer_1",
+                     "style":"solid","opacity":1.0,"revealed":false,
                      "points":[[10.0,20.0,0.5]]}]}
     assets/               images, rendered document pages, and audio recordings
 
 - template: plain | dots | grid | rule | cornell_rule | cornell_grid | staff | weekly.
-- kind: notebook | whiteboard. tool: pen | ballpoint | pencil | highlighter | eraser | laser.
+- kind: notebook | whiteboard. tool: pen | ballpoint | pencil | highlighter | tape | eraser | laser.
+- style: solid | dashed | dotted | wavy | zigzag | double.
 - color: #AARRGGBB. point: [x, y, pressure], page units, pressure 0..1.
 - settings.json: {"version":1,"keepScreenOn":true,"viewMode":"SYSTEM|LIGHT|DARK|OLED",
-                  "colorTheme":"DYNAMIC|BLUE|PURPLE|EMERALD|AMBER|ROSE",
-                  "appIcon":"DEFAULT_BLUE|MINIMAL_LIGHT|OLED_BLACK|WARM_PAPER",
+                  "colorTheme":"DYNAMIC|BLUE|PURPLE|EMERALD|AMBER|ROSE|TEAL|INDIGO|ORANGE|SLATE|MINT|PINK",
+                  "appIcon":"DEFAULT_BLUE|MINIMAL_LIGHT|OLED_BLACK|WARM_PAPER|EMERALD|PURPLE|ROSE|TEAL",
                   "stylusPrimaryAction":"...","stylusSecondaryAction":"...",
                   "palmRejection":"STRICT|BALANCED|OFF","fingerPanWhenStylus":true,
                   "rejectTouchDuringHover":true,"language":"SYSTEM|ENGLISH|ITALIAN",
                   "libraryViewStyle":"GRID|LIST","sortMode":"NAME|MODIFIED|CREATED|CUSTOM",
                   "pinFolders":true,"showFolderTree":false,
+                  "twoFingerTapUndo":true,"threeFingerTapRedo":true,"doubleTapZoom":true,
+                  "strokeSmoothing":2,"laserDurationMs":2200,
+                  "eraserAutoDeselect":false,"eraserPrecision":false,
+                  "eraserHighlightOnly":false,"eraserTapeOnly":false,
                   "trashRetention":"INSTANT|DAYS_7|DAYS_14|DAYS_30|DAYS_60|DAYS_90|NEVER"}
 - Readers ignore unknown keys and reject a newer version.

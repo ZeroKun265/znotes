@@ -137,4 +137,44 @@ class NoteCodecTest {
         assertEquals("Formula", back.pages[0].objects[0].text)
         assertEquals(Tool.BALLPOINT, back.pages[0].strokes[0].tool)
     }
+
+    @Test
+    fun roundTripPreservesStylesTapeStickyNotesLinksAndSpread() {
+        val richText = PageObject(
+            id = "rt1", kind = PageItemKind.TEXT, x = 10f, y = 20f, width = 300f, height = 100f,
+            text = "Important", color = 0xFFEF4444.toInt(), fontSize = 36f,
+            bold = true, italic = true, underline = true, strikethrough = false
+        )
+        val sticky = PageObject(
+            id = "sn1", kind = PageItemKind.STICKY_NOTE, x = 50f, y = 60f, width = 260f, height = 220f,
+            text = "Remember theorem", bgColor = 0xFFFFF59D.toInt()
+        )
+        val link = PageObject(
+            id = "lk1", kind = PageItemKind.LINK, x = 90f, y = 300f, width = 240f, height = 64f,
+            text = "See page 2", linkPageIndex = 1
+        )
+        val wavy = Stroke(listOf(Point(0f, 0f), Point(50f, 50f)), 0xFF2563EB.toInt(), 5f, Tool.PEN, style = StrokeStyle.WAVY, opacity = 0.65f)
+        val tape = Stroke(listOf(Point(10f, 10f), Point(200f, 10f)), 0xFFF59E0B.toInt(), 40f, Tool.TAPE, revealed = true)
+        val doc = NotebookDoc(
+            pages = listOf(Page(strokes = listOf(wavy, tape), objects = listOf(richText, sticky, link))),
+            twoPageSpread = true,
+            allTapeRevealed = true
+        )
+        val out = ByteArrayOutputStream()
+        NoteCodec.writeDoc(doc, out)
+        val back = NoteCodec.readDoc(ByteArrayInputStream(out.toByteArray()))
+        assertTrue(back.twoPageSpread)
+        assertTrue(back.allTapeRevealed)
+        val p = back.pages[0]
+        assertEquals(StrokeStyle.WAVY, p.strokes[0].style)
+        assertEquals(0.65f, p.strokes[0].opacity, 0.01f)
+        assertEquals(Tool.TAPE, p.strokes[1].tool)
+        assertTrue(p.strokes[1].revealed)
+        assertEquals(PageItemKind.TEXT, p.objects[0].kind)
+        assertTrue(p.objects[0].bold && p.objects[0].italic && p.objects[0].underline)
+        assertEquals(PageItemKind.STICKY_NOTE, p.objects[1].kind)
+        assertEquals(0xFFFFF59D.toInt(), p.objects[1].bgColor)
+        assertEquals(PageItemKind.LINK, p.objects[2].kind)
+        assertEquals(1, p.objects[2].linkPageIndex)
+    }
 }

@@ -5,8 +5,11 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.R as MaterialR
 import org.opennote.core.AppIconChoice
@@ -42,36 +45,25 @@ object SettingsDialogs {
     }
 
     fun pickAppIcon(context: Context, current: AppIconChoice, onSelect: (AppIconChoice) -> Unit) {
-        val items = listOf(
-            Triple(AppIconChoice.DEFAULT_BLUE, "Classic Blue", 0xFF2563EB.toInt()),
-            Triple(AppIconChoice.MINIMAL_LIGHT, "Minimal Light", 0xFFE2E8F0.toInt()),
-            Triple(AppIconChoice.OLED_BLACK, "OLED Black", 0xFF0A0A0A.toInt()),
-            Triple(AppIconChoice.WARM_PAPER, "Warm Paper", 0xFFF59E0B.toInt())
-        )
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             val p = UiUtils.dp(context, 16)
             setPadding(p, UiUtils.dp(context, 8), p, UiUtils.dp(context, 8))
         }
         lateinit var dialog: androidx.appcompat.app.AlertDialog
-        items.forEach { (choice, title, swatchColor) ->
+        AppIconChoice.entries.forEach { choice ->
+            val title = iconLabel(choice)
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(UiUtils.dp(context, 8), UiUtils.dp(context, 10), UiUtils.dp(context, 8), UiUtils.dp(context, 10))
-                val box = View(context).apply {
-                    background = GradientDrawable().apply {
-                        shape = GradientDrawable.RECTANGLE
-                        cornerRadius = UiUtils.dpF(context, 10f)
-                        setColor(swatchColor)
-                        setStroke(UiUtils.dp(context, if (choice == current) 3 else 1),
-                            if (choice == current) UiUtils.colorPrimary(context) else Color.GRAY)
-                    }
-                    layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 36), UiUtils.dp(context, 36)).apply {
+                setPadding(UiUtils.dp(context, 8), UiUtils.dp(context, 8), UiUtils.dp(context, 8), UiUtils.dp(context, 8))
+                val iconView = ImageView(context).apply {
+                    setImageDrawable(ContextCompat.getDrawable(context, AppIconManager.drawableFor(choice)))
+                    layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 40), UiUtils.dp(context, 40)).apply {
                         marginEnd = UiUtils.dp(context, 14)
                     }
                 }
-                addView(box)
+                addView(iconView)
                 addView(TextView(context).apply {
                     text = if (choice == current) "$title (Selected)" else title
                     textSize = 15f
@@ -84,15 +76,9 @@ object SettingsDialogs {
             }
             container.addView(row)
         }
-        container.addView(TextView(context).apply {
-            text = "Launcher icon alias switching will be enabled in release builds."
-            textSize = 12f
-            setPadding(UiUtils.dp(context, 8), UiUtils.dp(context, 8), UiUtils.dp(context, 8), 0)
-            setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurfaceVariant, Color.GRAY))
-        })
         dialog = MaterialAlertDialogBuilder(context)
             .setTitle(context.getString(R.string.app_icon))
-            .setView(container)
+            .setView(ScrollView(context).apply { addView(container) })
             .setNegativeButton("Close", null)
             .show()
     }
@@ -119,13 +105,23 @@ object SettingsDialogs {
         ColorTheme.EMERALD -> "Emerald Green"
         ColorTheme.AMBER -> "Warm Amber"
         ColorTheme.ROSE -> "Crimson Rose"
+        ColorTheme.TEAL -> "Deep Teal"
+        ColorTheme.INDIGO -> "Indigo"
+        ColorTheme.ORANGE -> "Sunset Orange"
+        ColorTheme.SLATE -> "Graphite Slate"
+        ColorTheme.MINT -> "Fresh Mint"
+        ColorTheme.PINK -> "Magenta Pink"
     }
 
     fun iconLabel(i: AppIconChoice): String = when (i) {
         AppIconChoice.DEFAULT_BLUE -> "Classic Blue"
         AppIconChoice.MINIMAL_LIGHT -> "Minimal Light"
         AppIconChoice.OLED_BLACK -> "OLED Black"
-        AppIconChoice.WARM_PAPER -> "Warm Paper"
+        AppIconChoice.WARM_PAPER -> "Warm Amber"
+        AppIconChoice.EMERALD -> "Emerald Green"
+        AppIconChoice.PURPLE -> "Royal Purple"
+        AppIconChoice.ROSE -> "Crimson Rose"
+        AppIconChoice.TEAL -> "Deep Teal"
     }
 
     fun palmLabel(p: PalmRejectionMode): String = when (p) {

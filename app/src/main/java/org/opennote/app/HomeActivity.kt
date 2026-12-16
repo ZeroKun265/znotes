@@ -55,6 +55,7 @@ class HomeActivity : AppCompatActivity() {
     private val selectedTagIds = linkedSetOf<String>()
     private var inTrashMode: Boolean = false
     private var inUnfiledMode: Boolean = false
+    private var inFavoritesMode: Boolean = false
     private var selectionMode: Boolean = false
     private val selectedKeys = linkedSetOf<String>()
     private var pendingExportNotes: List<Note> = emptyList()
@@ -117,6 +118,7 @@ class HomeActivity : AppCompatActivity() {
             onToggleViewStyle = ::toggleViewStyle,
             onOpenSortMenu = ::showSortMenu,
             onSelectTreeFolder = ::jumpToTreeFolder,
+            onSelectFavorites = ::openFavorites,
             onSelectUnfiled = ::openUnfiled,
             onSelectTrash = ::openTrashBin
         )
@@ -129,6 +131,7 @@ class HomeActivity : AppCompatActivity() {
         }
         inTrashMode = savedInstanceState?.getBoolean("trash") == true
         inUnfiledMode = savedInstanceState?.getBoolean("unfiled") == true
+        inFavoritesMode = savedInstanceState?.getBoolean("favorites") == true
 
         adapter = HomeAdapter(
             store = store,
@@ -149,6 +152,7 @@ class HomeActivity : AppCompatActivity() {
                 when {
                     selectionMode -> exitSelectionMode()
                     inTrashMode -> exitTrashBin()
+                    inFavoritesMode -> { inFavoritesMode = false; render() }
                     inUnfiledMode -> { inUnfiledMode = false; render() }
                     !goUp() -> finish()
                 }
@@ -221,7 +225,7 @@ class HomeActivity : AppCompatActivity() {
     private fun render() {
         val current = navStack.lastOrNull()
         val all = HomeQueryHelper.buildItems(
-            library, current, searchQuery, selectedTagIds, appSettings.sortMode, appSettings.pinFolders, inTrashMode, inUnfiledMode
+            library, current, searchQuery, selectedTagIds, appSettings.sortMode, appSettings.pinFolders, inTrashMode, inUnfiledMode, inFavoritesMode
         )
         adapter.viewStyle = appSettings.libraryViewStyle
         adapter.selectionMode = selectionMode
@@ -231,11 +235,12 @@ class HomeActivity : AppCompatActivity() {
         adapter.submit(all)
         ui.emptyView.text = when {
             inTrashMode -> "Trash bin is empty."
+            inFavoritesMode -> "No favorite notes yet. Tap ⋮ on a note to star it."
             inUnfiledMode -> "No unfiled notes."
             else -> getString(R.string.empty_folder_hint)
         }
         ui.emptyView.visibility = if (all.isEmpty()) View.VISIBLE else View.GONE
-        ui.folderTree.update(library, current, inTrashMode, inUnfiledMode)
+        ui.folderTree.update(library, current, inTrashMode, inUnfiledMode, inFavoritesMode)
         ui.updateToolbarIcons(appSettings.showFolderTree, appSettings.libraryViewStyle, selectedTagIds.size)
 
         if (selectionMode) {
@@ -256,25 +261,36 @@ class HomeActivity : AppCompatActivity() {
         } else {
             supportActionBar?.title = when {
                 inTrashMode -> "Trash Bin"
+                inFavoritesMode -> "Favorites"
                 inUnfiledMode -> "Unfiled"
                 current != null -> library.folder(current)?.name ?: getString(R.string.app_name)
                 else -> getString(R.string.app_name)
             }
-            ui.toolbar.navigationIcon = if (inTrashMode || inUnfiledMode || current != null) upArrow else null
-            supportActionBar?.setDisplayHomeAsUpEnabled(inTrashMode || inUnfiledMode || current != null)
+            ui.toolbar.navigationIcon = if (inTrashMode || inFavoritesMode || inUnfiledMode || current != null) upArrow else null
+            supportActionBar?.setDisplayHomeAsUpEnabled(inTrashMode || inFavoritesMode || inUnfiledMode || current != null)
             ui.fab.visibility = if (inTrashMode) View.GONE else View.VISIBLE
             ui.controlStrip.visibility = View.VISIBLE
             ui.batchBar.visibility = View.GONE
         }
 
         val path = library.folderPath(current)
-        ui.renderBreadcrumbs(inTrashMode, inUnfiledMode, path, { inUnfiledMode = false; navStack.clear(); render() }) { idx ->
-            inUnfiledMode = false; navStack.clear(); path.take(idx + 1).forEach { navStack.addLast(it.id) }; render()
+        ui.renderBreadcrumbs(inTrashMode, inUnfiledMode, inFavoritesMode, path, { inFavoritesMode = false; inUnfiledMode = false; navStack.clear(); render() }) { idx ->
+            inFavoritesMode = false; inUnfiledMode = false; navStack.clear(); path.take(idx + 1).forEach { navStack.addLast(it.id) }; render()
         }
+    }
+
+    private fun openFavorites() {
+        inTrashMode = false
+        inUnfiledMode = false
+        inFavoritesMode = true
+        exitSelectionMode()
+        invalidateOptionsMenu()
+        render()
     }
 
     private fun openUnfiled() {
         inTrashMode = false
+        inFavoritesMode = false
         inUnfiledMode = true
         exitSelectionMode()
         invalidateOptionsMenu()
@@ -283,6 +299,7 @@ class HomeActivity : AppCompatActivity() {
 
     private fun openTrashBin() {
         inTrashMode = true
+        inFavoritesMode = false
         inUnfiledMode = false
         exitSelectionMode()
         invalidateOptionsMenu()
@@ -343,6 +360,7 @@ class HomeActivity : AppCompatActivity() {
 
     private fun jumpToTreeFolder(folderId: String?) {
         inTrashMode = false
+        inFavoritesMode = false
         inUnfiledMode = false
         navStack.clear()
         if (folderId != null) library.folderPath(folderId).forEach { navStack.addLast(it.id) }
@@ -436,6 +454,7 @@ class HomeActivity : AppCompatActivity() {
     private fun goUp(): Boolean {
         if (selectionMode) { exitSelectionMode(); return true }
         if (inTrashMode) { exitTrashBin(); return true }
+        if (inFavoritesMode) { inFavoritesMode = false; render(); return true }
         if (inUnfiledMode) { inUnfiledMode = false; render(); return true }
         if (navStack.isEmpty()) return false
         navStack.removeLast(); render(); return true
@@ -534,5 +553,6 @@ class HomeActivity : AppCompatActivity() {
         outState.putStringArrayList("nav", ArrayList(navStack))
         outState.putBoolean("trash", inTrashMode)
         outState.putBoolean("unfiled", inUnfiledMode)
+        outState.putBoolean("favorites", inFavoritesMode)
     }
 }

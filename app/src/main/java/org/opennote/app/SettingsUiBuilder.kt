@@ -118,7 +118,7 @@ class SettingsUiBuilder(private val context: Context, private val settings: AppS
             setPadding(p, p, p, p)
         }
         row.addView(ImageView(context).apply {
-            setImageDrawable(ContextCompat.getDrawable(context, R.drawable.ic_app_logo))
+            setImageDrawable(ContextCompat.getDrawable(context, AppIconManager.drawableFor(settings.appIcon)))
             layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 56), UiUtils.dp(context, 56)).apply {
                 marginEnd = UiUtils.dp(context, 16)
             }

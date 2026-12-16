@@ -28,6 +28,12 @@ object ThemeHelper {
             ColorTheme.EMERALD -> R.style.Theme_OpenNote_Emerald
             ColorTheme.AMBER -> R.style.Theme_OpenNote_Amber
             ColorTheme.ROSE -> R.style.Theme_OpenNote_Rose
+            ColorTheme.TEAL -> R.style.Theme_OpenNote_Teal
+            ColorTheme.INDIGO -> R.style.Theme_OpenNote_Indigo
+            ColorTheme.ORANGE -> R.style.Theme_OpenNote_Orange
+            ColorTheme.SLATE -> R.style.Theme_OpenNote_Slate
+            ColorTheme.MINT -> R.style.Theme_OpenNote_Mint
+            ColorTheme.PINK -> R.style.Theme_OpenNote_Pink
         }
         activity.setTheme(styleRes)
     }

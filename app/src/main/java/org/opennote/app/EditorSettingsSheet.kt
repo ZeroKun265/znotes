@@ -10,7 +10,6 @@ import com.google.android.material.chip.ChipGroup
 import org.opennote.core.AppSettings
 import org.opennote.core.NoteKind
 import org.opennote.core.NotebookDoc
-import org.opennote.core.PalmRejectionMode
 
 private enum class EditorSettingsTab { COMMON, CANVAS, WRITING, MORE }
 
@@ -25,14 +24,20 @@ interface EditorSettingsCallbacks {
     fun onToggleSmartDark(enabled: Boolean)
     fun onTogglePinToolbar(enabled: Boolean)
     fun onCustomizeToolbar()
+    fun onOpenAudio()
+    fun onToggleAllTape(revealed: Boolean)
     fun onOpenTimer()
     fun onOpenVideo()
     fun onToggleAutoAddPage(enabled: Boolean)
     fun onToggleTurnHorizontal(horizontal: Boolean)
+    fun onToggleTwoPageSpread(enabled: Boolean)
     fun onCopyCurrentPage()
     fun onExpandCurrentPage()
     fun onRotateCurrentPage()
     fun onToggleShapeRecognition(enabled: Boolean)
+    fun onToggleTwoFingerUndo(enabled: Boolean)
+    fun onToggleThreeFingerRedo(enabled: Boolean)
+    fun onToggleDoubleTapZoom(enabled: Boolean)
     fun onToggleRulerUnits(metric: Boolean)
     fun onPickPalmRejection()
     fun onToggleFingerPan(enabled: Boolean)
@@ -87,6 +92,12 @@ object EditorSettingsSheet {
                     contentCol.addView(ui.divider())
                     contentCol.addView(ui.actionRow("Change Template", "Pattern, spacing, paper & line color") { dialog.dismiss(); cb.onChangeTemplate() })
                     contentCol.addView(ui.divider())
+                    contentCol.addView(ui.actionRow("Audio Notes", "Record & play lecture audio attached to this note") { dialog.dismiss(); cb.onOpenAudio() })
+                    contentCol.addView(ui.divider())
+                    contentCol.addView(ui.switchRow("Reveal All Study Tape", "Temporarily show all covered tape strips", doc.allTapeRevealed) {
+                        cb.onToggleAllTape(it)
+                    })
+                    contentCol.addView(ui.divider())
                     contentCol.addView(ui.actionRow(if (splitActive) "Close Split Screen" else "In-App Split Screen", "View another note side-by-side") {
                         dialog.dismiss(); cb.onToggleSplitScreen()
                     })
@@ -113,7 +124,11 @@ object EditorSettingsSheet {
                             cb.onToggleAutoAddPage(it)
                         })
                         contentCol.addView(ui.divider())
-                        contentCol.addView(ui.switchRow("Horizontal Page Turning", "Lay out pages side-by-side instead of vertical", doc.turnHorizontal) {
+                        contentCol.addView(ui.switchRow("Two-Page Spread", "Display pages in side-by-side pairs like a book", doc.twoPageSpread) {
+                            cb.onToggleTwoPageSpread(it)
+                        })
+                        contentCol.addView(ui.divider())
+                        contentCol.addView(ui.switchRow("Horizontal Page Turning", "Lay out pages horizontally instead of vertical", doc.turnHorizontal) {
                             cb.onToggleTurnHorizontal(it)
                         })
                         contentCol.addView(ui.divider())
@@ -127,6 +142,18 @@ object EditorSettingsSheet {
                 EditorSettingsTab.WRITING -> {
                     contentCol.addView(ui.switchRow("Shape Recognition", "Hold pen at end of stroke to snap lines, circles & boxes", settings.shapeRecognition) {
                         cb.onToggleShapeRecognition(it)
+                    })
+                    contentCol.addView(ui.divider())
+                    contentCol.addView(ui.switchRow("2-Finger Tap to Undo", "Quickly tap with two fingers to undo", settings.twoFingerTapUndo) {
+                        cb.onToggleTwoFingerUndo(it)
+                    })
+                    contentCol.addView(ui.divider())
+                    contentCol.addView(ui.switchRow("3-Finger Tap to Redo", "Quickly tap with three fingers to redo", settings.threeFingerTapRedo) {
+                        cb.onToggleThreeFingerRedo(it)
+                    })
+                    contentCol.addView(ui.divider())
+                    contentCol.addView(ui.switchRow("Double-Tap to Zoom", "Double-tap canvas in Hand mode to zoom in/fit", settings.doubleTapZoom) {
+                        cb.onToggleDoubleTapZoom(it)
                     })
                     contentCol.addView(ui.divider())
                     contentCol.addView(ui.actionRow("Palm Rejection", SettingsDialogs.palmLabel(settings.palmRejection)) {

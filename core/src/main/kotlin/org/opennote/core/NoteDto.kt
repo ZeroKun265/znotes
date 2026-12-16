@@ -11,7 +11,10 @@ internal data class StrokeDto(
     val color: String,
     val width: Float,
     val points: List<PointDto>,
-    val layerId: String = DEFAULT_LAYER_ID
+    val layerId: String = DEFAULT_LAYER_ID,
+    val style: String = "solid",
+    val opacity: Float = 1f,
+    val revealed: Boolean = false
 )
 
 @Serializable
@@ -24,9 +27,16 @@ internal data class PageObjectDto(
     val height: Float,
     val text: String = "",
     val color: String = "#FF111827",
+    val bgColor: String = "#00000000",
     val fontSize: Float = 28f,
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val underline: Boolean = false,
+    val strikethrough: Boolean = false,
     val assetPath: String? = null,
     val stickerId: String? = null,
+    val linkUrl: String? = null,
+    val linkPageIndex: Int? = null,
     val layerId: String = DEFAULT_LAYER_ID
 )
 
@@ -76,6 +86,8 @@ internal data class ManifestDto(
     val outlines: List<OutlineEntry> = emptyList(),
     val audioClips: List<AudioClip> = emptyList(),
     val turnHorizontal: Boolean = false,
+    val twoPageSpread: Boolean = false,
+    val allTapeRevealed: Boolean = false,
     val autoAddPage: Boolean = false,
     val smartDarkInversion: Boolean = false,
     val lockPinHash: String? = null

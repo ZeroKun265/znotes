@@ -42,5 +42,6 @@ data class Note(
     val paperColor: String = "#FFFFFFFF",
     val pageCount: Int = 1,
     val cover: CoverStyle = CoverStyle.NONE,
-    val locked: Boolean = false
+    val locked: Boolean = false,
+    val favorite: Boolean = false
 )

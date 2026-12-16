@@ -121,6 +121,12 @@ class Library(
     fun setNoteLocked(id: String, locked: Boolean): Note =
         replaceNote(id) { it.copy(locked = locked) }
 
+    fun setNoteFavorite(id: String, favorite: Boolean): Note =
+        replaceNote(id) { it.copy(favorite = favorite) }
+
+    fun favoriteNotes(): List<Note> =
+        notes.filter { it.deletedAt == null && it.favorite }.sortedByDescending { it.modified }
+
     fun setNoteCover(id: String, cover: CoverStyle): Note =
         replaceNote(id) { it.copy(cover = cover) }
 

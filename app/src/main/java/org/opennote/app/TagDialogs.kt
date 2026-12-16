@@ -266,8 +266,13 @@ object TagDialogs {
 
     fun colorDot(context: Context, colorHex: String, sizeDp: Int): View {
         val c = runCatching { ColorHex.parse(colorHex) }.getOrDefault(Color.BLUE)
+        val (_, border, _) = UiUtils.contrastingTagColors(context, c)
         return View(context).apply {
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c) }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(c)
+                setStroke(UiUtils.dp(context, 1), border)
+            }
             layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, sizeDp), UiUtils.dp(context, sizeDp)).apply {
                 marginEnd = UiUtils.dp(context, 8)
             }

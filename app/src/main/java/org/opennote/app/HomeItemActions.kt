@@ -148,12 +148,18 @@ object HomeItemActions {
             return
         }
 
-        menu.menu.add(0, 1, 0, "Rename")
-        menu.menu.add(0, 4, 1, "Tags")
-        menu.menu.add(0, 2, 2, "Move to folder")
-        menu.menu.add(0, 3, 3, "Delete")
+        menu.menu.add(0, 5, 0, if (note.favorite) "Remove from Favorites" else "Add to Favorites")
+        menu.menu.add(0, 1, 1, "Rename")
+        menu.menu.add(0, 4, 2, "Tags")
+        menu.menu.add(0, 2, 3, "Move to folder")
+        menu.menu.add(0, 3, 4, "Delete")
         menu.setOnMenuItemClickListener { item ->
             when (item.itemId) {
+                5 -> {
+                    library.setNoteFavorite(note.id, !note.favorite)
+                    onChanged()
+                    Thread { store.save(library) }.start()
+                }
                 1 -> NotebookDialogs.showRenameDialog(activity, "Rename", note.title) { name ->
                     library.renameNote(note.id, name)
                     onChanged()

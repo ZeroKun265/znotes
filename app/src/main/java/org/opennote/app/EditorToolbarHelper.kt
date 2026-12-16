@@ -18,19 +18,23 @@ import org.opennote.core.DefaultPalettes
 import org.opennote.core.EditorToolSlot
 
 /**
- * Reorderable FreeNotes-style editor tool strip supporting all brush types,
- * lasso, laser, text box, image insert, stickers, ruler, active color palette,
- * custom HSV picker, and stroke thickness presets.
+ * Compact, reorderable FreeNotes-style editor tool strip supporting all brush
+ * types, Study Tape, Eraser, Lasso, Laser, Text, Sticky Note, Hyperlink, Image,
+ * Stickers, Ruler, active color palette, custom HSV picker, and stroke widths.
+ * Tapping an already-selected configurable tool opens its configuration sheet.
  */
 class EditorToolbarHelper(
     private val context: Context,
     private var settings: AppSettings,
     private val onToolChanged: (EditorTool) -> Unit,
+    private val onConfigureTool: (EditorTool) -> Unit,
     private val onColorChanged: (Int) -> Unit,
     private val onWidthChanged: (Float) -> Unit,
     private val onToggleRuler: () -> Boolean,
     private val onInsertImage: () -> Unit,
     private val onInsertSticker: () -> Unit,
+    private val onInsertStickyNote: () -> Unit,
+    private val onInsertLink: () -> Unit,
     private val onOpenPalettes: () -> Unit,
     private val onCustomizeToolbar: () -> Unit
 ) {
@@ -42,7 +46,7 @@ class EditorToolbarHelper(
     private val row = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(UiUtils.dp(context, 10), UiUtils.dp(context, 6), UiUtils.dp(context, 10), UiUtils.dp(context, 6))
+        setPadding(UiUtils.dp(context, 8), UiUtils.dp(context, 4), UiUtils.dp(context, 8), UiUtils.dp(context, 4))
     }
     private val toolButtons = mutableMapOf<EditorTool, ImageButton>()
     private var rulerButton: ImageButton? = null
@@ -63,6 +67,11 @@ class EditorToolbarHelper(
         rebuildContents()
     }
 
+    fun syncSelectedTool(tool: EditorTool) {
+        selectedTool = tool
+        refresh()
+    }
+
     private fun rebuildContents() {
         row.removeAllViews()
         toolButtons.clear()
@@ -70,16 +79,20 @@ class EditorToolbarHelper(
         widthViews.clear()
         rulerButton = null
 
-        settings.toolbarOrder.forEach { slot ->
+        val order = settings.toolbarOrder.ifEmpty { EditorToolSlot.entries }
+        order.forEach { slot ->
             when (slot) {
                 EditorToolSlot.FOUNTAIN -> addToolButton(EditorTool.FOUNTAIN, R.drawable.ic_fountain, slot.label)
                 EditorToolSlot.BALLPOINT -> addToolButton(EditorTool.BALLPOINT, R.drawable.ic_pen, slot.label)
                 EditorToolSlot.PENCIL -> addToolButton(EditorTool.PENCIL, R.drawable.ic_pencil, slot.label)
                 EditorToolSlot.HIGHLIGHTER -> addToolButton(EditorTool.HIGHLIGHTER, R.drawable.ic_highlighter, slot.label)
+                EditorToolSlot.TAPE -> addToolButton(EditorTool.TAPE, R.drawable.ic_tape, slot.label)
                 EditorToolSlot.ERASER -> addToolButton(EditorTool.ERASER, R.drawable.ic_eraser, slot.label)
                 EditorToolSlot.LASSO -> addToolButton(EditorTool.LASSO, R.drawable.ic_lasso, slot.label)
                 EditorToolSlot.LASER -> addToolButton(EditorTool.LASER, R.drawable.ic_laser, slot.label)
                 EditorToolSlot.TEXT -> addToolButton(EditorTool.TEXT, R.drawable.ic_text, slot.label)
+                EditorToolSlot.STICKY_NOTE -> addActionButton(R.drawable.ic_sticky_note, slot.label, onInsertStickyNote)
+                EditorToolSlot.LINK -> addActionButton(R.drawable.ic_link, slot.label, onInsertLink)
                 EditorToolSlot.HAND -> addToolButton(EditorTool.HAND, R.drawable.ic_pan, slot.label)
                 EditorToolSlot.IMAGE -> addActionButton(R.drawable.ic_image, slot.label, onInsertImage)
                 EditorToolSlot.STICKER -> addActionButton(R.drawable.ic_sticker, slot.label, onInsertSticker)
@@ -93,17 +106,15 @@ class EditorToolbarHelper(
         }
 
         row.addView(divider())
-
-        // Palette switcher button
         addActionButton(R.drawable.ic_palette, "Palettes", onOpenPalettes)
 
         val activePalette = (DefaultPalettes.ALL_BUILT_IN + settings.customPalettes)
             .firstOrNull { it.id == settings.activePaletteId } ?: DefaultPalettes.CLASSIC
 
-        val swatchSize = UiUtils.dp(context, 25)
+        val swatchSize = UiUtils.dp(context, 24)
         activePalette.colors.forEach { color ->
             val swatch = View(context).apply {
-                layoutParams = LinearLayout.LayoutParams(swatchSize, swatchSize).apply { marginEnd = UiUtils.dp(context, 7) }
+                layoutParams = LinearLayout.LayoutParams(swatchSize, swatchSize).apply { marginEnd = UiUtils.dp(context, 6) }
                 setOnClickListener {
                     selectedColor = color
                     if (selectedTool == EditorTool.ERASER || selectedTool == EditorTool.HAND) {
@@ -119,7 +130,7 @@ class EditorToolbarHelper(
         }
 
         row.addView(TextView(context).apply {
-            text = "+"; textSize = 15f; gravity = Gravity.CENTER
+            text = "+"; textSize = 14f; gravity = Gravity.CENTER
             setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurface, Color.BLACK))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -142,10 +153,10 @@ class EditorToolbarHelper(
 
         row.addView(divider())
 
-        listOf(2.5f to 8, 4.5f to 13, 8f to 18).forEach { (w, dotDp) ->
+        listOf(2.5f to 7, 4.5f to 12, 8f to 17).forEach { (w, dotDp) ->
             val container = LinearLayout(context).apply {
                 gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 30), UiUtils.dp(context, 30)).apply { marginEnd = UiUtils.dp(context, 4) }
+                layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 28), UiUtils.dp(context, 28)).apply { marginEnd = UiUtils.dp(context, 4) }
                 setOnClickListener { selectedWidth = w; onWidthChanged(w); refresh() }
             }
             container.addView(View(context).apply {
@@ -160,14 +171,36 @@ class EditorToolbarHelper(
         refresh()
     }
 
+    private fun isConfigurable(tool: EditorTool): Boolean = tool in setOf(
+        EditorTool.FOUNTAIN, EditorTool.BALLPOINT, EditorTool.PENCIL, EditorTool.HIGHLIGHTER,
+        EditorTool.TAPE, EditorTool.ERASER, EditorTool.LASER, EditorTool.LASSO
+    )
+
     private fun addToolButton(tool: EditorTool, iconRes: Int, desc: String) {
         val btn = ImageButton(context).apply {
             setImageDrawable(ContextCompat.getDrawable(context, iconRes))
             contentDescription = desc
-            TooltipCompat.setTooltipText(this, desc)
-            val s = UiUtils.dp(context, 36)
-            layoutParams = LinearLayout.LayoutParams(s, s).apply { marginEnd = UiUtils.dp(context, 4) }
-            setOnClickListener { selectedTool = tool; onToolChanged(tool); refresh() }
+            TooltipCompat.setTooltipText(this, "$desc (tap again for options)")
+            val s = UiUtils.dp(context, 34)
+            layoutParams = LinearLayout.LayoutParams(s, s).apply { marginEnd = UiUtils.dp(context, 3) }
+            setOnClickListener {
+                if (selectedTool == tool && isConfigurable(tool)) {
+                    onConfigureTool(tool)
+                } else {
+                    selectedTool = tool
+                    onToolChanged(tool)
+                    refresh()
+                }
+            }
+            setOnLongClickListener {
+                if (isConfigurable(tool)) {
+                    selectedTool = tool
+                    onToolChanged(tool)
+                    refresh()
+                    onConfigureTool(tool)
+                    true
+                } else false
+            }
         }
         toolButtons[tool] = btn
         row.addView(btn)
@@ -179,8 +212,9 @@ class EditorToolbarHelper(
             contentDescription = desc
             TooltipCompat.setTooltipText(this, desc)
             background = null
-            val s = UiUtils.dp(context, 36)
-            layoutParams = LinearLayout.LayoutParams(s, s).apply { marginEnd = UiUtils.dp(context, 4) }
+            imageTintList = ColorStateList.valueOf(UiUtils.themeColor(context, MaterialR.attr.colorOnSurfaceVariant, Color.DKGRAY))
+            val s = UiUtils.dp(context, 34)
+            layoutParams = LinearLayout.LayoutParams(s, s).apply { marginEnd = UiUtils.dp(context, 3) }
             setOnClickListener { onClick() }
         }
         row.addView(btn)
@@ -189,8 +223,8 @@ class EditorToolbarHelper(
 
     private fun divider() = View(context).apply {
         setBackgroundColor(UiUtils.themeColor(context, MaterialR.attr.colorOutlineVariant, Color.LTGRAY))
-        layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 1), UiUtils.dp(context, 22)).apply {
-            marginStart = UiUtils.dp(context, 4); marginEnd = UiUtils.dp(context, 8)
+        layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 1), UiUtils.dp(context, 20)).apply {
+            marginStart = UiUtils.dp(context, 4); marginEnd = UiUtils.dp(context, 6)
         }
     }
 

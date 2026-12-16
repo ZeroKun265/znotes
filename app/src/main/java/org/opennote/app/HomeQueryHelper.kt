@@ -17,12 +17,21 @@ object HomeQueryHelper {
         sortMode: SortMode,
         pinFolders: Boolean,
         inTrash: Boolean = false,
-        inUnfiled: Boolean = false
+        inUnfiled: Boolean = false,
+        inFavorites: Boolean = false
     ): List<HomeItem> {
         if (inTrash) {
             val trashedFolders = library.trashedFolders().map { HomeItem.FolderItem(it, 0) }
             val trashedNotes = library.trashedNotes().map { HomeItem.NoteItem(it) }
             return trashedFolders + trashedNotes
+        }
+        if (inFavorites) {
+            val q = searchQuery.trim()
+            val favs = library.favoriteNotes().filter { n ->
+                (q.isEmpty() || n.title.contains(q, ignoreCase = true)) &&
+                    (selectedTagIds.isEmpty() || selectedTagIds.all { tid -> tid in n.tagIds })
+            }.map { HomeItem.NoteItem(it) }
+            return sortSlice(favs, sortMode)
         }
         if (inUnfiled) {
             val q = searchQuery.trim()

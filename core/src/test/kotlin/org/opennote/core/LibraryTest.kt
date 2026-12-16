@@ -179,4 +179,18 @@ class LibraryTest {
         assertEquals(listOf(n2.id), purged)
         assertNull(lib.note(n2.id))
     }
+
+    @Test
+    fun favoriteNotesToggleAndFilter() {
+        val lib = Library()
+        val n1 = lib.createNote("Lecture 1")
+        val n2 = lib.createNote("Lecture 2")
+        assertTrue(lib.favoriteNotes().isEmpty())
+        lib.setNoteFavorite(n1.id, true)
+        assertEquals(listOf(n1.id), lib.favoriteNotes().map { it.id })
+        lib.trashNote(n1.id)
+        assertTrue(lib.favoriteNotes().isEmpty())
+        lib.setNoteFavorite(n2.id, true)
+        assertEquals(listOf(n2.id), lib.favoriteNotes().map { it.id })
+    }
 }
