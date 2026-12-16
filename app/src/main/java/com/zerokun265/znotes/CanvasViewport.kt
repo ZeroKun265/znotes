@@ -480,8 +480,16 @@ class CanvasViewport {
             // Visually clip all page strokes, objects, live drawing, and laser strictly to page bounds!
             val clipId = canvas.save()
             canvas.clipRect(0f, 0f, page.width, page.height)
-            val desiredBgPx = (page.width * zoom).roundToInt().coerceIn(360, 2800)
-            val bgBmp = p.model.pageBackgroundBitmap(p.context, displayPage, desiredBgPx, p.onRequestRedraw)
+            val bgBmp = p.model.pageBackgroundBitmap(p.context, displayPage, p.onRequestRedraw)
+            val detailTile = if (displayPage.pdfAssetPath != null && page.width * zoom > 1300f) {
+                val visPageRect = RectF(
+                    (vl - r.left).coerceIn(0f, page.width),
+                    (vt - r.top).coerceIn(0f, page.height),
+                    (vr - r.left).coerceIn(0f, page.width),
+                    (vb - r.top).coerceIn(0f, page.height)
+                )
+                p.model.pagePdfDetailTile(p.context, displayPage, visPageRect, zoom, p.onRequestRedraw)
+            } else null
             PageRenderer.drawPage(
                 canvas, displayPage, bgBmp,
                 { path -> p.model.assetBitmap(path) },
@@ -492,7 +500,8 @@ class CanvasViewport {
                 hiddenObjectId = p.editingObjectId,
                 liveEraseMask = if (p.activePageIdx == i) p.liveEraseMask else null,
                 audioReplayClipId = p.audioReplayClipId,
-                audioReplayPosMs = p.audioReplayPosMs
+                audioReplayPosMs = p.audioReplayPosMs,
+                pdfDetailTile = detailTile
             )
             if (p.activePageIdx == i) drawPreview(canvas, p)
             if (p.laserPageIdx == i && p.laserStrokes.isNotEmpty() && p.laserLife > 0.01f) {

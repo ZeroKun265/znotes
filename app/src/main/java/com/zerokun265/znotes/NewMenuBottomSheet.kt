@@ -19,7 +19,6 @@ enum class NewAction {
     NEW_WHITEBOARD,
     NEW_FOLDER,
     IMPORT_PDF,
-    IMPORT_EDITABLE_PDF,
     IMPORT_PPT,
     IMPORT_WORD,
     IMPORT_EPUB,
@@ -66,9 +65,7 @@ object NewMenuBottomSheet {
 
         container.addView(sectionLabel(context, "Import"))
         container.addView(row(context, dialog, R.drawable.ic_document, 0xFFDC2626.toInt(),
-            "Import PDF", "Fast crisp vector PDF rendering at any zoom", NewAction.IMPORT_PDF, onSelect))
-        container.addView(row(context, dialog, R.drawable.ic_document, 0xFFB91C1C.toInt(),
-            "Import Editable PDF", "Extract vector paths & text from PDF into editable objects", NewAction.IMPORT_EDITABLE_PDF, onSelect))
+            "Import PDF", "Fast crisp vector PDF rendering with outlines", NewAction.IMPORT_PDF, onSelect))
         container.addView(row(context, dialog, R.drawable.ic_document, 0xFFEA580C.toInt(),
             "Import PowerPoint", "Convert PPTX / PPT slides into pages", NewAction.IMPORT_PPT, onSelect))
         container.addView(row(context, dialog, R.drawable.ic_document, 0xFF1D4ED8.toInt(),

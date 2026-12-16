@@ -958,16 +958,39 @@ class CanvasDocumentModel {
         return bestIdx
     }
 
-    fun pageBackgroundBitmap(context: Context, page: Page, desiredWidthPx: Int, onReady: () -> Unit): Bitmap? {
+    fun pageBackgroundBitmap(context: Context, page: Page, onReady: () -> Unit): Bitmap? {
         val pdfPath = page.pdfAssetPath
         val pdfIdx = page.pdfPageIndex
         if (pdfPath != null && pdfIdx != null) {
             val bytes = doc.assets[pdfPath]
             if (bytes != null) {
-                return PdfPageRenderCache.getOrRequestPage(context, pdfPath, bytes, pdfIdx, desiredWidthPx, onReady)
+                return PdfPageRenderCache.getOrRequestBasePage(context, pdfPath, bytes, pdfIdx, onReady)
             }
         }
         return assetBitmap(page.backgroundAsset)
+    }
+
+    fun pagePdfDetailTile(
+        context: Context,
+        page: Page,
+        visiblePageRect: RectF,
+        zoom: Float,
+        onReady: () -> Unit
+    ): PdfDetailTile? {
+        val pdfPath = page.pdfAssetPath ?: return null
+        val pdfIdx = page.pdfPageIndex ?: return null
+        val bytes = doc.assets[pdfPath] ?: return null
+        return PdfPageRenderCache.getOrRequestDetailTile(
+            context = context,
+            assetPath = pdfPath,
+            pdfBytes = bytes,
+            pageIndex = pdfIdx,
+            pageW = page.width,
+            pageH = page.height,
+            visiblePageRect = visiblePageRect,
+            zoom = zoom,
+            onReady = onReady
+        )
     }
 
     fun assetBitmap(key: String?): Bitmap? {

@@ -10,6 +10,7 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.graphics.pdf.PdfDocument
 import android.text.Layout
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -39,6 +40,252 @@ import kotlin.math.roundToInt
  * slide backgrounds, and real bordered tables).
  */
 object OfficeDocumentRenderer {
+
+    data class VectorPdfResult(
+        val pdfBytes: ByteArray,
+        val pagesMeta: List<VectorPageMeta>
+    )
+
+    data class VectorPageMeta(
+        val width: Float,
+        val height: Float,
+        val extractedText: String,
+        val headingTitle: String?
+    )
+
+    // ==================== DOCX PRINT VECTOR PDF RENDERER ====================
+
+    /**
+     * Renders a [RichDocxDocument] directly into a resolution-independent vector
+     * PDF (`PdfDocument`) so text, headings, tables, and graphics stay razor-sharp
+     * at any zoom level via [PdfPageRenderCache].
+     */
+    fun renderDocxToVectorPdf(doc: RichDocxDocument): VectorPdfResult {
+        val targetW = doc.pageWidthPt.roundToInt().coerceIn(360, 1200)
+        val ptToPx = 1f
+        val targetH = doc.pageHeightPt.roundToInt().coerceIn(480, 1800)
+        val marL = doc.marginLeftPt
+        val marR = doc.marginRightPt
+        val marT = doc.marginTopPt
+        val marB = doc.marginBottomPt
+        val contentW = (targetW - marL - marR).coerceAtLeast(180f)
+
+        val pdf = PdfDocument()
+        val meta = mutableListOf<VectorPageMeta>()
+        var pageNum = 1
+        var pdfPage = pdf.startPage(PdfDocument.PageInfo.Builder(targetW, targetH, pageNum).create())
+        var canvas = pdfPage.canvas.apply { drawColor(Color.WHITE) }
+        var curY = marT
+        val pageText = StringBuilder()
+        var pageHeading: String? = null
+        var hasDrawnOnPage = false
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+        fun finishCurrentPage(startNext: Boolean) {
+            pdf.finishPage(pdfPage)
+            meta.add(
+                VectorPageMeta(
+                    width = 1000f,
+                    height = 1000f * targetH / targetW.toFloat(),
+                    extractedText = pageText.toString().trim(),
+                    headingTitle = pageHeading
+                )
+            )
+            pageText.clear()
+            pageHeading = null
+            hasDrawnOnPage = false
+            if (startNext) {
+                pageNum++
+                pdfPage = pdf.startPage(PdfDocument.PageInfo.Builder(targetW, targetH, pageNum).create())
+                canvas = pdfPage.canvas.apply { drawColor(Color.WHITE) }
+                curY = marT
+            }
+        }
+
+        fun ensureSpace(neededH: Float) {
+            if (hasDrawnOnPage && curY + neededH > targetH - marB) {
+                finishCurrentPage(startNext = true)
+            }
+        }
+
+        fun drawParagraph(p: DocxBlock.Paragraph) {
+            if (p.pageBreakBefore && hasDrawnOnPage) finishCurrentPage(startNext = true)
+            curY += p.spaceBeforePt * ptToPx
+
+            val images = p.runs.filter { it.imagePath != null }
+            val textRuns = p.runs.filter { it.imagePath == null }
+
+            if (textRuns.isNotEmpty() || p.listMarker != null) {
+                val indent = p.indentLeftPt * ptToPx
+                val availW = (contentW - indent).toInt().coerceAtLeast(100)
+                val ssb = buildDocxSpannable(p, ptToPx)
+                val plain = ssb.toString()
+                if (plain.isNotBlank()) {
+                    if (p.isHeading && pageHeading == null) pageHeading = plain.trim()
+                    pageText.append(plain).append('\n')
+                    val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                        textSize = 11f
+                        color = Color.parseColor("#FF1F2937")
+                    }
+                    val layout = StaticLayout.Builder.obtain(ssb, 0, ssb.length, tp, availW)
+                        .setAlignment(toLayoutAlign(p.align))
+                        .setLineSpacing(1.5f, 1.18f)
+                        .build()
+
+                    ensureSpace(layout.height.toFloat())
+                    p.shadingColor?.let { shade ->
+                        paint.style = Paint.Style.FILL
+                        paint.color = shade
+                        canvas.drawRect(marL + indent - 3f, curY - 2f, targetW - marR + 3f, curY + layout.height + 2f, paint)
+                    }
+                    canvas.save()
+                    canvas.translate(marL + indent, curY)
+                    layout.draw(canvas)
+                    canvas.restore()
+                    curY += layout.height.toFloat()
+                    hasDrawnOnPage = true
+                }
+            }
+
+            for (imgRun in images) {
+                val raw = doc.media[imgRun.imagePath] ?: continue
+                val decoded = BitmapFactory.decodeByteArray(raw, 0, raw.size) ?: continue
+                val desiredW = imgRun.imageWidthPt.coerceAtLeast(24f)
+                val desiredH = imgRun.imageHeightPt.coerceAtLeast(18f)
+                val scaleDown = minOf(1f, contentW / desiredW, (targetH - marT - marB - 12f) / desiredH)
+                val drawW = desiredW * scaleDown
+                val drawH = desiredH * scaleDown
+                ensureSpace(drawH + 6f)
+                val drawX = when (p.align) {
+                    OfficeAlign.CENTER -> marL + (contentW - drawW) * 0.5f
+                    OfficeAlign.RIGHT -> targetW - marR - drawW
+                    else -> marL + p.indentLeftPt
+                }
+                canvas.drawBitmap(decoded, null, RectF(drawX, curY, drawX + drawW, curY + drawH), bmpPaint)
+                decoded.recycle()
+                curY += drawH + 6f
+                hasDrawnOnPage = true
+            }
+
+            p.bottomBorderColor?.let { bColor ->
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 1f
+                paint.color = bColor
+                canvas.drawLine(marL, curY + 2f, targetW - marR, curY + 2f, paint)
+                curY += 5f
+                hasDrawnOnPage = true
+            }
+
+            curY += p.spaceAfterPt
+            if (p.pageBreakAfter && hasDrawnOnPage) finishCurrentPage(startNext = true)
+        }
+
+        fun drawTable(tbl: DocxBlock.Table) {
+            val colWidths = tbl.colFractions.map { it * contentW }
+            val cellPad = 4f
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeWidth = 0.8f; color = Color.parseColor("#FF94A3B8")
+            }
+            val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
+            for (row in tbl.rows) {
+                val cellLayouts = mutableListOf<Triple<RectF, Int?, List<StaticLayout>>>()
+                var colCursor = 0
+                var maxRowH = 16f
+                var xPos = marL
+                for (cell in row.cells) {
+                    val span = cell.gridSpan.coerceAtLeast(1)
+                    var cw = 0f
+                    for (k in 0 until span) {
+                        cw += colWidths.getOrElse(colCursor + k) { contentW / colWidths.size.coerceAtLeast(1) }
+                    }
+                    colCursor += span
+                    val innerW = (cw - cellPad * 2).toInt().coerceAtLeast(24)
+                    val layouts = mutableListOf<StaticLayout>()
+                    var hSum = cellPad * 2
+                    for (cp in cell.paragraphs) {
+                        val ssb = buildDocxSpannable(cp, 0.92f)
+                        if (ssb.isNotBlank()) {
+                            pageText.append(ssb).append(' ')
+                            val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                                textSize = 10f; color = Color.parseColor("#FF1F2937")
+                            }
+                            val ly = StaticLayout.Builder.obtain(ssb, 0, ssb.length, tp, innerW)
+                                .setAlignment(toLayoutAlign(cp.align))
+                                .setLineSpacing(1f, 1.12f)
+                                .build()
+                            layouts.add(ly)
+                            hSum += ly.height + 2f
+                        }
+                    }
+                    maxRowH = maxOf(maxRowH, hSum)
+                    cellLayouts.add(Triple(RectF(xPos, 0f, xPos + cw, 0f), cell.shadingColor, layouts))
+                    xPos += cw
+                }
+                pageText.append('\n')
+                ensureSpace(maxRowH)
+                for ((rect, shade, layouts) in cellLayouts) {
+                    val r = RectF(rect.left, curY, rect.right, curY + maxRowH)
+                    if (shade != null) { fillPaint.color = shade; canvas.drawRect(r, fillPaint) }
+                    canvas.drawRect(r, borderPaint)
+                    var cy = curY + cellPad
+                    for (ly in layouts) {
+                        canvas.save(); canvas.translate(rect.left + cellPad, cy); ly.draw(canvas); canvas.restore()
+                        cy += ly.height + 2f
+                    }
+                }
+                curY += maxRowH
+                hasDrawnOnPage = true
+            }
+            curY += 6f
+        }
+
+        val pdfBytes = try {
+            for (block in doc.blocks) {
+                when (block) {
+                    is DocxBlock.Paragraph -> drawParagraph(block)
+                    is DocxBlock.Table -> drawTable(block)
+                }
+            }
+            finishCurrentPage(startNext = false)
+            ByteArrayOutputStream().also { pdf.writeTo(it) }.toByteArray()
+        } finally {
+            pdf.close()
+        }
+        return VectorPdfResult(pdfBytes, meta)
+    }
+
+    /**
+     * Renders a [RichPptxDocument] directly into a resolution-independent vector
+     * PDF (`PdfDocument`) so every slide's text, shapes, and tables stay razor-sharp
+     * at any zoom level (no blurry PNG scaling!).
+     */
+    fun renderPptxToVectorPdf(doc: RichPptxDocument): VectorPdfResult {
+        val w = doc.slideWidthPt.roundToInt().coerceIn(480, 1600)
+        val h = doc.slideHeightPt.roundToInt().coerceIn(300, 1200)
+        val pdf = PdfDocument()
+        val meta = mutableListOf<VectorPageMeta>()
+        val pdfBytes = try {
+            doc.slides.forEachIndexed { idx, slide ->
+                val pdfPage = pdf.startPage(PdfDocument.PageInfo.Builder(w, h, idx + 1).create())
+                val extracted = drawSlideOnCanvas(pdfPage.canvas, slide, doc.media, w, h, ptToPx = 1f)
+                pdf.finishPage(pdfPage)
+                meta.add(
+                    VectorPageMeta(
+                        width = 1600f,
+                        height = 1600f * h / w.toFloat(),
+                        extractedText = extracted,
+                        headingTitle = slide.title
+                    )
+                )
+            }
+            ByteArrayOutputStream().also { pdf.writeTo(it) }.toByteArray()
+        } finally {
+            pdf.close()
+        }
+        return VectorPdfResult(pdfBytes, meta)
+    }
 
     data class RenderedPage(
         val pngBytes: ByteArray,
@@ -310,7 +557,27 @@ object OfficeDocumentRenderer {
         ptToPx: Float
     ): RenderedPage {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
+        val extracted = drawSlideOnCanvas(Canvas(bmp), slide, media, w, h, ptToPx)
+        val out = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.PNG, 90, out)
+        bmp.recycle()
+        return RenderedPage(
+            pngBytes = out.toByteArray(),
+            width = w.toFloat(),
+            height = h.toFloat(),
+            extractedText = extracted,
+            headingTitle = slide.title
+        )
+    }
+
+    private fun drawSlideOnCanvas(
+        canvas: Canvas,
+        slide: PptxSlide,
+        media: Map<String, ByteArray>,
+        w: Int,
+        h: Int,
+        ptToPx: Float
+    ): String {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         val extracted = StringBuilder()
@@ -408,16 +675,7 @@ object OfficeDocumentRenderer {
             }
         }
 
-        val out = ByteArrayOutputStream()
-        bmp.compress(Bitmap.CompressFormat.PNG, 90, out)
-        bmp.recycle()
-        return RenderedPage(
-            pngBytes = out.toByteArray(),
-            width = w.toFloat(),
-            height = h.toFloat(),
-            extractedText = extracted.toString().trim(),
-            headingTitle = slide.title
-        )
+        return extracted.toString().trim()
     }
 
     private fun drawPptxTextInRect(

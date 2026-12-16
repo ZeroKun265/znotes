@@ -37,7 +37,7 @@ app/src/main/java/com/zerokun265/znotes/PageManagerSheet.kt: 4-tab page browser 
 app/src/main/java/com/zerokun265/znotes/PageRenderer.kt: procedural graphite pencil, stroke styles, tape, glowing laser bloom, sticky notes, links, rich text
 app/src/main/java/com/zerokun265/znotes/PaletteDialog.kt: built-in and custom ink color palette manager
 app/src/main/java/com/zerokun265/znotes/PaperPreviewView.kt: live miniature paper preview for dialogs and library cards
-app/src/main/java/com/zerokun265/znotes/PdfPageRenderCache.kt: thread-safe zoom-aware LRU PdfRenderer bitmap cache for crisp vector PDF pages
+app/src/main/java/com/zerokun265/znotes/PdfPageRenderCache.kt: zero-flicker ARGB_8888 base + 1:1 viewport detail tile + disk-cached PDF thumbnail renderer
 app/src/main/java/com/zerokun265/znotes/SettingsActivity.kt: settings screen for display/12 themes/8 icons, cloud/backup, stylus/gestures, language, about
 app/src/main/java/com/zerokun265/znotes/SettingsDialogs.kt: enum/icon visual picker and cloud placeholder dialogs for SettingsActivity
 app/src/main/java/com/zerokun265/znotes/SettingsStore.kt: synchronized load/save for settings.json via temp+rename
@@ -69,7 +69,7 @@ core/src/main/kotlin/com/zerokun265/znotes/core/NoteMerger.kt: combines multiple
 core/src/main/kotlin/com/zerokun265/znotes/core/OfficeDocumentParser.kt: pure-Kotlin rich DOCX & PPTX XML parser (styles, theme colors, images, shapes, tables)
 core/src/main/kotlin/com/zerokun265/znotes/core/PageEditor.kt: per-page undo/redo; one erase drag is one step
 core/src/main/kotlin/com/zerokun265/znotes/core/PageModels.kt: Stroke, PageLayer, PageObject (text/image/sticker/sticky/link/shape), OutlineEntry, AudioClip, Page, NotebookDoc
-core/src/main/kotlin/com/zerokun265/znotes/core/PdfVectorExtractor.kt: pure-Kotlin FlateDecode PDF vector path and text block extractor for editable PDF import
+core/src/main/kotlin/com/zerokun265/znotes/core/PdfOutlineExtractor.kt: pure-Kotlin PDF Table-of-Contents / Outline extractor (supports classic & FlateDecode ObjStm PDFs)
 core/src/main/kotlin/com/zerokun265/znotes/core/Settings.kt: AppSettings, 12 color themes, 8 app icons, palettes, toolbar slots, gestures, eraser/laser config
 core/src/main/kotlin/com/zerokun265/znotes/core/SettingsCodec.kt: read/write settings.json, reject newer version
 core/src/main/kotlin/com/zerokun265/znotes/core/ShapeRecognizer.kt: snaps lines, triangles, squares, rectangles, pentagons, hexagons, 5-point stars, circles, ellipses
@@ -77,6 +77,7 @@ core/src/main/kotlin/com/zerokun265/znotes/core/SmartDarkColors.kt: HSL Smart Da
 core/src/main/kotlin/com/zerokun265/znotes/core/StrokeSmoother.kt: Chaikin stroke stabilization and precision partial-stroke eraser splitting
 core/src/main/kotlin/com/zerokun265/znotes/core/SvgExporter.kt: pure-Kotlin SVG exporter with unified <g id="background"> layer, pattern defs, and <mask> eraser cutouts
 core/src/main/kotlin/com/zerokun265/znotes/core/SvgImporter.kt: pure-Kotlin SVG importer supporting vector strokes, <mask> eraser cutouts, text, and embedded images
+core/src/main/kotlin/com/zerokun265/znotes/core/TapeContourTracer.kt: O(W*H) Marching Squares + RDP contour extractor for clean Study Tape outer & erased perimeters
 core/src/main/kotlin/com/zerokun265/znotes/core/ToolPresetSwitcher.kt: per-slot latest-used tool history and stylus gesture switch resolver
 core/src/test/kotlin/com/zerokun265/znotes/core/DocumentExtractorTest.kt: unit tests for PPTX, DOCX, and EPUB extraction
 core/src/test/kotlin/com/zerokun265/znotes/core/EraserTest.kt: distance-to-segment erasing

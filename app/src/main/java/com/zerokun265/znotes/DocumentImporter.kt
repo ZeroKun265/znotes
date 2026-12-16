@@ -19,14 +19,14 @@ import com.zerokun265.znotes.core.NotebookDoc
 import com.zerokun265.znotes.core.OfficeDocumentParser
 import com.zerokun265.znotes.core.OutlineEntry
 import com.zerokun265.znotes.core.Page
-import com.zerokun265.znotes.core.PdfVectorExtractor
+import com.zerokun265.znotes.core.PdfOutlineExtractor
 import com.zerokun265.znotes.core.SvgImporter
 import com.zerokun265.znotes.core.TemplateSpec
 import java.io.ByteArrayInputStream
 import java.io.File
 import kotlin.math.roundToInt
 
-enum class ImportType { PDF, EDITABLE_PDF, PPT, WORD, EPUB, IMAGE, SVG, FREENOTES }
+enum class ImportType { PDF, PPT, WORD, EPUB, IMAGE, SVG, FREENOTES }
 
 data class ImportedNote(val title: String, val doc: NotebookDoc)
 
@@ -42,8 +42,7 @@ object DocumentImporter {
         val fallbackTitle = rawName.substringBeforeLast('.').ifBlank { type.name }
 
         return when (type) {
-            ImportType.PDF -> importPdf(context, cr, uri, fallbackTitle, editable = false)
-            ImportType.EDITABLE_PDF -> importPdf(context, cr, uri, fallbackTitle, editable = true)
+            ImportType.PDF -> importPdf(context, cr, uri, fallbackTitle)
             ImportType.IMAGE -> importImage(cr, uri, fallbackTitle)
             ImportType.PPT -> importPpt(cr, uri, fallbackTitle)
             ImportType.WORD -> importWord(cr, uri, fallbackTitle)
@@ -55,21 +54,24 @@ object DocumentImporter {
 
     /**
      * Instant vector-backed PDF import: embeds the original PDF binary once under
-     * `assets/source.pdf` and reads only page dimensions (< 0.3s for 70+ pages!)
-     * so pages render dynamically at crisp vector DPI for any zoom level.
-     * When [editable] is true, also extracts editable strokes and text blocks.
+     * `assets/source.pdf`, extracts native PDF outlines/table-of-contents, and
+     * reads only page dimensions (< 0.3s for 70+ pages) so pages render cleanly
+     * at native screen DPI at any zoom level via [PdfPageRenderCache].
      */
-    private fun importPdf(context: Context, cr: ContentResolver, uri: Uri, title: String, editable: Boolean): ImportedNote {
+    private fun importPdf(context: Context, cr: ContentResolver, uri: Uri, title: String): ImportedNote {
         val pdfBytes = cr.openInputStream(uri)?.use { it.readBytes() }
             ?: throw IllegalStateException("Cannot read PDF file")
-        val (pages, assets) = buildVectorPdfPages(context, pdfBytes, editable)
-        return ImportedNote(title, NotebookDoc(kind = NoteKind.NOTEBOOK, defaultTemplate = TemplateSpec(), pages = pages, assets = assets))
+        val (pages, assets) = buildVectorPdfPages(context, pdfBytes)
+        val outlines = PdfOutlineExtractor.extractOutlines(pdfBytes).filter { it.pageIndex in pages.indices }
+        return ImportedNote(
+            title,
+            NotebookDoc(kind = NoteKind.NOTEBOOK, defaultTemplate = TemplateSpec(), pages = pages, outlines = outlines, assets = assets)
+        )
     }
 
     private fun buildVectorPdfPages(
         context: Context,
-        pdfBytes: ByteArray,
-        editable: Boolean
+        pdfBytes: ByteArray
     ): Pair<MutableList<Page>, LinkedHashMap<String, ByteArray>> {
         val tmp = File.createTempFile("pdf_meta_", ".pdf", context.cacheDir)
         val dims = mutableListOf<Pair<Float, Float>>()
@@ -90,27 +92,20 @@ object DocumentImporter {
         }
 
         val assetPath = "assets/source.pdf"
-        val extracted = if (editable) PdfVectorExtractor.extractPages(pdfBytes, dims) else null
         val pages = mutableListOf<Page>()
         dims.forEachIndexed { i, (pw, ph) ->
             val pageH = Page.WIDTH * ph / pw
-            val ext = extracted?.getOrNull(i)
-            val hasEditableContent = ext != null && (ext.strokes.isNotEmpty() || ext.objects.isNotEmpty())
             pages.add(
                 Page(
                     width = Page.WIDTH,
                     height = pageH,
-                    pdfAssetPath = if (editable && hasEditableContent) null else assetPath,
-                    pdfPageIndex = if (editable && hasEditableContent) null else i,
-                    strokes = ext?.strokes ?: emptyList(),
-                    objects = ext?.objects ?: emptyList()
+                    pdfAssetPath = assetPath,
+                    pdfPageIndex = i
                 )
             )
         }
         val assets = LinkedHashMap<String, ByteArray>()
-        if (pages.any { it.pdfAssetPath == assetPath }) {
-            assets[assetPath] = pdfBytes
-        }
+        assets[assetPath] = pdfBytes
         return pages to assets
     }
 
@@ -128,7 +123,8 @@ object DocumentImporter {
         res.doc?.let { return ImportedNote(title, it) }
         val pdfBytes = res.embeddedPdfBytes
             ?: throw IllegalArgumentException("No supported pages found in FreeNotes file")
-        val (pages, assets) = buildVectorPdfPages(context, pdfBytes, editable = false)
+        val (pages, assets) = buildVectorPdfPages(context, pdfBytes)
+        val outlines = PdfOutlineExtractor.extractOutlines(pdfBytes).filter { it.pageIndex in pages.indices }
         res.overlayPages.forEachIndexed { idx, overlay ->
             if (idx < pages.size) {
                 val base = pages[idx]
@@ -145,7 +141,7 @@ object DocumentImporter {
         }
         return ImportedNote(
             title,
-            NotebookDoc(kind = NoteKind.NOTEBOOK, defaultTemplate = TemplateSpec(), pages = pages, assets = assets)
+            NotebookDoc(kind = NoteKind.NOTEBOOK, defaultTemplate = TemplateSpec(), pages = pages, outlines = outlines, assets = assets)
         )
     }
 
@@ -189,18 +185,27 @@ object DocumentImporter {
         if (isZip(bytes)) {
             val rich = runCatching { OfficeDocumentParser.parsePptx(ByteArrayInputStream(bytes)) }.getOrNull()
             if (rich != null && rich.slides.isNotEmpty()) {
-                val rendered = OfficeDocumentRenderer.renderPptxSlides(rich)
+                val vec = OfficeDocumentRenderer.renderPptxToVectorPdf(rich)
                 val title = rich.title?.takeIf { it.isNotBlank() } ?: fallbackTitle
+                val assetPath = "assets/source.pdf"
                 val pages = mutableListOf<Page>()
-                val assets = LinkedHashMap<String, ByteArray>()
                 val outlines = mutableListOf<OutlineEntry>()
-                rendered.forEachIndexed { idx, rp ->
-                    val assetPath = "assets/slide_${idx + 1}.png"
-                    assets[assetPath] = rp.pngBytes
-                    pages.add(Page(width = rp.width, height = rp.height, backgroundAsset = assetPath, extractedText = rp.extractedText))
-                    rp.headingTitle?.takeIf { it.isNotBlank() }?.let { outlines.add(OutlineEntry(it, idx, 0)) }
+                vec.pagesMeta.forEachIndexed { idx, pm ->
+                    pages.add(
+                        Page(
+                            width = pm.width,
+                            height = pm.height,
+                            pdfAssetPath = assetPath,
+                            pdfPageIndex = idx,
+                            extractedText = pm.extractedText
+                        )
+                    )
+                    pm.headingTitle?.takeIf { it.isNotBlank() }?.let { outlines.add(OutlineEntry(it, idx, 0)) }
                 }
-                return ImportedNote(title, NotebookDoc(kind = NoteKind.NOTEBOOK, pages = pages, outlines = outlines, assets = assets))
+                return ImportedNote(
+                    title,
+                    NotebookDoc(kind = NoteKind.NOTEBOOK, pages = pages, outlines = outlines, assets = mapOf(assetPath to vec.pdfBytes))
+                )
             }
         }
         val extracted = if (isZip(bytes)) {
@@ -229,18 +234,27 @@ object DocumentImporter {
         if (isZip(bytes)) {
             val rich = runCatching { OfficeDocumentParser.parseDocx(ByteArrayInputStream(bytes)) }.getOrNull()
             if (rich != null && rich.blocks.isNotEmpty()) {
-                val rendered = OfficeDocumentRenderer.renderDocxPages(rich)
+                val vec = OfficeDocumentRenderer.renderDocxToVectorPdf(rich)
                 val title = rich.title?.takeIf { it.isNotBlank() } ?: fallbackTitle
+                val assetPath = "assets/source.pdf"
                 val pages = mutableListOf<Page>()
-                val assets = LinkedHashMap<String, ByteArray>()
                 val outlines = mutableListOf<OutlineEntry>()
-                rendered.forEachIndexed { idx, rp ->
-                    val assetPath = "assets/doc_${idx + 1}.png"
-                    assets[assetPath] = rp.pngBytes
-                    pages.add(Page(width = rp.width, height = rp.height, backgroundAsset = assetPath, extractedText = rp.extractedText))
-                    rp.headingTitle?.takeIf { it.isNotBlank() }?.let { outlines.add(OutlineEntry(it, idx, 0)) }
+                vec.pagesMeta.forEachIndexed { idx, pm ->
+                    pages.add(
+                        Page(
+                            width = pm.width,
+                            height = pm.height,
+                            pdfAssetPath = assetPath,
+                            pdfPageIndex = idx,
+                            extractedText = pm.extractedText
+                        )
+                    )
+                    pm.headingTitle?.takeIf { it.isNotBlank() }?.let { outlines.add(OutlineEntry(it, idx, 0)) }
                 }
-                return ImportedNote(title, NotebookDoc(kind = NoteKind.NOTEBOOK, pages = pages, outlines = outlines, assets = assets))
+                return ImportedNote(
+                    title,
+                    NotebookDoc(kind = NoteKind.NOTEBOOK, pages = pages, outlines = outlines, assets = mapOf(assetPath to vec.pdfBytes))
+                )
             }
         }
         val extracted = if (isZip(bytes)) {

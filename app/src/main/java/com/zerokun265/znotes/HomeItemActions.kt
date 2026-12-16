@@ -33,7 +33,6 @@ object HomeItemActions {
                 NewAction.NEW_WHITEBOARD -> onNewNotebook(NoteKind.WHITEBOARD)
                 NewAction.NEW_FOLDER -> onNewFolder()
                 NewAction.IMPORT_PDF -> onImport(ImportType.PDF, arrayOf("application/pdf"))
-                NewAction.IMPORT_EDITABLE_PDF -> onImport(ImportType.EDITABLE_PDF, arrayOf("application/pdf"))
                 NewAction.IMPORT_IMAGE -> onImport(ImportType.IMAGE, arrayOf("image/*"))
                 NewAction.IMPORT_PPT -> onImport(
                     ImportType.PPT,
