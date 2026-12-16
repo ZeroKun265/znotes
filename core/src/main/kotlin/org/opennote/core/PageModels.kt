@@ -16,7 +16,8 @@ data class Stroke(
     val revealed: Boolean = false,
     val roundCap: Boolean = true,
     val feather: Float = 0.5f,
-    val tapePattern: TapePattern = TapePattern.STRIPED
+    val tapePattern: TapePattern = TapePattern.STRIPED,
+    val eraserTarget: EraserTarget = EraserTarget.ALL
 )
 
 @Serializable

@@ -50,6 +50,14 @@ object HomeItemActions {
                     ImportType.EPUB,
                     arrayOf("application/epub+zip", "application/octet-stream", "*/*")
                 )
+                NewAction.IMPORT_SVG -> onImport(
+                    ImportType.SVG,
+                    arrayOf("image/svg+xml", "text/xml", "*/*")
+                )
+                NewAction.IMPORT_FREENOTES -> onImport(
+                    ImportType.FREENOTES,
+                    arrayOf("application/zip", "application/octet-stream", "image/svg+xml", "application/pdf", "*/*")
+                )
             }
         }
     }
@@ -217,7 +225,7 @@ object HomeItemActions {
                     val note = library.createNote(
                         title = imported.title,
                         folderId = folderId,
-                        kind = NoteKind.NOTEBOOK,
+                        kind = imported.doc.kind,
                         pageCount = imported.doc.pages.size
                     )
                     Thread {

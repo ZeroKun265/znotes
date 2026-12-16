@@ -32,6 +32,10 @@ enum class HighlighterBlendMode(val label: String) {
     SCREEN("Screen")
 }
 
+/** Which stroke categories a precision [Tool.ERASER] mask cuts out. */
+@Serializable
+enum class EraserTarget { ALL, HIGHLIGHTER, TAPE }
+
 /** Page background pattern templates. */
 @Serializable
 enum class PageTemplate { PLAIN, DOTS, GRID, RULE, CORNELL_RULE, CORNELL_GRID, STAFF, WEEKLY }

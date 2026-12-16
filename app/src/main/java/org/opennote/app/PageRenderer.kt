@@ -17,6 +17,7 @@ import android.text.TextPaint
 import android.util.LruCache
 import org.opennote.core.ColorHex
 import org.opennote.core.CoverStyle
+import org.opennote.core.EraserTarget
 import org.opennote.core.HighlighterBlendMode
 import org.opennote.core.Page
 import org.opennote.core.PageItemKind
@@ -48,6 +49,15 @@ object PageRenderer {
     private val tapeShaderCache = object : LruCache<Long, BitmapShader>(48) {}
     private val multiplyXfermode = PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)
     private val screenXfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+    private val dstOutXfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
+    private val layerBlendPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val maskCutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        color = Color.BLACK
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
+    }
     private val stampPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
     fun drawPage(
@@ -62,7 +72,8 @@ object PageRenderer {
         smartDarkInversion: Boolean = false,
         allTapeRevealed: Boolean = false,
         highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL,
-        hiddenObjectId: String? = null
+        hiddenObjectId: String? = null,
+        liveEraseMask: Stroke? = null
     ) {
         val visibleLayers = page.layers.filter { it.visible }.map { it.id }.toSet()
 
@@ -90,15 +101,118 @@ object PageRenderer {
             }
         }
 
-        page.strokes.forEach { stroke ->
-            if (stroke.layerId in visibleLayers) {
-                drawStroke(
-                    canvas, stroke, strokePaint, smartDarkInversion,
-                    allTapeRevealed = allTapeRevealed,
-                    highlighterBlendMode = highlighterBlendMode
-                )
+        // Draw strokes per visible layer with non-destructive DST_OUT eraser masks!
+        page.layers.filter { it.visible }.forEach { layer ->
+            val layerStrokes = page.strokes.filter { it.layerId == layer.id }
+            val liveMask = liveEraseMask?.takeIf { it.layerId == layer.id }
+            drawLayerStrokes(
+                canvas = canvas,
+                strokes = layerStrokes,
+                liveMask = liveMask,
+                strokePaint = strokePaint,
+                smartDarkInversion = smartDarkInversion,
+                allTapeRevealed = allTapeRevealed,
+                highlighterBlendMode = highlighterBlendMode
+            )
+        }
+    }
+
+    /**
+     * Renders a layer's strokes cleanly, applying any subsequent [Tool.ERASER]
+     * mask strokes via tight per-stroke `saveLayer` + `DST_OUT` cutouts so
+     * translucent highlighters never double-darken and paper/dots stay intact.
+     */
+    fun drawLayerStrokes(
+        canvas: Canvas,
+        strokes: List<Stroke>,
+        liveMask: Stroke?,
+        strokePaint: Paint,
+        smartDarkInversion: Boolean,
+        allTapeRevealed: Boolean,
+        highlighterBlendMode: HighlighterBlendMode
+    ) {
+        val all = if (liveMask != null) strokes + liveMask else strokes
+        if (all.isEmpty()) return
+
+        val hasAnyMask = all.any { it.tool == Tool.ERASER }
+        if (!hasAnyMask) {
+            all.forEach { s ->
+                drawStroke(canvas, s, strokePaint, smartDarkInversion, allTapeRevealed, highlighterBlendMode)
+            }
+            return
+        }
+
+        for (i in all.indices) {
+            val s = all[i]
+            if (s.tool == Tool.ERASER) continue
+
+            // Find all subsequent precision eraser masks that apply to stroke `s`
+            val masks = mutableListOf<Stroke>()
+            for (j in (i + 1) until all.size) {
+                val m = all[j]
+                if (m.tool != Tool.ERASER) continue
+                val applies = when (m.eraserTarget) {
+                    EraserTarget.ALL -> true
+                    EraserTarget.HIGHLIGHTER -> s.tool == Tool.HIGHLIGHTER
+                    EraserTarget.TAPE -> s.tool == Tool.TAPE
+                }
+                if (applies) masks.add(m)
+            }
+
+            if (masks.isEmpty()) {
+                drawStroke(canvas, s, strokePaint, smartDarkInversion, allTapeRevealed, highlighterBlendMode)
+            } else {
+                val bounds = strokeBounds(s)
+                if (bounds != null) {
+                    // Only apply masks whose bounding boxes overlap this stroke
+                    val intersecting = masks.filter { m ->
+                        val mb = strokeBounds(m)
+                        mb != null && RectF.intersects(bounds, mb)
+                    }
+                    if (intersecting.isEmpty()) {
+                        drawStroke(canvas, s, strokePaint, smartDarkInversion, allTapeRevealed, highlighterBlendMode)
+                    } else {
+                        val savePaint = if (s.tool == Tool.HIGHLIGHTER && highlighterBlendMode != HighlighterBlendMode.NORMAL) {
+                            layerBlendPaint.apply {
+                                xfermode = if (highlighterBlendMode == HighlighterBlendMode.MULTIPLY) multiplyXfermode else screenXfermode
+                            }
+                        } else null
+                        val saveId = canvas.saveLayer(bounds, savePaint)
+                        // Inside the offscreen layer, draw with normal SRC_OVER, then punch out DST_OUT masks
+                        drawStroke(canvas, s, strokePaint, smartDarkInversion, allTapeRevealed, HighlighterBlendMode.NORMAL)
+                        for (m in intersecting) {
+                            drawEraserMaskCutout(canvas, m)
+                        }
+                        canvas.restoreToCount(saveId)
+                    }
+                }
             }
         }
+    }
+
+    private fun drawEraserMaskCutout(canvas: Canvas, mask: Stroke) {
+        if (mask.points.isEmpty()) return
+        maskCutPaint.strokeWidth = mask.width.coerceAtLeast(4f)
+        maskCutPaint.xfermode = dstOutXfermode
+        if (mask.points.size == 1) {
+            canvas.drawPoint(mask.points[0].x, mask.points[0].y, maskCutPaint)
+        } else {
+            canvas.drawPath(buildSmoothPath(mask.points), maskCutPaint)
+        }
+    }
+
+    private fun strokeBounds(s: Stroke): RectF? {
+        if (s.points.isEmpty()) return null
+        var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE
+        var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+        for (p in s.points) {
+            if (p.x < minX) minX = p.x
+            if (p.y < minY) minY = p.y
+            if (p.x > maxX) maxX = p.x
+            if (p.y > maxY) maxY = p.y
+        }
+        val pad = s.width * 1.4f + 16f
+        return RectF(minX - pad, minY - pad, maxX + pad, maxY + pad)
     }
 
     private fun drawCoverBackdrop(canvas: Canvas, page: Page, paint: Paint) {

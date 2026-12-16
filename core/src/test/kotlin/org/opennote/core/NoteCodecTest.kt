@@ -155,10 +155,11 @@ class NoteCodecTest {
         )
         val wavy = Stroke(listOf(Point(0f, 0f), Point(50f, 50f)), 0xFF2563EB.toInt(), 5f, Tool.PENCIL, style = StrokeStyle.WAVY, opacity = 0.65f, feather = 0.8f)
         val tape = Stroke(listOf(Point(10f, 10f), Point(200f, 10f)), 0xFFF59E0B.toInt(), 40f, Tool.TAPE, revealed = true, roundCap = false, tapePattern = TapePattern.CHECKER)
+        val eraserMask = Stroke(listOf(Point(20f, 20f), Point(80f, 20f)), 0, 22f, Tool.ERASER, eraserTarget = EraserTarget.HIGHLIGHTER)
         val cover = Page.coverPage(TemplateSpec(), CoverStyle.SAGE).add(wavy)
         val doc = NotebookDoc(
             cover = CoverStyle.SAGE,
-            pages = listOf(cover, Page(strokes = listOf(wavy, tape), objects = listOf(richText, sticky, link))),
+            pages = listOf(cover, Page(strokes = listOf(wavy, tape, eraserMask), objects = listOf(richText, sticky, link))),
             twoPageSpread = true,
             allTapeRevealed = true
         )
@@ -178,6 +179,8 @@ class NoteCodecTest {
         assertTrue(p.strokes[1].revealed)
         assertEquals(false, p.strokes[1].roundCap)
         assertEquals(TapePattern.CHECKER, p.strokes[1].tapePattern)
+        assertEquals(Tool.ERASER, p.strokes[2].tool)
+        assertEquals(EraserTarget.HIGHLIGHTER, p.strokes[2].eraserTarget)
         assertEquals(PageItemKind.TEXT, p.objects[0].kind)
         assertTrue(p.objects[0].bold && p.objects[0].italic && p.objects[0].underline)
         assertEquals(PageItemKind.STICKY_NOTE, p.objects[1].kind)

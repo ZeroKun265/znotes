@@ -34,16 +34,52 @@ object SvgExporter {
         val step = page.patternSpacing.coerceAtLeast(8f)
         val bgPatternId = if (!page.isCover) buildBgPatternDef(defs, page.template, step, patHex) else null
 
-        // Collect unique Study Tape patterns used on this page
+        // Collect unique Study Tape patterns & Eraser <mask> defs used on this page
         val visibleLayers = page.layers.filter { it.visible }
         val visibleIds = visibleLayers.map { it.id }.toSet()
         val tapePatternIds = LinkedHashMap<Pair<Int, TapePattern>, String>()
-        page.strokes.filter { it.layerId in visibleIds && it.tool == Tool.TAPE && !(it.revealed || doc.allTapeRevealed) }.forEach { s ->
-            val key = s.color to s.tapePattern
-            if (key !in tapePatternIds) {
-                val id = "tape_pat_${tapePatternIds.size}"
-                tapePatternIds[key] = id
-                buildTapePatternDef(defs, id, s.color, s.tapePattern)
+        val strokeMaskMap = HashMap<Pair<String, Int>, String>()
+        val maskCache = LinkedHashMap<List<Int>, String>()
+
+        visibleLayers.forEach { layer ->
+            val layerStrokes = page.strokes.filter { it.layerId == layer.id }
+            layerStrokes.forEachIndexed { idx, s ->
+                if (s.tool == Tool.TAPE && !(s.revealed || doc.allTapeRevealed)) {
+                    val key = s.color to s.tapePattern
+                    if (key !in tapePatternIds) {
+                        val id = "tape_pat_${tapePatternIds.size}"
+                        tapePatternIds[key] = id
+                        buildTapePatternDef(defs, id, s.color, s.tapePattern)
+                    }
+                }
+                if (s.tool != Tool.ERASER) {
+                    val maskIndices = mutableListOf<Int>()
+                    for (j in (idx + 1) until layerStrokes.size) {
+                        val m = layerStrokes[j]
+                        if (m.tool != Tool.ERASER) continue
+                        val applies = when (m.eraserTarget) {
+                            EraserTarget.ALL -> true
+                            EraserTarget.HIGHLIGHTER -> s.tool == Tool.HIGHLIGHTER
+                            EraserTarget.TAPE -> s.tool == Tool.TAPE
+                        }
+                        if (applies) maskIndices.add(j)
+                    }
+                    if (maskIndices.isNotEmpty()) {
+                        val maskId = maskCache.getOrPut(maskIndices) {
+                            val id = "erase_mask_${maskCache.size}"
+                            defs.append("""    <mask id="$id" maskUnits="userSpaceOnUse">""").append('\n')
+                            defs.append("""      <rect x="0" y="0" width="$w" height="$h" fill="white"/>""").append('\n')
+                            maskIndices.forEach { mIdx ->
+                                val ms = layerStrokes[mIdx]
+                                val md = buildSmoothPathData(ms.points)
+                                defs.append("""      <path d="$md" fill="none" stroke="black" stroke-width="${fmt(ms.width)}" stroke-linecap="round" stroke-linejoin="round"/>""").append('\n')
+                            }
+                            defs.append("    </mask>\n")
+                            id
+                        }
+                        strokeMaskMap[layer.id to idx] = maskId
+                    }
+                }
             }
         }
 
@@ -77,8 +113,12 @@ object SvgExporter {
             page.objects.filter { it.layerId == layer.id }.forEach { obj ->
                 appendObject(sb, doc, obj, dark)
             }
-            page.strokes.filter { it.layerId == layer.id }.forEach { stroke ->
-                appendStroke(sb, stroke, dark, doc.allTapeRevealed, highlighterBlendMode, tapePatternIds)
+            val layerStrokes = page.strokes.filter { it.layerId == layer.id }
+            layerStrokes.forEachIndexed { idx, stroke ->
+                if (stroke.tool != Tool.ERASER) {
+                    val maskId = strokeMaskMap[layer.id to idx]
+                    appendStroke(sb, stroke, dark, doc.allTapeRevealed, highlighterBlendMode, tapePatternIds, maskId)
+                }
             }
             sb.append("  </g>\n")
         }
@@ -266,7 +306,8 @@ object SvgExporter {
         dark: Boolean,
         allTapeRevealed: Boolean,
         hlBlend: HighlighterBlendMode,
-        tapePatternIds: Map<Pair<Int, TapePattern>, String>
+        tapePatternIds: Map<Pair<Int, TapePattern>, String>,
+        maskId: String? = null
     ) {
         if (stroke.points.isEmpty()) return
         val isTape = stroke.tool == Tool.TAPE
@@ -311,7 +352,8 @@ object SvgExporter {
             StrokeStyle.WAVY, StrokeStyle.ZIGZAG -> buildDecorativePathData(stroke.points, stroke.width, stroke.style == StrokeStyle.ZIGZAG)
             else -> buildSmoothPathData(stroke.points)
         }
-        sb.append("""    <path d="$d" fill="none" stroke="$strokeAttr" stroke-width="${fmt(stroke.width)}" stroke-opacity="${fmt(opacity)}" stroke-linecap="$cap" stroke-linejoin="round"$dash$blendStyle/>""").append('\n')
+        val maskAttr = if (maskId != null) """ mask="url(#$maskId)"""" else ""
+        sb.append("""    <path d="$d" fill="none" stroke="$strokeAttr" stroke-width="${fmt(stroke.width)}" stroke-opacity="${fmt(opacity)}" stroke-linecap="$cap" stroke-linejoin="round"$dash$blendStyle$maskAttr/>""").append('\n')
     }
 
     private fun buildSmoothPathData(points: List<Point>): String {

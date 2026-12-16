@@ -156,7 +156,8 @@ object NoteCodec {
         revealed = revealed,
         roundCap = roundCap,
         feather = feather,
-        tapePattern = tapePattern.name.lowercase()
+        tapePattern = tapePattern.name.lowercase(),
+        eraserTarget = eraserTarget.name.lowercase()
     )
 
     private fun PageObject.toDto() = PageObjectDto(
@@ -213,7 +214,8 @@ object NoteCodec {
         revealed = revealed,
         roundCap = roundCap,
         feather = feather.coerceIn(0f, 1f),
-        tapePattern = parseEnum(tapePattern, TapePattern.STRIPED)
+        tapePattern = parseEnum(tapePattern, TapePattern.STRIPED),
+        eraserTarget = parseEnum(eraserTarget, EraserTarget.ALL)
     )
 
     private fun PageObjectDto.toModel() = PageObject(

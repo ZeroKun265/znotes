@@ -14,13 +14,16 @@ import android.widget.Toast
 import org.opennote.core.AppSettings
 import org.opennote.core.DefaultPalettes
 import org.opennote.core.EditorToolSlot
+import org.opennote.core.EraserTarget
 import org.opennote.core.NoteKind
 import org.opennote.core.NotebookDoc
 import org.opennote.core.PageItemKind
 import org.opennote.core.PageObject
 import org.opennote.core.Point
 import org.opennote.core.ShapeRecognizer
+import org.opennote.core.Stroke
 import org.opennote.core.TapeDrawMode
+import org.opennote.core.Tool
 import org.opennote.core.ToolPreset
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -84,9 +87,10 @@ class InkView(context: Context) : View(context) {
     private var laserPenDown = false
     private var laserLiftMs = 0L
 
-    // Clean eraser cursor state (no red line!)
+    // Clean eraser cursor + live precision mask state (no red line!)
     private var eraserCursor: Point? = null
     private var eraserRadiusWorld: Float = 24f
+    private val liveEraseMaskPts = mutableListOf<Point>()
 
     // Rotatable ruler state
     private enum class RulerMode { NONE, MOVE, ROTATE_HANDLE, TWO_FINGER }
@@ -656,13 +660,18 @@ class InkView(context: Context) : View(context) {
                         val size = if (activeTool == EditorTool.ERASER) currentPreset.width else 24f
                         eraserRadiusWorld = (size / viewport.zoom.coerceAtLeast(0.45f)).coerceIn(10f, 80f)
                         eraserCursor = pt
-                        model.beginLiveErase(activePageIdx)
-                        model.applyLiveErase(
-                            activePageIdx, listOf(pt), eraserRadiusWorld,
-                            precision = currentPreset.eraserPrecision,
-                            highlightOnly = currentPreset.eraserHighlightOnly,
-                            tapeOnly = currentPreset.eraserTapeOnly
-                        )
+                        liveEraseMaskPts.clear()
+                        if (currentPreset.eraserPrecision) {
+                            liveEraseMaskPts.add(pt)
+                        } else {
+                            model.beginLiveErase(activePageIdx)
+                            model.applyLiveErase(
+                                activePageIdx, listOf(pt), eraserRadiusWorld,
+                                precision = false,
+                                highlightOnly = currentPreset.eraserHighlightOnly,
+                                tapeOnly = currentPreset.eraserTapeOnly
+                            )
+                        }
                     }
                     EditorTool.LASER -> {
                         if (laserPageIdx != activePageIdx) {
@@ -699,12 +708,16 @@ class InkView(context: Context) : View(context) {
                         val pt = toPagePoint((rawSx - viewport.panX) / viewport.zoom, (rawSy - viewport.panY) / viewport.zoom, 1f, activePageIdx)
                         batch.add(pt)
                         eraserCursor = pt
-                        model.applyLiveErase(
-                            activePageIdx, batch, eraserRadiusWorld,
-                            precision = currentPreset.eraserPrecision,
-                            highlightOnly = currentPreset.eraserHighlightOnly,
-                            tapeOnly = currentPreset.eraserTapeOnly
-                        )
+                        if (currentPreset.eraserPrecision) {
+                            liveEraseMaskPts.addAll(batch)
+                        } else {
+                            model.applyLiveErase(
+                                activePageIdx, batch, eraserRadiusWorld,
+                                precision = false,
+                                highlightOnly = currentPreset.eraserHighlightOnly,
+                                tapeOnly = currentPreset.eraserTapeOnly
+                            )
+                        }
                     }
                     EditorTool.LASER -> {
                         val activeList = laserStrokes.lastOrNull() ?: mutableListOf<Point>().also { laserStrokes.add(it) }
@@ -981,7 +994,20 @@ class InkView(context: Context) : View(context) {
     private fun finishGesture(pageIdx: Int, tool: EditorTool, upScreenX: Float, upScreenY: Float) {
         if (tool == EditorTool.ERASER) {
             eraserCursor = null
-            if (model.finishLiveErase()) {
+            val changed = if (currentPreset.eraserPrecision) {
+                val pts = liveEraseMaskPts.toList()
+                liveEraseMaskPts.clear()
+                model.commitPrecisionEraseMask(
+                    pageIdx = pageIdx,
+                    points = pts,
+                    diameter = eraserRadiusWorld * 2f,
+                    highlightOnly = currentPreset.eraserHighlightOnly,
+                    tapeOnly = currentPreset.eraserTapeOnly
+                )
+            } else {
+                model.finishLiveErase()
+            }
+            if (changed) {
                 onHistoryChanged?.invoke(); onDocChanged?.invoke()
             }
             if (currentPreset.eraserAutoDeselect && activeTool == EditorTool.ERASER) {
@@ -1081,6 +1107,7 @@ class InkView(context: Context) : View(context) {
 
     private fun cancelStroke() {
         current.clear()
+        liveEraseMaskPts.clear()
         eraserCursor = null
         activePageIdx = -1
         shapeSnapped = false
@@ -1097,6 +1124,22 @@ class InkView(context: Context) : View(context) {
         if (!laserPenDown && laserLife <= 0.01f) {
             laserStrokes.clear()
         }
+
+        val activeLiveMask = if (activePageIdx in model.pages().indices && liveEraseMaskPts.isNotEmpty()) {
+            val target = when {
+                currentPreset.eraserHighlightOnly -> EraserTarget.HIGHLIGHTER
+                currentPreset.eraserTapeOnly -> EraserTarget.TAPE
+                else -> EraserTarget.ALL
+            }
+            Stroke(
+                points = liveEraseMaskPts,
+                color = 0,
+                width = eraserRadiusWorld * 2f,
+                tool = Tool.ERASER,
+                layerId = model.pages()[activePageIdx].activeLayerId,
+                eraserTarget = target
+            )
+        } else null
 
         viewport.draw(
             canvas,
@@ -1128,6 +1171,7 @@ class InkView(context: Context) : View(context) {
                 lassoPreviewRect = lassoPreviewRect,
                 eraserCursor = eraserCursor,
                 eraserRadiusWorld = eraserRadiusWorld,
+                liveEraseMask = activeLiveMask,
                 objPreviewRect = objPreviewRect,
                 editingObjectId = editingObjectId
             )

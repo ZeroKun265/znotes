@@ -17,7 +17,8 @@ internal data class StrokeDto(
     val revealed: Boolean = false,
     val roundCap: Boolean = true,
     val feather: Float = 0.5f,
-    val tapePattern: String = "striped"
+    val tapePattern: String = "striped",
+    val eraserTarget: String = "all"
 )
 
 @Serializable

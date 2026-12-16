@@ -21,7 +21,9 @@ enum class NewAction {
     IMPORT_PPT,
     IMPORT_WORD,
     IMPORT_EPUB,
-    IMPORT_IMAGE
+    IMPORT_IMAGE,
+    IMPORT_SVG,
+    IMPORT_FREENOTES
 }
 
 /**
@@ -69,6 +71,10 @@ object NewMenuBottomSheet {
             "Import EPUB", "Read and mark up e-book chapters", NewAction.IMPORT_EPUB, onSelect))
         container.addView(row(context, dialog, R.drawable.ic_image, 0xFF0891B2.toInt(),
             "Import Image", "Create a page from a PNG, JPG, or WebP", NewAction.IMPORT_IMAGE, onSelect))
+        container.addView(row(context, dialog, R.drawable.ic_document, 0xFF9333EA.toInt(),
+            "Import SVG", "Import editable vector strokes, eraser masks & text", NewAction.IMPORT_SVG, onSelect))
+        container.addView(row(context, dialog, R.drawable.ic_notebook, 0xFF0D9488.toInt(),
+            "Import from FreeNotes", "Import .freenotes, SVG/ZIP, JSON, or PDF exports", NewAction.IMPORT_FREENOTES, onSelect))
 
         val scroll = ScrollView(context).apply { addView(container) }
         dialog.setContentView(scroll)

@@ -10,17 +10,21 @@ import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
 import android.media.ExifInterface
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import org.opennote.core.DocumentExtractor
+import org.opennote.core.FreenotesImporter
 import org.opennote.core.NoteKind
 import org.opennote.core.NotebookDoc
 import org.opennote.core.OutlineEntry
 import org.opennote.core.Page
+import org.opennote.core.SvgImporter
 import org.opennote.core.TemplateSpec
 import java.io.ByteArrayInputStream
+import java.io.File
 import kotlin.math.roundToInt
 
-enum class ImportType { PDF, PPT, WORD, EPUB, IMAGE }
+enum class ImportType { PDF, PPT, WORD, EPUB, IMAGE, SVG, FREENOTES }
 
 data class ImportedNote(val title: String, val doc: NotebookDoc)
 
@@ -41,12 +45,19 @@ object DocumentImporter {
             ImportType.PPT -> importPpt(cr, uri, fallbackTitle)
             ImportType.WORD -> importWord(cr, uri, fallbackTitle)
             ImportType.EPUB -> importEpub(cr, uri, fallbackTitle)
+            ImportType.SVG -> importSvg(cr, uri, fallbackTitle)
+            ImportType.FREENOTES -> importFreenotes(context, cr, uri, fallbackTitle)
         }
     }
 
     private fun importPdf(cr: ContentResolver, uri: Uri, title: String): ImportedNote {
         val pfd = cr.openFileDescriptor(uri, "r")
             ?: throw IllegalStateException("Cannot open PDF file")
+        val (pages, assets) = renderPdfPages(pfd)
+        return ImportedNote(title, NotebookDoc(kind = NoteKind.NOTEBOOK, defaultTemplate = TemplateSpec(), pages = pages, assets = assets))
+    }
+
+    private fun renderPdfPages(pfd: ParcelFileDescriptor): Pair<MutableList<Page>, LinkedHashMap<String, ByteArray>> {
         val pages = mutableListOf<Page>()
         val assets = LinkedHashMap<String, ByteArray>()
 
@@ -71,7 +82,49 @@ object DocumentImporter {
                 }
             }
         }
-        return ImportedNote(title, NotebookDoc(kind = NoteKind.NOTEBOOK, defaultTemplate = TemplateSpec(), pages = pages, assets = assets))
+        return pages to assets
+    }
+
+    private fun importSvg(cr: ContentResolver, uri: Uri, title: String): ImportedNote {
+        val svgText = cr.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+            ?: throw IllegalStateException("Cannot read SVG file")
+        val doc = SvgImporter.importSvg(svgText)
+        return ImportedNote(title, doc)
+    }
+
+    private fun importFreenotes(context: Context, cr: ContentResolver, uri: Uri, title: String): ImportedNote {
+        val bytes = cr.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw IllegalStateException("Cannot read FreeNotes file")
+        val res = FreenotesImporter.importBytes(bytes)
+        res.doc?.let { return ImportedNote(title, it) }
+        val pdfBytes = res.embeddedPdfBytes
+            ?: throw IllegalArgumentException("No supported pages found in FreeNotes file")
+        val tmp = File.createTempFile("fn_import_", ".pdf", context.cacheDir)
+        try {
+            tmp.writeBytes(pdfBytes)
+            val pfd = ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY)
+            val (pages, assets) = renderPdfPages(pfd)
+            res.overlayPages.forEachIndexed { idx, overlay ->
+                if (idx < pages.size) {
+                    val base = pages[idx]
+                    pages[idx] = base.copy(
+                        strokes = base.strokes + overlay.strokes,
+                        objects = base.objects + overlay.objects,
+                        layers = if (overlay.layers.isNotEmpty()) overlay.layers else base.layers,
+                        extractedText = listOf(base.extractedText, overlay.extractedText)
+                            .filter { it.isNotBlank() }.joinToString("\n")
+                    )
+                } else {
+                    pages.add(overlay)
+                }
+            }
+            return ImportedNote(
+                title,
+                NotebookDoc(kind = NoteKind.NOTEBOOK, defaultTemplate = TemplateSpec(), pages = pages, assets = assets)
+            )
+        } finally {
+            tmp.delete()
+        }
     }
 
     private fun importImage(cr: ContentResolver, uri: Uri, title: String): ImportedNote {

@@ -36,13 +36,14 @@ library.json
                      "linkUrl":null,"linkPageIndex":null,"collapsed":false,"isBookmark":false}],
          "strokes":[{"tool":"pen","color":"#FF000000","width":3.0,"layerId":"layer_1",
                      "style":"solid","opacity":1.0,"revealed":false,"roundCap":true,
-                     "feather":0.5,"tapePattern":"striped",
+                     "feather":0.5,"tapePattern":"striped","eraserTarget":"all",
                      "points":[[10.0,20.0,0.5]]}]}
     assets/               images, rendered document pages, and audio recordings
 
 - template: plain | dots | grid | rule | cornell_rule | cornell_grid | staff | weekly.
 - kind: notebook | whiteboard. tool: pen | ballpoint | pencil | highlighter | tape | eraser | laser.
 - style: solid | dashed | dotted | wavy | zigzag | double.
+- eraserTarget: all | highlighter | tape (used on `tool:"eraser"` non-destructive mask strokes).
 - color: #AARRGGBB. point: [x, y, pressure], page units, pressure 0..1.
 - settings.json: {"version":1,"keepScreenOn":true,"viewMode":"SYSTEM|LIGHT|DARK|OLED",
                   "colorTheme":"DYNAMIC|BLUE|PURPLE|EMERALD|AMBER|ROSE|TEAL|INDIGO|ORANGE|SLATE|MINT|PINK",

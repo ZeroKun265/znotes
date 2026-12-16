@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.graphics.RectF
 import android.util.LruCache
 import org.opennote.core.Eraser
+import org.opennote.core.EraserTarget
 import org.opennote.core.LassoSelector
 import org.opennote.core.NoteKind
 import org.opennote.core.NotebookDoc
@@ -222,6 +223,51 @@ class CanvasDocumentModel {
         return true
     }
 
+    /**
+     * Commits a non-destructive precision eraser mask stroke ([Tool.ERASER]) on
+     * [pageIdx] so translucent highlighters & strokes get razor-sharp masked
+     * cutouts without overlapping fragment dark spots.
+     */
+    fun commitPrecisionEraseMask(
+        pageIdx: Int,
+        points: List<Point>,
+        diameter: Float,
+        highlightOnly: Boolean,
+        tapeOnly: Boolean
+    ): Boolean {
+        if (points.isEmpty()) return false
+        val page = currentPages.getOrNull(pageIdx) ?: return false
+        if (isActiveLayerLocked(pageIdx)) return false
+        val layerId = page.activeLayerId
+        val target = when {
+            highlightOnly -> EraserTarget.HIGHLIGHTER
+            tapeOnly -> EraserTarget.TAPE
+            else -> EraserTarget.ALL
+        }
+        val hasMatchingStroke = page.strokes.any { s ->
+            s.layerId == layerId && s.tool != Tool.ERASER && when (target) {
+                EraserTarget.ALL -> true
+                EraserTarget.HIGHLIGHTER -> s.tool == Tool.HIGHLIGHTER
+                EraserTarget.TAPE -> s.tool == Tool.TAPE
+            }
+        }
+        if (!hasMatchingStroke) return false
+
+        val before = PageSnapshot(page.strokes, page.objects)
+        val maskStroke = Stroke(
+            points = points,
+            color = 0,
+            width = diameter.coerceAtLeast(6f),
+            tool = Tool.ERASER,
+            layerId = layerId,
+            eraserTarget = target
+        )
+        val updated = page.add(maskStroke)
+        currentPages[pageIdx] = updated
+        recordHistory(pageIdx, before, PageSnapshot(updated.strokes, updated.objects))
+        return true
+    }
+
     fun finishLiveErase(): Boolean {
         val idx = liveErasePageIdx
         val before = liveEraseBefore
@@ -400,7 +446,7 @@ class CanvasDocumentModel {
         clearObjectSelection()
         val page = currentPages.getOrNull(pageIdx) ?: return false
         val eligibleStrokes = page.strokes.filter { s ->
-            when (s.tool) {
+            s.tool != Tool.ERASER && when (s.tool) {
                 Tool.HIGHLIGHTER -> selectHighlighter
                 Tool.TAPE -> selectTape
                 else -> selectInk

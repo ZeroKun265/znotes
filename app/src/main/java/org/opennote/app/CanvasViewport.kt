@@ -12,6 +12,7 @@ import org.opennote.core.NoteKind
 import org.opennote.core.PageObject
 import org.opennote.core.Point
 import org.opennote.core.SmartDarkColors
+import org.opennote.core.Stroke
 import org.opennote.core.StrokeStyle
 import org.opennote.core.TapeDrawMode
 import org.opennote.core.TapePattern
@@ -236,6 +237,7 @@ class CanvasViewport {
         val lassoPreviewRect: RectF?,
         val eraserCursor: Point?,
         val eraserRadiusWorld: Float,
+        val liveEraseMask: Stroke?,
         val objPreviewRect: RectF?,
         val editingObjectId: String?
     )
@@ -275,9 +277,15 @@ class CanvasViewport {
             val adjusted = applySelectedObjectPreview(obj, 0, p)
             PageRenderer.drawObject(canvas, adjusted, { k -> p.model.assetBitmap(k) }, strokePaint, bitmapPaint, dark)
         }
-        page.strokes.filter { it.layerId in visibleLayers && it !in lassoStrokeSet }.forEach {
-            PageRenderer.drawStroke(
-                canvas, it, strokePaint, dark,
+        page.layers.filter { it.visible }.forEach { layer ->
+            val layerStrokes = page.strokes.filter { it.layerId == layer.id && it !in lassoStrokeSet }
+            val liveMask = if (p.activePageIdx == 0) p.liveEraseMask?.takeIf { it.layerId == layer.id } else null
+            PageRenderer.drawLayerStrokes(
+                canvas = canvas,
+                strokes = layerStrokes,
+                liveMask = liveMask,
+                strokePaint = strokePaint,
+                smartDarkInversion = dark,
                 allTapeRevealed = p.model.doc.allTapeRevealed,
                 highlighterBlendMode = p.highlighterBlendMode
             )
@@ -321,7 +329,8 @@ class CanvasViewport {
                 smartDarkInversion = p.model.doc.smartDarkInversion,
                 allTapeRevealed = p.model.doc.allTapeRevealed,
                 highlighterBlendMode = p.highlighterBlendMode,
-                hiddenObjectId = p.editingObjectId
+                hiddenObjectId = p.editingObjectId,
+                liveEraseMask = if (p.activePageIdx == i) p.liveEraseMask else null
             )
             canvas.drawRect(0f, 0f, page.width, page.height, borderPaint)
             drawPageOverlays(canvas, i, p)

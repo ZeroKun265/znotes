@@ -9,7 +9,7 @@ app/src/main/java/org/opennote/app/CanvasViewport.kt: simultaneous 2-finger zoom
 app/src/main/java/org/opennote/app/ColorPickerDialog.kt: HSV/RGB custom color picker dialog
 app/src/main/java/org/opennote/app/DocumentBitmapRenderer.kt: renders extracted PPTX/DOCX/EPUB pages to PNG assets
 app/src/main/java/org/opennote/app/DocumentExporter.kt: exports notebooks/whiteboards to PDF, PNG, or .onote
-app/src/main/java/org/opennote/app/DocumentImporter.kt: imports PDF, PPT/PPTX, Word DOC/DOCX, EPUB, and images to .onote
+app/src/main/java/org/opennote/app/DocumentImporter.kt: imports PDF, PPT/PPTX, Word DOC/DOCX, EPUB, images, SVG, and FreeNotes archives to .onote
 app/src/main/java/org/opennote/app/EditorActions.kt: page manager, outlines, bookmarks, templates, and basic info
 app/src/main/java/org/opennote/app/EditorActivity.kt: compact multi-tab/split-screen editor with object/lasso pills, layers, audio, timer, video
 app/src/main/java/org/opennote/app/EditorSettingsSheet.kt: 4-tab in-editor settings sheet (Common, Canvas, Writing, More)
@@ -52,6 +52,7 @@ app/src/main/java/org/opennote/app/VideoStudyDialog.kt: embedded study video / o
 core/src/main/kotlin/org/opennote/core/DocumentExtractor.kt: pure-Kotlin PPTX, DOCX, EPUB, and legacy text extractors
 core/src/main/kotlin/org/opennote/core/DocumentTextHelper.kt: ZIP, XML, HTML-to-blocks, and pagination helpers
 core/src/main/kotlin/org/opennote/core/Eraser.kt: distance-to-segment stroke erasing (catches crossings mid-stroke)
+core/src/main/kotlin/org/opennote/core/FreenotesImporter.kt: pure-Kotlin importer for FreeNotes archives (.freenotes/.fn/.fnb/.zip, SVG, JSON, PDF)
 core/src/main/kotlin/org/opennote/core/LassoSelector.kt: freehand polygon lasso selection and stroke/object transforms
 core/src/main/kotlin/org/opennote/core/Library.kt: Library create/rename/update/move/delete/trash/path/tag/favorite operations
 core/src/main/kotlin/org/opennote/core/LibraryCodec.kt: read/write library.json, reject newer version
@@ -67,7 +68,8 @@ core/src/main/kotlin/org/opennote/core/SettingsCodec.kt: read/write settings.jso
 core/src/main/kotlin/org/opennote/core/ShapeRecognizer.kt: snaps lines, triangles, squares, rectangles, pentagons, hexagons, 5-point stars, circles, ellipses
 core/src/main/kotlin/org/opennote/core/SmartDarkColors.kt: HSL Smart Dark color inversion for paper, pen ink, and highlighter ink
 core/src/main/kotlin/org/opennote/core/StrokeSmoother.kt: Chaikin stroke stabilization and precision partial-stroke eraser splitting
-core/src/main/kotlin/org/opennote/core/SvgExporter.kt: pure-Kotlin SVG exporter with unified <g id="background"> layer and pattern defs
+core/src/main/kotlin/org/opennote/core/SvgExporter.kt: pure-Kotlin SVG exporter with unified <g id="background"> layer, pattern defs, and <mask> eraser cutouts
+core/src/main/kotlin/org/opennote/core/SvgImporter.kt: pure-Kotlin SVG importer supporting vector strokes, <mask> eraser cutouts, text, and embedded images
 core/src/test/kotlin/org/opennote/core/DocumentExtractorTest.kt: unit tests for PPTX, DOCX, and EPUB extraction
 core/src/test/kotlin/org/opennote/core/EraserTest.kt: distance-to-segment erasing
 core/src/test/kotlin/org/opennote/core/LassoSelectorTest.kt: point-in-polygon lasso selection and translation tests
@@ -80,4 +82,5 @@ core/src/test/kotlin/org/opennote/core/PageEditorTest.kt: undo/redo state + sing
 core/src/test/kotlin/org/opennote/core/SettingsCodecTest.kt: settings.json round-trip, defaults, and version check
 core/src/test/kotlin/org/opennote/core/ShapeRecognizerTest.kt: straight line and circle recognition tests
 core/src/test/kotlin/org/opennote/core/StrokeSmootherTest.kt: stroke smoothing and partial-stroke splitting tests
+core/src/test/kotlin/org/opennote/core/SvgAndFreenotesImporterTest.kt: SVG mask round-trip and FreeNotes ZIP/JSON/PDF importer tests
 core/src/test/kotlin/org/opennote/core/SvgExporterTest.kt: SVG background group unification and Smart Dark export tests
