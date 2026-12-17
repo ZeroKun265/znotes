@@ -547,4 +547,15 @@
     <string name="stop_recording">Stop Recording</string>
     <string name="recording_status">Recording…</string>
     <string name="mic_unavailable">Mic unavailable: %1$s</string>
+
+    <!-- Study Video / Browser Floating Panel -->
+    <string name="video_panel_title">Study Browser</string>
+    <string name="video_back">Back</string>
+    <string name="video_toggle_favorite">Add / Remove Favorite</string>
+    <string name="video_manage_favorites">Saved Favorites</string>
+    <string name="video_favorites_empty">No saved favorites yet.\nTap the star icon to save the current page.</string>
+    <string name="video_removed_favorite">Removed from favorites</string>
+    <string name="video_minimize">Collapse / Expand</string>
+    <string name="video_close">Close panel</string>
+    <string name="video_longpress_remove_hint">Long-press a favorite chip to remove</string>
 </resources>

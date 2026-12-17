@@ -547,4 +547,15 @@
     <string name="stop_recording">Ferma registrazione</string>
     <string name="recording_status">Registrazione…</string>
     <string name="mic_unavailable">Microfono non disponibile: %1$s</string>
+
+    <!-- Study Video / Browser Floating Panel -->
+    <string name="video_panel_title">Browser di studio</string>
+    <string name="video_back">Indietro</string>
+    <string name="video_toggle_favorite">Aggiungi / Rimuovi preferito</string>
+    <string name="video_manage_favorites">Preferiti salvati</string>
+    <string name="video_favorites_empty">Nessun preferito salvato.\nTocca la stella per salvare la pagina corrente.</string>
+    <string name="video_removed_favorite">Rimosso dai preferiti</string>
+    <string name="video_minimize">Riduci / Espandi</string>
+    <string name="video_close">Chiudi pannello</string>
+    <string name="video_longpress_remove_hint">Tieni premuto un preferito per rimuoverlo</string>
 </resources>

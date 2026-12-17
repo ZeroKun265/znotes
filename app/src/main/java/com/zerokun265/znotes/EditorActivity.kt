@@ -553,7 +553,11 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         videoContainer = FrameLayout(this).apply {
             visibility = View.GONE
             setBackgroundColor(surface)
-            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, UiUtils.dp(context, 250), Gravity.BOTTOM)
+            layoutParams = FrameLayout.LayoutParams(
+                UiUtils.dp(context, 460),
+                UiUtils.dp(context, 340),
+                Gravity.TOP or Gravity.START
+            )
         }
         workArea.addView(videoContainer)
         root.addView(workArea)
@@ -1602,6 +1606,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         saveHandler.removeCallbacksAndMessages(null)
         if (::audioWidget.isInitialized) audioWidget.release()
         if (::timerWidget.isInitialized) timerWidget.release()
+        if (::videoContainer.isInitialized) VideoStudyDialog.destroyInside(videoContainer)
         if (::stylusInputHandler.isInitialized) stylusInputHandler.release()
         PdfPageRenderCache.releaseIdleRenderer()
         saveExecutor.shutdown()
@@ -1633,12 +1638,36 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     override fun onHideAllTape() = activeInk().hideAllTape()
     override fun onOpenTimer() = timerWidget.toggleVisibility()
     override fun onOpenVideo() {
-        videoContainer.removeAllViews()
-        videoContainer.addView(VideoStudyDialog.buildPanel(this, appSettings,
-            onSaveFavorite = { url -> updateAppSettings(appSettings.copy(videoFavorites = (appSettings.videoFavorites + url).distinct()), refreshToolbar = false); Toast.makeText(this, getString(R.string.saved_favorite), Toast.LENGTH_SHORT).show() },
-            onClose = { videoContainer.visibility = View.GONE; videoContainer.removeAllViews() }
-        ))
+        if (videoContainer.visibility == View.VISIBLE && videoContainer.childCount > 0) {
+            videoContainer.bringToFront()
+            return
+        }
+        VideoStudyDialog.destroyInside(videoContainer)
+        val availW = workAreaView.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val availH = workAreaView.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        val margin = UiUtils.dp(this, 16)
+        val panelW = minOf(UiUtils.dp(this, 500), (availW - margin * 2).coerceAtLeast(UiUtils.dp(this, 260)))
+        val panelH = minOf(UiUtils.dp(this, 360), (availH - margin * 2).coerceAtLeast(UiUtils.dp(this, 220)))
+        videoContainer.layoutParams = FrameLayout.LayoutParams(panelW, panelH, Gravity.TOP or Gravity.START)
+        videoContainer.translationX = (availW - panelW - margin).coerceAtLeast(margin).toFloat()
+        videoContainer.translationY = (availH - panelH - margin).coerceAtLeast(margin).toFloat()
+
+        videoContainer.addView(
+            VideoStudyDialog.buildPanel(
+                context = this,
+                hostContainer = videoContainer,
+                appSettings = appSettings,
+                onFavoritesChanged = { updatedFavs ->
+                    updateAppSettings(appSettings.copy(videoFavorites = updatedFavs), refreshToolbar = false)
+                },
+                onClose = {
+                    videoContainer.visibility = View.GONE
+                    videoContainer.removeAllViews()
+                }
+            )
+        )
         videoContainer.visibility = View.VISIBLE
+        videoContainer.bringToFront()
     }
     override fun onToggleAutoAddPage(enabled: Boolean) = updateAppSettings(appSettings.copy(autoAddPage = enabled), refreshToolbar = false)
     override fun onToggleTurnHorizontal(horizontal: Boolean) = updateAppSettings(appSettings.copy(turnHorizontal = horizontal), refreshToolbar = false)
