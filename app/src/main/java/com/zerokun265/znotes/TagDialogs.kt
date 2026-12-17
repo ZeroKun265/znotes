@@ -44,7 +44,7 @@ object TagDialogs {
             listCol.removeAllViews()
             if (library.tags.isEmpty()) {
                 listCol.addView(TextView(context).apply {
-                    text = "No tags yet. Create one below."
+                    text = context.getString(R.string.no_tags_yet_hint)
                     textSize = 13f
                     setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurfaceVariant, Color.GRAY))
                     setPadding(0, UiUtils.dp(context, 6), 0, UiUtils.dp(context, 10))
@@ -114,20 +114,20 @@ object TagDialogs {
         MaterialAlertDialogBuilder(context)
             .setTitle(title)
             .setView(root)
-            .setPositiveButton("Apply") { _, _ ->
+            .setPositiveButton(context.getString(R.string.apply)) { _, _ ->
                 notes.forEach { note ->
                     if (notes.size == 1) library.setNoteTags(note.id, commonSelected.toList())
                     else library.setNoteTags(note.id, (note.tagIds + commonSelected).distinct())
                 }
                 onApplied()
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(context.getString(R.string.cancel), null)
             .show()
     }
 
     fun showCreateTagDialog(context: Context, onCreate: (name: String, colorHex: String) -> Unit) {
         var selectedColor = UiUtils.FOLDER_COLORS.first()
-        val input = EditText(context).apply { hint = "Tag name"; setSingleLine(true) }
+        val input = EditText(context).apply { hint = context.getString(R.string.tag_name_hint); setSingleLine(true) }
         val swatches = mutableListOf<Pair<Int, View>>()
         val ring = UiUtils.colorPrimary(context)
 
@@ -191,7 +191,7 @@ object TagDialogs {
                 val name = input.text.toString().trim()
                 if (name.isNotEmpty()) onCreate(name, selectedColor)
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(context.getString(R.string.cancel), null)
             .show()
     }
 
@@ -217,14 +217,14 @@ object TagDialogs {
 
         if (tags.isEmpty()) {
             col.addView(TextView(context).apply {
-                text = "No tags created yet"
+                text = context.getString(R.string.no_tags_created_yet)
                 textSize = 13f
                 setPadding(UiUtils.dp(context, 8), UiUtils.dp(context, 8), UiUtils.dp(context, 8), UiUtils.dp(context, 8))
             })
         } else {
             if (selectedIds.isNotEmpty()) {
                 col.addView(TextView(context).apply {
-                    text = "Clear tag filters"
+                    text = context.getString(R.string.clear_tag_filters)
                     textSize = 13f
                     setTextColor(UiUtils.colorPrimary(context))
                     setPadding(UiUtils.dp(context, 8), UiUtils.dp(context, 6), UiUtils.dp(context, 8), UiUtils.dp(context, 8))

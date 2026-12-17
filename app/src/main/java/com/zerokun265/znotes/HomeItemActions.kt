@@ -61,12 +61,12 @@ object HomeItemActions {
     ) {
         val menu = PopupMenu(activity, anchor)
         if (folder.deletedAt != null) {
-            menu.menu.add(0, 10, 0, "Restore")
-            menu.menu.add(0, 11, 1, "Delete forever")
+            menu.menu.add(0, 10, 0, activity.getString(R.string.action_restore))
+            menu.menu.add(0, 11, 1, activity.getString(R.string.action_delete_forever))
             menu.setOnMenuItemClickListener { item ->
                 when (item.itemId) {
                     10 -> { library.restoreFolder(folder.id); onChanged(); Thread { store.save(library) }.start() }
-                    11 -> NotebookDialogs.showDeleteConfirm(activity, "Delete forever?", "Folder and all its contents will be permanently lost.") {
+                    11 -> NotebookDialogs.showDeleteConfirm(activity, activity.getString(R.string.delete_forever_title), activity.getString(R.string.delete_folder_forever_msg)) {
                         val ids = library.deleteFolderPermanently(folder.id)
                         onChanged()
                         Thread {
@@ -81,9 +81,9 @@ object HomeItemActions {
             return
         }
 
-        menu.menu.add(0, 1, 0, "Edit folder")
-        menu.menu.add(0, 2, 1, "Move")
-        menu.menu.add(0, 3, 2, "Delete")
+        menu.menu.add(0, 1, 0, activity.getString(R.string.action_edit_folder))
+        menu.menu.add(0, 2, 1, activity.getString(R.string.action_move))
+        menu.menu.add(0, 3, 2, activity.getString(R.string.action_delete))
         menu.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 1 -> NotebookDialogs.showFolderDialog(activity, folder) { name, color ->
@@ -93,7 +93,7 @@ object HomeItemActions {
                 }
                 2 -> NotebookDialogs.showMoveDialog(
                     activity,
-                    "Move folder",
+                    activity.getString(R.string.move_folder),
                     library.validMoveTargets(setOf(folder.id))
                 ) { target ->
                     runCatching { library.moveFolder(folder.id, target) }
@@ -102,9 +102,8 @@ object HomeItemActions {
                 }
                 3 -> {
                     val instant = retention == TrashRetention.INSTANT
-                    val msg = if (instant) "Subfolders are removed; notes inside move to All Notes."
-                    else "Folder and its notes will be moved to Trash."
-                    NotebookDialogs.showDeleteConfirm(activity, if (instant) "Delete folder?" else "Move folder to Trash?", msg) {
+                    val msg = activity.getString(if (instant) R.string.delete_folder_instant_msg else R.string.move_folder_trash_msg)
+                    NotebookDialogs.showDeleteConfirm(activity, activity.getString(if (instant) R.string.delete_folder_title else R.string.move_folder_trash_title), msg) {
                         if (instant) library.deleteFolder(folder.id) else library.trashFolder(folder.id)
                         pruneTrashedFromTabs(activity, library)
                         onChanged()
@@ -128,12 +127,12 @@ object HomeItemActions {
     ) {
         val menu = PopupMenu(activity, anchor)
         if (note.deletedAt != null) {
-            menu.menu.add(0, 10, 0, "Restore")
-            menu.menu.add(0, 11, 1, "Delete forever")
+            menu.menu.add(0, 10, 0, activity.getString(R.string.action_restore))
+            menu.menu.add(0, 11, 1, activity.getString(R.string.action_delete_forever))
             menu.setOnMenuItemClickListener { item ->
                 when (item.itemId) {
                     10 -> { library.restoreNote(note.id); onChanged(); Thread { store.save(library) }.start() }
-                    11 -> NotebookDialogs.showDeleteConfirm(activity, "Delete \"${note.title}\" forever?", "This cannot be undone.") {
+                    11 -> NotebookDialogs.showDeleteConfirm(activity, activity.getString(R.string.delete_note_forever_title, note.title), activity.getString(R.string.cannot_be_undone)) {
                         library.deleteNote(note.id)
                         onChanged()
                         Thread { store.deleteNoteFile(note.id); ThumbnailCache.invalidate(activity, note.id); store.save(library) }.start()
@@ -145,14 +144,14 @@ object HomeItemActions {
             return
         }
 
-        menu.menu.add(0, 5, 0, if (note.favorite) "Remove from Favorites" else "Add to Favorites")
-        menu.menu.add(0, 1, 1, "Rename")
+        menu.menu.add(0, 5, 0, activity.getString(if (note.favorite) R.string.remove_from_favorites else R.string.add_to_favorites))
+        menu.menu.add(0, 1, 1, activity.getString(R.string.rename))
         if (note.kind == NoteKind.NOTEBOOK) {
-            menu.menu.add(0, 6, 2, if (note.cover == CoverStyle.NONE) "Add Cover" else "Change / Remove Cover")
+            menu.menu.add(0, 6, 2, activity.getString(if (note.cover == CoverStyle.NONE) R.string.add_cover else R.string.change_remove_cover))
         }
-        menu.menu.add(0, 4, 3, "Tags")
-        menu.menu.add(0, 2, 4, "Move to folder")
-        menu.menu.add(0, 3, 5, "Delete")
+        menu.menu.add(0, 4, 3, activity.getString(R.string.tags))
+        menu.menu.add(0, 2, 4, activity.getString(R.string.move_to_folder))
+        menu.menu.add(0, 3, 5, activity.getString(R.string.action_delete))
         menu.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 5 -> {
@@ -160,7 +159,7 @@ object HomeItemActions {
                     onChanged()
                     Thread { store.save(library) }.start()
                 }
-                1 -> NotebookDialogs.showRenameDialog(activity, "Rename", note.title) { name ->
+                1 -> NotebookDialogs.showRenameDialog(activity, activity.getString(R.string.rename), note.title) { name ->
                     library.renameNote(note.id, name)
                     onChanged()
                     Thread { store.save(library) }.start()
@@ -170,15 +169,16 @@ object HomeItemActions {
                     onChanged()
                     Thread { store.save(library) }.start()
                 }
-                2 -> NotebookDialogs.showMoveDialog(activity, "Move to folder", library.validMoveTargets(emptySet())) { target ->
+                2 -> NotebookDialogs.showMoveDialog(activity, activity.getString(R.string.move_to_folder), library.validMoveTargets(emptySet())) { target ->
                     library.moveNote(note.id, target)
                     onChanged()
                     Thread { store.save(library) }.start()
                 }
                 3 -> {
                     val instant = retention == TrashRetention.INSTANT
-                    val msg = if (instant) "This note will be permanently deleted." else "This note will be moved to Trash."
-                    NotebookDialogs.showDeleteConfirm(activity, if (instant) "Delete \"${note.title}\"?" else "Move to Trash?", msg) {
+                    val msg = activity.getString(if (instant) R.string.delete_note_instant_msg else R.string.move_note_trash_msg)
+                    val title = if (instant) activity.getString(R.string.delete_note_title, note.title) else activity.getString(R.string.move_to_trash_title)
+                    NotebookDialogs.showDeleteConfirm(activity, title, msg) {
                         if (instant) {
                             library.deleteNote(note.id)
                             pruneTrashedFromTabs(activity, library)
@@ -207,7 +207,7 @@ object HomeItemActions {
     ) {
         CoverPickerDialog.show(
             context = activity,
-            title = "Notebook Cover",
+            title = activity.getString(R.string.notebook_cover_title),
             current = note.cover,
             includeNone = true
         ) { chosen ->
@@ -271,7 +271,7 @@ object HomeItemActions {
         onProgressDialog: (AlertDialog?) -> Unit,
         onImported: (Note) -> Unit
     ) {
-        val progress = ui.showProgressDialog("Importing ${type.name.lowercase()}...")
+        val progress = ui.showProgressDialog(activity.getString(R.string.importing_type, type.name.lowercase()))
         onProgressDialog(progress)
         Thread {
             val result = runCatching { DocumentImporter.importUri(activity, uri, type) }
@@ -308,9 +308,9 @@ object HomeItemActions {
                     }.start()
                 }.onFailure { err ->
                     MaterialAlertDialogBuilder(activity)
-                        .setTitle("Import failed")
-                        .setMessage(err.message ?: "Could not read selected file.")
-                        .setPositiveButton("OK", null)
+                        .setTitle(activity.getString(R.string.import_failed))
+                        .setMessage(err.message ?: activity.getString(R.string.could_not_read_file))
+                        .setPositiveButton(activity.getString(R.string.ok), null)
                         .show()
                 }
             }

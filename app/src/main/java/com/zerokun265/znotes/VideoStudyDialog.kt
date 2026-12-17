@@ -47,7 +47,7 @@ object VideoStudyDialog {
             setPadding(UiUtils.dp(context, 8), UiUtils.dp(context, 4), UiUtils.dp(context, 8), UiUtils.dp(context, 4))
             addView(urlInput.apply { layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) })
             addView(MaterialButton(context).apply {
-                text = "Go"
+                text = context.getString(R.string.go)
                 setOnClickListener {
                     val raw = urlInput.text.toString().trim()
                     if (raw.isNotEmpty()) web.loadUrl(if (raw.startsWith("http")) raw else "https://$raw")

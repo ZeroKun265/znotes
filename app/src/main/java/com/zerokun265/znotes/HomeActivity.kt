@@ -370,11 +370,11 @@ class HomeActivity : AppCompatActivity() {
 
     private fun showSortMenu(anchor: View) {
         val menu = PopupMenu(this, anchor)
-        menu.menu.add(0, 1, 0, "Name (A–Z)").apply { isCheckable = true; isChecked = appSettings.sortMode == SortMode.NAME }
-        menu.menu.add(0, 2, 1, "Modified date").apply { isCheckable = true; isChecked = appSettings.sortMode == SortMode.MODIFIED }
-        menu.menu.add(0, 3, 2, "Created date").apply { isCheckable = true; isChecked = appSettings.sortMode == SortMode.CREATED }
-        menu.menu.add(0, 4, 3, "Custom (Drag)").apply { isCheckable = true; isChecked = appSettings.sortMode == SortMode.CUSTOM }
-        menu.menu.add(1, 5, 4, "Pin folders to top").apply { isCheckable = true; isChecked = appSettings.pinFolders }
+        menu.menu.add(0, 1, 0, getString(R.string.sort_name)).apply { isCheckable = true; isChecked = appSettings.sortMode == SortMode.NAME }
+        menu.menu.add(0, 2, 1, getString(R.string.sort_modified)).apply { isCheckable = true; isChecked = appSettings.sortMode == SortMode.MODIFIED }
+        menu.menu.add(0, 3, 2, getString(R.string.sort_created)).apply { isCheckable = true; isChecked = appSettings.sortMode == SortMode.CREATED }
+        menu.menu.add(0, 4, 3, getString(R.string.sort_custom)).apply { isCheckable = true; isChecked = appSettings.sortMode == SortMode.CUSTOM }
+        menu.menu.add(1, 5, 4, getString(R.string.pin_folders_top)).apply { isCheckable = true; isChecked = appSettings.pinFolders }
         menu.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 1 -> updateAppSettings(appSettings.copy(sortMode = SortMode.NAME))
@@ -476,8 +476,8 @@ class HomeActivity : AppCompatActivity() {
         Thread {
             val res = runCatching { action() }
             runOnUiThread {
-                res.onSuccess { Toast.makeText(this, "Exported successfully", Toast.LENGTH_SHORT).show(); exitSelectionMode() }
-                    .onFailure { Toast.makeText(this, it.message ?: "Export failed", Toast.LENGTH_LONG).show() }
+                res.onSuccess { Toast.makeText(this, getString(R.string.exported_successfully), Toast.LENGTH_SHORT).show(); exitSelectionMode() }
+                    .onFailure { Toast.makeText(this, it.message ?: getString(R.string.export_failed), Toast.LENGTH_LONG).show() }
             }
         }.start()
     }
@@ -513,7 +513,7 @@ class HomeActivity : AppCompatActivity() {
     private fun createQuickNote() {
         val spec = appSettings.defaultNotebookTemplate
         val fmt = java.text.SimpleDateFormat("yyyy-MM-dd - HH:mm", java.util.Locale.getDefault())
-        val title = "Quick note: ${fmt.format(java.util.Date())}"
+        val title = "${getString(R.string.quick_note_prefix)}: ${fmt.format(java.util.Date())}"
         val targetFolder = if (inUnfiledMode) null else navStack.lastOrNull()
         val pages = listOf(Page.fromTemplate(spec))
         val note = library.createNote(
@@ -589,26 +589,26 @@ class HomeActivity : AppCompatActivity() {
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         if (selectionMode) {
-            menu.add(0, 104, 0, "Select All").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+            menu.add(0, 104, 0, getString(R.string.select_all)).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
             return true
         }
         if (inTrashMode) {
-            menu.add(0, 106, 0, "Empty Trash").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+            menu.add(0, 106, 0, getString(R.string.empty_trash)).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
             return true
         }
-        menu.add(0, 101, 0, "Search").apply {
+        menu.add(0, 101, 0, getString(R.string.search)).apply {
             setIcon(android.R.drawable.ic_menu_search)
             setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM or MenuItem.SHOW_AS_ACTION_COLLAPSE_ACTION_VIEW)
             actionView = SearchView(this@HomeActivity).apply {
-                queryHint = "Search name..."
+                queryHint = getString(R.string.search_name_hint)
                 setOnQueryTextListener(object : SearchView.OnQueryTextListener {
                     override fun onQueryTextSubmit(q: String?): Boolean = true
                     override fun onQueryTextChange(q: String?): Boolean { searchQuery = q.orEmpty(); render(); return true }
                 })
             }
         }
-        menu.add(0, 105, 1, "Select").apply { setIcon(R.drawable.ic_select); setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS) }
-        menu.add(0, 107, 2, "Trash Bin")
+        menu.add(0, 105, 1, getString(R.string.action_select)).apply { setIcon(R.drawable.ic_select); setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS) }
+        menu.add(0, 107, 2, getString(R.string.trash_bin))
         menu.add(0, 103, 3, getString(R.string.settings_title)).apply { setIcon(R.drawable.ic_settings); setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS) }
         return true
     }
@@ -618,7 +618,7 @@ class HomeActivity : AppCompatActivity() {
             103 -> settingsLauncher.launch(Intent(this, SettingsActivity::class.java))
             104 -> { selectedKeys.clear(); adapter.currentItems().forEach { selectedKeys.add(it.key) }; render() }
             105 -> enterSelectionMode(null)
-            106 -> NotebookDialogs.showDeleteConfirm(this, "Empty Trash?", "All items in Trash will be permanently deleted.") {
+            106 -> NotebookDialogs.showDeleteConfirm(this, getString(R.string.empty_trash_title), getString(R.string.empty_trash_msg)) {
                 val ids = library.emptyTrash()
                 render()
                 Thread { ids.forEach { store.deleteNoteFile(it); ThumbnailCache.invalidate(this, it) }; store.save(library) }.start()

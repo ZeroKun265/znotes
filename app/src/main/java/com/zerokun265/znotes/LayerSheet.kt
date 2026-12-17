@@ -123,7 +123,7 @@ object LayerSheet {
             }
         }
         header.addView(TextView(context).apply {
-            text = "Layers"
+            text = context.getString(R.string.layers_title)
             textSize = 18f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)

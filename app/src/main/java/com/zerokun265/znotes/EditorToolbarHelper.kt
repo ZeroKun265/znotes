@@ -149,7 +149,7 @@ class EditorToolbarHelper(
         })
         rightContainer.addView(ImageButton(context).apply {
             setImageDrawable(ContextCompat.getDrawable(context, R.drawable.ic_sort))
-            contentDescription = "Customize toolbar"
+            contentDescription = context.getString(R.string.desc_customize_toolbar)
             TooltipCompat.setTooltipText(this, "Customize toolbar")
             background = null
             scaleType = ImageView.ScaleType.CENTER_INSIDE

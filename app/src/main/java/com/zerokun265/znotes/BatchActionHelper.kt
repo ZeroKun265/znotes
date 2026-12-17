@@ -69,7 +69,7 @@ object BatchActionHelper {
         selectedFolders.forEach { library.restoreFolder(it.id) }
         selectedNotes.forEach { library.restoreNote(it.id) }
         onDone()
-        Toast.makeText(context, "Restored $total item(s)", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, context.getString(R.string.restored_items_toast, total), Toast.LENGTH_SHORT).show()
         Thread { store.save(library) }.start()
     }
 
@@ -189,25 +189,25 @@ object BatchActionHelper {
         }
         val list = allNotes.values.toList()
         if (list.isEmpty()) {
-            Toast.makeText(context, "No notes in selection to export", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(R.string.no_notes_to_export), Toast.LENGTH_SHORT).show()
             return
         }
         if (list.size == 1) {
             val single = list.first()
             MaterialAlertDialogBuilder(context)
-                .setTitle("Export \"${single.title}\"")
-                .setItems(arrayOf("Export as PDF", "Export as .onote")) { _, which ->
+                .setTitle(context.getString(R.string.export_single_title, single.title))
+                .setItems(arrayOf(context.getString(R.string.es_export_pdf), context.getString(R.string.es_export_onote))) { _, which ->
                     onPickSingle(single, which == 0)
                 }
-                .setNegativeButton("Cancel", null)
+                .setNegativeButton(context.getString(R.string.cancel), null)
                 .show()
         } else {
             MaterialAlertDialogBuilder(context)
-                .setTitle("Export ${list.size} notes (ZIP)")
-                .setItems(arrayOf("ZIP of PDFs", "ZIP of .onote archives")) { _, which ->
+                .setTitle(context.getString(R.string.export_multi_zip_title, list.size))
+                .setItems(arrayOf("ZIP (PDF)", "ZIP (.onote)")) { _, which ->
                     onPickZip(list, which == 0)
                 }
-                .setNegativeButton("Cancel", null)
+                .setNegativeButton(context.getString(R.string.cancel), null)
                 .show()
         }
     }
@@ -221,11 +221,11 @@ object BatchActionHelper {
         onDone: () -> Unit
     ) {
         if (selectedNotes.size < 2) {
-            Toast.makeText(activity, "Select at least 2 notes to merge", Toast.LENGTH_SHORT).show()
+            Toast.makeText(activity, activity.getString(R.string.select_two_to_merge), Toast.LENGTH_SHORT).show()
             return
         }
         if (selectedNotes.any { it.kind == NoteKind.WHITEBOARD }) {
-            Toast.makeText(activity, "Whiteboards cannot be merged", Toast.LENGTH_SHORT).show()
+            Toast.makeText(activity, activity.getString(R.string.whiteboards_cannot_merge), Toast.LENGTH_SHORT).show()
             return
         }
         MergeNotesDialog.show(activity, selectedNotes, library.folders, currentFolderId) { ordered, title, targetFolderId ->
@@ -255,7 +255,7 @@ object BatchActionHelper {
                 ThumbnailCache.renderAndSave(activity, newNote.id, mergedDoc)
                 store.save(library)
                 activity.runOnUiThread {
-                    Toast.makeText(activity, "Merged into \"$title\"", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(activity, activity.getString(R.string.merged_into_toast, title), Toast.LENGTH_SHORT).show()
                     onDone()
                 }
             }.start()

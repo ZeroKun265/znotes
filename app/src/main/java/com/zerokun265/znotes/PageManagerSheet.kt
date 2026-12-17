@@ -120,7 +120,7 @@ object PageManagerSheet {
                 BrowserTab.OUTLINES -> {
                     if (doc.outlines.isEmpty()) {
                         recycler.visibility = View.GONE; emptyMsg.visibility = View.VISIBLE
-                        emptyMsg.text = "No outlines yet. Tap ⋮ on any page to add it to Outlines."
+                        emptyMsg.text = context.getString(R.string.empty_outlines_hint)
                     } else {
                         recycler.visibility = View.VISIBLE; emptyMsg.visibility = View.GONE
                         recycler.layoutManager = LinearLayoutManager(context)
@@ -140,7 +140,7 @@ object PageManagerSheet {
                     }
                     if (rows.isEmpty()) {
                         recycler.visibility = View.GONE; emptyMsg.visibility = View.VISIBLE
-                        emptyMsg.text = "No bookmarks yet. Convert any Sticky Note into a Bookmark, or tap ⋮ on a page to bookmark it."
+                        emptyMsg.text = context.getString(R.string.empty_bookmarks_hint)
                     } else {
                         recycler.visibility = View.VISIBLE; emptyMsg.visibility = View.GONE
                         recycler.layoutManager = LinearLayoutManager(context)
@@ -272,20 +272,20 @@ object PageManagerSheet {
                     }
                     holder.title.text = item.obj.text.ifBlank { "Sticky Bookmark" }
                     holder.sub.text = "Sticky Bookmark · Page ${item.pageIdx + 1}"
-                    holder.actionBtn.text = "Jump"
+                    holder.actionBtn.text = ctx.getString(R.string.jump)
                     holder.actionBtn.setOnClickListener { onTapSticky(item.pageIdx, item.obj) }
                     holder.card.setOnClickListener { onTapSticky(item.pageIdx, item.obj) }
                 }
                 is BookmarkRow.BookmarkedPage -> {
-                    holder.tagBadge.text = "Page"
+                    holder.tagBadge.text = ctx.getString(R.string.page_badge)
                     holder.tagBadge.setTextColor(UiUtils.themeColor(ctx, MaterialR.attr.colorOnPrimaryContainer, Color.BLACK))
                     holder.tagBadge.background = GradientDrawable().apply {
                         shape = GradientDrawable.RECTANGLE; cornerRadius = UiUtils.dpF(ctx, 8f)
                         setColor(UiUtils.themeColor(ctx, MaterialR.attr.colorPrimaryContainer, Color.LTGRAY))
                     }
-                    holder.title.text = if (item.isCover) "Cover Page" else "Page ${item.pageIdx + 1}"
-                    holder.sub.text = "Bookmarked Page"
-                    holder.actionBtn.text = "Remove"
+                    holder.title.text = if (item.isCover) ctx.getString(R.string.cover_label) else "${ctx.getString(R.string.page_badge)} ${item.pageIdx + 1}"
+                    holder.sub.text = ctx.getString(R.string.bookmarked_page)
+                    holder.actionBtn.text = ctx.getString(R.string.remove)
                     holder.actionBtn.setOnClickListener { onUnbookmarkPage(item.pageIdx) }
                     holder.card.setOnClickListener { onTapPage(item.pageIdx) }
                 }
@@ -376,7 +376,7 @@ object PageManagerSheet {
             val moreBtn = ImageButton(ctx).apply {
                 setImageDrawable(ContextCompat.getDrawable(ctx, R.drawable.ic_more_vert))
                 background = null
-                contentDescription = "Page options"
+                contentDescription = context.getString(R.string.desc_page_options)
                 layoutParams = LinearLayout.LayoutParams(UiUtils.dp(ctx, 26), UiUtils.dp(ctx, 26))
             }
             footer.addView(label); footer.addView(moreBtn)

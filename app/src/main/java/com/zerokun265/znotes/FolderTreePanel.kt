@@ -146,7 +146,7 @@ class FolderTreePanel(
                 layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 18), UiUtils.dp(context, 18)).apply { marginEnd = UiUtils.dp(context, 8) }
             })
             favLabel.apply {
-                text = "Favorites"
+                text = context.getString(R.string.favorites)
                 textSize = 13f
                 setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurface, Color.BLACK))
             }
@@ -170,7 +170,7 @@ class FolderTreePanel(
                 layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 18), UiUtils.dp(context, 18)).apply { marginEnd = UiUtils.dp(context, 8) }
             })
             unfiledLabel.apply {
-                text = "Unfiled"
+                text = context.getString(R.string.unfiled)
                 textSize = 13f
                 setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurface, Color.BLACK))
             }
@@ -194,7 +194,7 @@ class FolderTreePanel(
                 layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 18), UiUtils.dp(context, 18)).apply { marginEnd = UiUtils.dp(context, 8) }
             })
             trashLabel.apply {
-                text = "Trash"
+                text = context.getString(R.string.trash)
                 textSize = 13f
                 setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurface, Color.BLACK))
             }

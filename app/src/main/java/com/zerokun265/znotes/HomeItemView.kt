@@ -124,7 +124,7 @@ class HomeItemView(context: Context, private val settings: AppSettings = AppSett
             setImageDrawable(ContextCompat.getDrawable(context, R.drawable.ic_more_vert))
             imageTintList = ColorStateList.valueOf(UiUtils.themeColor(this@HomeItemView, MaterialR.attr.colorOnSurfaceVariant, Color.GRAY))
             background = null
-            contentDescription = "Options"
+            contentDescription = context.getString(R.string.options)
             setPadding(UiUtils.dp(context, 4), UiUtils.dp(context, 4), 0, UiUtils.dp(context, 4))
             setOnClickListener { onMoreClick?.invoke(it) }
         }

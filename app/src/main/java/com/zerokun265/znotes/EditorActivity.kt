@@ -168,7 +168,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         if (granted) {
             if (::audioWidget.isInitialized) audioWidget.onPermissionGranted()
         } else {
-            Toast.makeText(this, "Microphone permission required for audio notes", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.mic_permission_required), Toast.LENGTH_SHORT).show()
         }
     }
     private val settingsLauncher = registerForActivityResult(StartActivityForResult()) {
@@ -1648,7 +1648,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         val modes = HighlighterBlendMode.entries
         MaterialAlertDialogBuilder(this)
             .setTitle(getString(R.string.highlighter_blend_mode))
-            .setSingleChoiceItems(modes.map { it.label }.toTypedArray(), modes.indexOf(appSettings.highlighterBlendMode)) { d, idx ->
+            .setSingleChoiceItems(modes.map { SettingsDialogs.highlighterBlendLabel(this, it) }.toTypedArray(), modes.indexOf(appSettings.highlighterBlendMode)) { d, idx ->
                 d.dismiss()
                 updateAppSettings(appSettings.copy(highlighterBlendMode = modes[idx]), refreshToolbar = false)
             }
@@ -1680,7 +1680,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     override fun onToggleRulerUnits(metric: Boolean) = updateAppSettings(appSettings.copy(rulerMetric = metric), false)
     override fun onPickPalmRejection() {
         SettingsDialogs.pickEnum(this, getString(R.string.palm_rejection),
-            PalmRejectionMode.entries.map { it to SettingsDialogs.palmLabel(it) }, appSettings.palmRejection) {
+            PalmRejectionMode.entries.map { it to SettingsDialogs.palmLabel(this, it) }, appSettings.palmRejection) {
             updateAppSettings(appSettings.copy(palmRejection = it), false)
         }
     }

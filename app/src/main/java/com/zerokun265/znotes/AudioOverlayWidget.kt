@@ -204,7 +204,7 @@ class AudioOverlayWidget(
         }
 
         clipPickerBtn.apply {
-            text = "No clips"
+            text = context.getString(R.string.no_audio_clips)
             textSize = 11f
             setTextColor(onSurface)
             setPadding(UiUtils.dp(context, 8), UiUtils.dp(context, 3), UiUtils.dp(context, 8), UiUtils.dp(context, 3))

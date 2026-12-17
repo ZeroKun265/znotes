@@ -51,7 +51,7 @@ object CoverPickerDialog {
         dialog = MaterialAlertDialogBuilder(context)
             .setTitle(title)
             .setView(recycler)
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(context.getString(R.string.cancel), null)
             .show()
     }
 

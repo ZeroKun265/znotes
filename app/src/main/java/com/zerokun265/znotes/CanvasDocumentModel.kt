@@ -51,6 +51,10 @@ class CanvasDocumentModel {
     private val redoStack = mutableListOf<HistoryEntry>()
     private val assetCache = object : LruCache<String, Bitmap>(16) {}
 
+    // Memoized page layout rects so 120Hz onDraw/onTouchEvent never re-allocates N RectFs per frame!
+    private var cachedLayoutRects: List<RectF>? = null
+    private var cachedLayoutKey: Long = Long.MIN_VALUE
+
     // Live erase transaction (records one undo entry for an entire erase drag)
     private var liveErasePageIdx: Int = -1
     private var liveEraseBefore: PageSnapshot? = null
@@ -257,12 +261,14 @@ class CanvasDocumentModel {
     private fun eraserHitsShape(obj: PageObject, eraserPts: List<Point>, radius: Float): Boolean {
         val cx = obj.x + obj.width * 0.5f
         val cy = obj.y + obj.height * 0.5f
-        val l = obj.x - radius
-        val t = obj.y - radius
-        val r = obj.x + obj.width + radius
-        val b = obj.y + obj.height + radius
+        val pad = radius + obj.strokeWidth * 0.5f
+        val l = obj.x - pad
+        val t = obj.y - pad
+        val r = obj.x + obj.width + pad
+        val b = obj.y + obj.height + pad
         val rot = obj.rotation
         fun testPt(p: Point): Boolean {
+            if (obj.masks.isNotEmpty() && Eraser.isPointInMasks(p, obj.masks)) return false
             val lp = if (kotlin.math.abs(rot) > 0.05f) LassoSelector.rotatePoint(p, cx, cy, -rot) else p
             return lp.x in l..r && lp.y in t..b
         }
@@ -606,9 +612,12 @@ class CanvasDocumentModel {
         var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE
         var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
         selectedStrokes.forEach { s ->
-            s.points.forEach { p ->
-                minX = minOf(minX, p.x); minY = minOf(minY, p.y)
-                maxX = maxOf(maxX, p.x); maxY = maxOf(maxY, p.y)
+            val runs = LassoSelector.visibleStrokeRuns(s)
+            val pts = if (runs.isNotEmpty()) runs.flatten() else s.points
+            val hw = s.width * 0.5f
+            pts.forEach { p ->
+                minX = minOf(minX, p.x - hw); minY = minOf(minY, p.y - hw)
+                maxX = maxOf(maxX, p.x + hw); maxY = maxOf(maxY, p.y + hw)
             }
         }
         selectedObjects.forEach { o ->
@@ -617,7 +626,7 @@ class CanvasDocumentModel {
                 maxX = maxOf(maxX, c.x); maxY = maxOf(maxY, c.y)
             }
         }
-        return if (minX <= maxX) RectF(minX - 16f, minY - 16f, maxX + 16f, maxY + 16f) else null
+        return if (minX <= maxX) RectF(minX - 10f, minY - 10f, maxX + 10f, maxY + 10f) else null
     }
 
     fun moveSelection(dx: Float, dy: Float): Boolean {
@@ -931,6 +940,16 @@ class CanvasDocumentModel {
     }
 
     fun pageLayoutRects(gap: Float = PAGE_GAP): List<RectF> {
+        var key = (currentPages.size.toLong() shl 24) xor gap.toBits().toLong()
+        if (globalTurnHorizontal) key = key xor (1L shl 50)
+        if (globalTwoPageSpread) key = key xor (1L shl 51)
+        for (i in currentPages.indices) {
+            val p = currentPages[i]
+            key = key * 31L + p.width.toBits().toLong() * 17L + p.height.toBits().toLong()
+        }
+        val hit = cachedLayoutRects
+        if (hit != null && cachedLayoutKey == key) return hit
+
         val rects = ArrayList<RectF>(currentPages.size)
         if (globalTwoPageSpread && currentPages.size > 1) {
             if (globalTurnHorizontal) {
@@ -966,6 +985,8 @@ class CanvasDocumentModel {
                     i += 2
                 }
             }
+            cachedLayoutKey = key
+            cachedLayoutRects = rects
             return rects
         }
 
@@ -979,6 +1000,8 @@ class CanvasDocumentModel {
                 pos += p.height + gap
             }
         }
+        cachedLayoutKey = key
+        cachedLayoutRects = rects
         return rects
     }
 

@@ -155,12 +155,12 @@ object ColorPickerDialog {
         dialog = MaterialAlertDialogBuilder(context)
             .setTitle(title)
             .setView(scroll)
-            .setNeutralButton("Custom Color...") { _, _ ->
+            .setNeutralButton(context.getString(R.string.custom_color)) { _, _ ->
                 val base = if (initialColor != 0) initialColor else Color.parseColor("#FF2563EB")
                 val initWithAlpha = if (allowAlpha) Color.argb(alphaByte, Color.red(base), Color.green(base), Color.blue(base)) else base
                 show(context, title, initWithAlpha, allowAlpha = allowAlpha, onPick = onPick)
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(context.getString(R.string.cancel), null)
             .show()
     }
 
@@ -286,11 +286,11 @@ object ColorPickerDialog {
         MaterialAlertDialogBuilder(context)
             .setTitle(title)
             .setView(body)
-            .setPositiveButton("Select") { _, _ ->
+            .setPositiveButton(context.getString(R.string.select)) { _, _ ->
                 val picked = currentColor()
                 onPick(if (allowAlpha && picked == 0) 0x00010101 else picked)
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(context.getString(R.string.cancel), null)
             .show()
     }
 

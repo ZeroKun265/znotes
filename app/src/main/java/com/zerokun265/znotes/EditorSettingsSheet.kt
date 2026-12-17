@@ -150,7 +150,7 @@ object EditorSettingsSheet {
                         cb.onToggleHideBackgroundPattern(it)
                     })
                     contentCol.addView(ui.divider())
-                    contentCol.addView(ui.actionRow(context.getString(R.string.highlighter_blend_mode), settings.highlighterBlendMode.label, R.drawable.ic_highlighter) {
+                    contentCol.addView(ui.actionRow(context.getString(R.string.highlighter_blend_mode), SettingsDialogs.highlighterBlendLabel(context, settings.highlighterBlendMode), R.drawable.ic_highlighter) {
                         dialog.dismiss(); cb.onPickHighlighterBlendMode()
                     })
                     if (doc.kind == NoteKind.NOTEBOOK) {
@@ -195,7 +195,7 @@ object EditorSettingsSheet {
                         cb.onToggleDoubleTapZoom(it)
                     })
                     contentCol.addView(ui.divider())
-                    contentCol.addView(ui.actionRow(context.getString(R.string.palm_rejection), SettingsDialogs.palmLabel(settings.palmRejection), R.drawable.ic_pan) {
+                    contentCol.addView(ui.actionRow(context.getString(R.string.palm_rejection), SettingsDialogs.palmLabel(context, settings.palmRejection), R.drawable.ic_pan) {
                         dialog.dismiss(); cb.onPickPalmRejection()
                     })
                     contentCol.addView(ui.divider())

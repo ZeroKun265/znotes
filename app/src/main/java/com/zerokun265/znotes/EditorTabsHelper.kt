@@ -188,7 +188,7 @@ class EditorTabsHelper(
             setOnClickListener { onClick() }
         }
 
-        view.addView(navIcon(R.drawable.ic_arrow_back, "Back", onBack))
+        view.addView(navIcon(R.drawable.ic_arrow_back, context.getString(R.string.desc_back), onBack))
 
         view.addView(
             tabRecycler,
@@ -206,21 +206,21 @@ class EditorTabsHelper(
         }
         view.addView(addTabBtn)
 
-        undoBtn = navIcon(R.drawable.ic_undo, "Undo", onUndo)
-        redoBtn = navIcon(R.drawable.ic_redo, "Redo", onRedo)
-        pagesBtn = navIcon(R.drawable.ic_pages, "Pages", onPages)
-        layersBtn = navIcon(R.drawable.ic_layers, "Layers", onLayers)
+        undoBtn = navIcon(R.drawable.ic_undo, context.getString(R.string.desc_undo), onUndo)
+        redoBtn = navIcon(R.drawable.ic_redo, context.getString(R.string.desc_redo), onRedo)
+        pagesBtn = navIcon(R.drawable.ic_pages, context.getString(R.string.desc_pages), onPages)
+        layersBtn = navIcon(R.drawable.ic_layers, context.getString(R.string.desc_layers), onLayers)
         patternBtn = navIcon(
             if (patternHidden) R.drawable.ic_pattern_off else R.drawable.ic_pattern_on,
             context.getString(R.string.es_hide_pattern),
             onToggleHidePattern
         )
-        audioBtn = navIcon(R.drawable.ic_mic, "Audio Notes", onAudio)
-        searchBtn = navIcon(android.R.drawable.ic_menu_search, "Search", onSearch)
-        readBtn = navIcon(R.drawable.ic_read_mode, "Reading Mode", onToggleReadingMode)
-        settingsBtn = navIcon(R.drawable.ic_settings, "Editor Settings", onSettings)
+        audioBtn = navIcon(R.drawable.ic_mic, context.getString(R.string.desc_audio_notes), onAudio)
+        searchBtn = navIcon(android.R.drawable.ic_menu_search, context.getString(R.string.desc_search), onSearch)
+        readBtn = navIcon(R.drawable.ic_read_mode, context.getString(R.string.desc_reading_mode), onToggleReadingMode)
+        settingsBtn = navIcon(R.drawable.ic_settings, context.getString(R.string.desc_editor_settings), onSettings)
         editModePill = TextView(context).apply {
-            text = "✎ Edit"
+            text = "✎ ${context.getString(R.string.action_edit)}"
             textSize = 12f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnPrimaryContainer, Color.BLACK))
@@ -436,7 +436,7 @@ class EditorTabsHelper(
             .setTitle(if (existing != null) context.getString(R.string.tab_rename_group) else context.getString(R.string.tab_new_group))
             .setView(box)
             .setPositiveButton(R.string.ok) { _, _ ->
-                val name = input.text.toString().trim().ifEmpty { "Group" }
+                val name = input.text.toString().trim().ifEmpty { context.getString(R.string.tab_group_default_name) }
                 val next = if (existing != null) {
                     currentGroups.map { if (it.id == existing.id) it.copy(name = name, color = pickedColor) else it }
                 } else {

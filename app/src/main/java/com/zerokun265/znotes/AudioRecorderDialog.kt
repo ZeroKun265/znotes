@@ -60,7 +60,7 @@ object AudioRecorderDialog {
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 })
                 row.addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
-                    text = "Play"
+                    text = context.getString(R.string.play)
                     setOnClickListener {
                         val bytes = doc.assets[clip.assetPath] ?: return@setOnClickListener
                         player?.release()
@@ -75,7 +75,7 @@ object AudioRecorderDialog {
                     }
                 })
                 row.addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
-                    text = "Del"
+                    text = context.getString(R.string.action_delete)
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                         marginStart = UiUtils.dp(context, 6)
                     }
@@ -91,7 +91,7 @@ object AudioRecorderDialog {
         rebuildClips()
 
         val recBtn = MaterialButton(context)
-        recBtn.text = "Start Recording"
+        recBtn.text = context.getString(R.string.start_recording)
         recBtn.setOnClickListener {
             if (recorder == null) {
                 if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -110,17 +110,17 @@ object AudioRecorderDialog {
                     recorder = r
                     recordingFile = outFile
                     recordStartMs = System.currentTimeMillis()
-                    recBtn.text = "Stop Recording"
-                    statusLabel.text = "Recording..."
+                    recBtn.text = context.getString(R.string.stop_recording)
+                    statusLabel.text = context.getString(R.string.recording_status)
                 }.onFailure {
                     r.release()
-                    Toast.makeText(context, "Mic unavailable: ${it.message}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, context.getString(R.string.mic_unavailable, it.message ?: ""), Toast.LENGTH_SHORT).show()
                 }
             } else {
                 runCatching { recorder?.stop() }
                 recorder?.release()
                 recorder = null
-                recBtn.text = "Start Recording"
+                recBtn.text = context.getString(R.string.start_recording)
                 val f = recordingFile
                 if (f != null && f.exists() && f.length() > 0) {
                     val bytes = f.readBytes()
@@ -155,14 +155,14 @@ object AudioRecorderDialog {
         }
 
         dialog = MaterialAlertDialogBuilder(context)
-            .setTitle("Audio Notes")
+            .setTitle(context.getString(R.string.es_audio_notes))
             .setView(body)
             .setOnDismissListener {
                 runCatching { recorder?.stop() }
                 recorder?.release()
                 player?.release()
             }
-            .setPositiveButton("Close", null)
+            .setPositiveButton(context.getString(R.string.close), null)
             .show()
     }
 }

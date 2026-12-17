@@ -4,7 +4,7 @@ ZNotes is a free, open-source handwriting and PDF note-taking app for Android ta
 
 I started building it because I wanted an offline Android note app with tablet features (proper stylus/palm rejection, infinite whiteboards, good PDF annotation, study tape, split screen, etc.) without subscriptions, accounts, or locked-in proprietary file formats. It takes a lot of feature inspiration from FreeNotes while sticking to Material You and staying completely FOSS.
 
-> **Status:** Alpha / Release Candidate (`v0.3-rc4`). The app is usable day-to-day, things are still actively changing, and bug reports are welcome.
+> **Status:** Alpha / Release Candidate (`v0.3-rc5`). The app is usable day-to-day, things are still actively changing, and bug reports are welcome.
 
 ## What it does
 

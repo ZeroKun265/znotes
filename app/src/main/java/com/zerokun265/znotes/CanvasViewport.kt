@@ -14,6 +14,7 @@ import android.widget.OverScroller
 import com.zerokun265.znotes.core.HighlighterBlendMode
 import com.zerokun265.znotes.core.LassoSelector
 import com.zerokun265.znotes.core.NoteKind
+import com.zerokun265.znotes.core.Page
 import com.zerokun265.znotes.core.PageObject
 import com.zerokun265.znotes.core.Point
 import com.zerokun265.znotes.core.SmartDarkColors
@@ -410,6 +411,33 @@ class CanvasViewport {
         if (rulerVisible) drawRuler(canvas)
     }
 
+    // Memoized background Page for active Lasso drags so GPU RenderNode cache stays 100% hot across all 120Hz frames!
+    private var cachedLassoSrcPage: Page? = null
+    private var cachedLassoStrokesRef: List<Stroke>? = null
+    private var cachedLassoObjectsRef: List<PageObject>? = null
+    private var cachedLassoBgPage: Page? = null
+
+    private fun getLassoBackgroundPage(page: Page, model: CanvasDocumentModel): Page {
+        if (cachedLassoSrcPage === page &&
+            cachedLassoStrokesRef === model.selectedStrokes &&
+            cachedLassoObjectsRef === model.selectedObjects &&
+            cachedLassoBgPage != null
+        ) {
+            return cachedLassoBgPage!!
+        }
+        val sSet = model.selectedStrokes.toHashSet()
+        val oIds = model.selectedObjects.map { it.id }.toHashSet()
+        val filtered = page.copy(
+            strokes = page.strokes.filterNot { it in sSet },
+            objects = page.objects.filterNot { it.id in oIds }
+        )
+        cachedLassoSrcPage = page
+        cachedLassoStrokesRef = model.selectedStrokes
+        cachedLassoObjectsRef = model.selectedObjects
+        cachedLassoBgPage = filtered
+        return filtered
+    }
+
     private fun drawWhiteboard(canvas: Canvas, p: DrawParams) {
         val page = p.model.pages().firstOrNull() ?: return
         val wl = (-panX) / zoom; val wt = (-panY) / zoom
@@ -422,28 +450,33 @@ class CanvasViewport {
             val patColor = if (dark) SmartDarkColors.invertInk(page.patternColor) else page.patternColor
             PageRenderer.drawPattern(canvas, page.template, page.patternSpacing, patColor, wl, wt, wr, wb, patternPaint, zoom)
         }
-        val visibleLayers = page.layers.filter { it.visible }.map { it.id }.toSet()
         val liveLassoTransform = p.model.lassoPageIdx == 0 && p.lassoOrigBounds != null && p.lassoPreviewRect != null
-        val lassoStrokeSet = if (liveLassoTransform) p.model.selectedStrokes.toHashSet() else emptySet()
-        val lassoObjIds = if (liveLassoTransform) p.model.selectedObjects.map { it.id }.toHashSet() else emptySet()
-        page.objects.filter { it.layerId in visibleLayers && it.id != p.editingObjectId && it.id !in lassoObjIds }.forEach { obj ->
-            val adjusted = applySelectedObjectPreview(obj, 0, p)
-            PageRenderer.drawObject(canvas, adjusted, { k -> p.model.assetBitmap(k) }, strokePaint, bitmapPaint, dark)
+        val movingObj = p.model.selectedObjectPageIdx == 0 && (p.objPreviewRect != null || p.objPreviewRotationDeg != null)
+        val displayPage = if (liveLassoTransform) getLassoBackgroundPage(page, p.model) else page
+        val hideObjId = when {
+            p.editingObjectId != null -> p.editingObjectId
+            movingObj -> p.model.selectedObjectId
+            else -> null
         }
-        page.layers.filter { it.visible }.forEach { layer ->
-            val layerStrokes = page.strokes.filter { it.layerId == layer.id && it !in lassoStrokeSet }
-            val liveMask = if (p.activePageIdx == 0) p.liveEraseMask?.takeIf { it.layerId == layer.id } else null
-            PageRenderer.drawLayerStrokes(
-                canvas = canvas,
-                strokes = layerStrokes,
-                liveMask = liveMask,
-                strokePaint = strokePaint,
-                smartDarkInversion = dark,
-                allTapeRevealed = p.model.doc.allTapeRevealed,
-                highlighterBlendMode = p.highlighterBlendMode,
-                audioReplayClipId = p.audioReplayClipId,
-                audioReplayPosMs = p.audioReplayPosMs
-            )
+        PageRenderer.drawWhiteboardContent(
+            canvas = canvas,
+            page = displayPage,
+            assetLookup = { k -> p.model.assetBitmap(k) },
+            strokePaint = strokePaint,
+            bitmapPaint = bitmapPaint,
+            smartDarkInversion = dark,
+            allTapeRevealed = p.model.doc.allTapeRevealed,
+            highlighterBlendMode = p.highlighterBlendMode,
+            hiddenObjectId = hideObjId,
+            liveEraseMask = if (p.activePageIdx == 0) p.liveEraseMask else null,
+            audioReplayClipId = p.audioReplayClipId,
+            audioReplayPosMs = p.audioReplayPosMs
+        )
+        if (movingObj) {
+            p.model.selectedObject()?.let { obj ->
+                val adjusted = applySelectedObjectPreview(obj, 0, p)
+                PageRenderer.drawObject(canvas, adjusted, { k -> p.model.assetBitmap(k) }, strokePaint, bitmapPaint, dark)
+            }
         }
         drawPageOverlays(canvas, 0, p)
     }
@@ -454,7 +487,7 @@ class CanvasViewport {
         val vl = (-panX) / zoom; val vt = (-panY) / zoom
         val vr = (p.viewWidth - panX) / zoom; val vb = (p.viewHeight - panY) / zoom
 
-        val movingObj = p.objPreviewRect != null && p.model.selectedObjectPageIdx in pages.indices
+        val movingObj = (p.objPreviewRect != null || p.objPreviewRotationDeg != null) && p.model.selectedObjectPageIdx in pages.indices
         val movingLasso = p.lassoOrigBounds != null && p.lassoPreviewRect != null && p.model.lassoPageIdx in pages.indices
 
         for (i in pages.indices) {
@@ -466,20 +499,16 @@ class CanvasViewport {
             canvas.translate(r.left, r.top)
             canvas.drawRect(6f, 8f, page.width + 6f, page.height + 8f, shadowPaint)
 
-            val displayPage = when {
-                movingLasso && p.model.lassoPageIdx == i -> {
-                    val sSet = p.model.selectedStrokes.toHashSet()
-                    val oIds = p.model.selectedObjects.map { it.id }.toHashSet()
-                    page.copy(
-                        strokes = page.strokes.filterNot { it in sSet },
-                        objects = page.objects.filterNot { it.id in oIds }
-                    )
-                }
-                movingObj && p.model.selectedObjectPageIdx == i ->
-                    page.copy(objects = page.objects.filterNot { it.id == p.model.selectedObjectId })
-                p.model.selectedObjectPageIdx == i && p.objPreviewRotationDeg != null ->
-                    page.copy(objects = page.objects.map { applySelectedObjectPreview(it, i, p) })
-                else -> page
+            // Keep exact Page identity during object/lasso drags so GPU RenderNode cache hits 100% at 120Hz!
+            val displayPage = if (movingLasso && p.model.lassoPageIdx == i) {
+                getLassoBackgroundPage(page, p.model)
+            } else {
+                page
+            }
+            val effectiveHiddenObjId = when {
+                p.editingObjectId != null -> p.editingObjectId
+                movingObj && p.model.selectedObjectPageIdx == i -> p.model.selectedObjectId
+                else -> null
             }
 
             // Visually clip all page strokes, objects, live drawing, and laser strictly to page bounds!
@@ -502,7 +531,7 @@ class CanvasViewport {
                 smartDarkInversion = p.smartDarkPaper,
                 allTapeRevealed = p.model.doc.allTapeRevealed,
                 highlighterBlendMode = p.highlighterBlendMode,
-                hiddenObjectId = p.editingObjectId,
+                hiddenObjectId = effectiveHiddenObjId,
                 liveEraseMask = if (p.activePageIdx == i) p.liveEraseMask else null,
                 audioReplayClipId = p.audioReplayClipId,
                 audioReplayPosMs = p.audioReplayPosMs,
@@ -741,15 +770,41 @@ class CanvasViewport {
         }
 
         if (showRotateHandle) {
-            val rotOffset = rotateHandleOffsetWorld()
-            val rotR = (15f / zoom).coerceIn(8.5f, 30f)
+            val handleOffset = rotateHandleOffsetWorld()
+            val handleR = (15f / zoom).coerceIn(8.5f, 30f)
+
+            // Top Move handle (easy drag-to-move even on tiny selections without accidentally stretching!)
+            val moveCx = rect.centerX()
+            val moveCy = rect.top - handleOffset
+            canvas.drawLine(moveCx, rect.top, moveCx, moveCy + handleR, objSelPaint)
+            canvas.drawCircle(moveCx, moveCy, handleR, objHandleFill)
+            canvas.drawCircle(moveCx, moveCy, handleR, objSelPaint)
+            // Crisp 4-way move arrows icon drawn directly as vector geometry
+            val arm = handleR * 0.56f
+            val tip = handleR * 0.24f
+            val prevW = objSelPaint.strokeWidth
+            objSelPaint.strokeWidth = (strokeW * 0.85f).coerceAtLeast(1.2f)
+            canvas.drawLine(moveCx - arm, moveCy, moveCx + arm, moveCy, objSelPaint)
+            canvas.drawLine(moveCx, moveCy - arm, moveCx, moveCy + arm, objSelPaint)
+            // Arrowheads (top, bottom, left, right)
+            canvas.drawLine(moveCx - tip, moveCy - arm + tip, moveCx, moveCy - arm, objSelPaint)
+            canvas.drawLine(moveCx + tip, moveCy - arm + tip, moveCx, moveCy - arm, objSelPaint)
+            canvas.drawLine(moveCx - tip, moveCy + arm - tip, moveCx, moveCy + arm, objSelPaint)
+            canvas.drawLine(moveCx + tip, moveCy + arm - tip, moveCx, moveCy + arm, objSelPaint)
+            canvas.drawLine(moveCx - arm + tip, moveCy - tip, moveCx - arm, moveCy, objSelPaint)
+            canvas.drawLine(moveCx - arm + tip, moveCy + tip, moveCx - arm, moveCy, objSelPaint)
+            canvas.drawLine(moveCx + arm - tip, moveCy - tip, moveCx + arm, moveCy, objSelPaint)
+            canvas.drawLine(moveCx + arm - tip, moveCy + tip, moveCx + arm, moveCy, objSelPaint)
+            objSelPaint.strokeWidth = prevW
+
+            // Bottom Rotate handle
             val rotCx = rect.centerX()
-            val rotCy = rect.bottom + rotOffset
-            canvas.drawLine(rotCx, rect.bottom, rotCx, rotCy - rotR, objSelPaint)
-            canvas.drawCircle(rotCx, rotCy, rotR, objHandleFill)
-            canvas.drawCircle(rotCx, rotCy, rotR, objSelPaint)
-            rotIconPaint.textSize = rotR * 1.35f
-            canvas.drawText("↻", rotCx, rotCy + rotR * 0.45f, rotIconPaint)
+            val rotCy = rect.bottom + handleOffset
+            canvas.drawLine(rotCx, rect.bottom, rotCx, rotCy - handleR, objSelPaint)
+            canvas.drawCircle(rotCx, rotCy, handleR, objHandleFill)
+            canvas.drawCircle(rotCx, rotCy, handleR, objSelPaint)
+            rotIconPaint.textSize = handleR * 1.35f
+            canvas.drawText("↻", rotCx, rotCy + handleR * 0.45f, rotIconPaint)
         }
         canvas.restore()
 
@@ -761,7 +816,8 @@ class CanvasViewport {
             val tw = angleBadgeTextPaint.measureText(deg)
             val th = angleBadgeTextPaint.textSize
             val bx = rect.centerX()
-            val by = rect.top - (26f / zoom).coerceIn(14f, 52f)
+            val topClearance = if (showRotateHandle) rotateHandleOffsetWorld() + (34f / zoom).coerceIn(18f, 62f) else (26f / zoom).coerceIn(14f, 52f)
+            val by = rect.top - topClearance
             val br = RectF(bx - tw * 0.5f - padX, by - th * 0.5f - padY, bx + tw * 0.5f + padX, by + th * 0.5f + padY)
             canvas.drawRoundRect(br, br.height() * 0.5f, br.height() * 0.5f, angleBadgeBgPaint)
             canvas.drawText(deg, bx, by + th * 0.36f, angleBadgeTextPaint)

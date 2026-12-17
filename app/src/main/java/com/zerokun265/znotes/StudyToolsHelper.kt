@@ -51,7 +51,7 @@ object StudyToolsHelper {
     }
 
     fun showPageSearchDialog(context: Context, doc: NotebookDoc, onJumpPage: (Int) -> Unit) {
-        val input = EditText(context).apply { hint = "Search text, sticky notes, links, outlines..."; setSingleLine(true) }
+        val input = EditText(context).apply { hint = context.getString(R.string.search_doc_hint); setSingleLine(true) }
         val resultsCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         lateinit var dialog: androidx.appcompat.app.AlertDialog
 
@@ -83,7 +83,7 @@ object StudyToolsHelper {
             }
             if (matches.isEmpty()) {
                 resultsCol.addView(TextView(context).apply {
-                    text = "No matches found"
+                    text = context.getString(R.string.no_matches_found)
                     setPadding(0, UiUtils.dp(context, 8), 0, 0)
                     setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurfaceVariant, Color.GRAY))
                 })
@@ -101,7 +101,7 @@ object StudyToolsHelper {
         }
 
         val searchBtn = MaterialButton(context).apply {
-            text = "Search"
+            text = context.getString(R.string.search)
             setOnClickListener { search(input.text.toString()) }
         }
         val body = LinearLayout(context).apply {
@@ -138,7 +138,7 @@ object StudyToolsHelper {
         var textColor = existing?.color ?: defaultColor
 
         val input = EditText(context).apply {
-            hint = "Enter text..."
+            hint = context.getString(R.string.enter_text_hint)
             setText(existing?.text.orEmpty())
             minLines = 3
         }
@@ -263,7 +263,7 @@ object StudyToolsHelper {
         )
         var chosenBg = existing?.bgColor?.takeIf { it != 0 } ?: stickyColors.first()
         val input = EditText(context).apply {
-            hint = "Write a sticky note..."
+            hint = context.getString(R.string.write_sticky_hint)
             setText(existing?.text.orEmpty())
             minLines = 4
         }
@@ -334,12 +334,12 @@ object StudyToolsHelper {
         onSave: (PageObject) -> Unit
     ) {
         val labelInput = EditText(context).apply {
-            hint = "Link label (e.g. See Chapter 2 or Reference)"
+            hint = context.getString(R.string.link_label_hint)
             setText(existing?.text.orEmpty())
             setSingleLine(true)
         }
         val urlInput = EditText(context).apply {
-            hint = "External URL (https://...) — leave empty for page link"
+            hint = context.getString(R.string.link_url_hint)
             setText(existing?.linkUrl.orEmpty())
             setSingleLine(true)
         }
@@ -430,7 +430,7 @@ object StudyToolsHelper {
 
         val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         row.addView(MaterialButton(context).apply {
-            text = "Start / Pause"
+            text = context.getString(R.string.start_pause)
             setOnClickListener {
                 running = !running
                 handler.removeCallbacks(tick)

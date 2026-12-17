@@ -272,4 +272,279 @@
     <string name="stickers_importing">Importazione adesivo…</string>
     <string name="stickers_import_ok">Adesivo aggiunto: %1$s</string>
     <string name="stickers_import_failed">Impossibile importare il file adesivo</string>
+
+    <!-- Settings Option Labels & Dialogs -->
+    <string name="close">Chiudi</string>
+    <string name="create">Crea</string>
+    <string name="save">Salva</string>
+    <string name="rename">Rinomina</string>
+    <string name="apply">Applica</string>
+    <string name="reset">Ripristina</string>
+    <string name="reset_defaults">Ripristina predefiniti</string>
+    <string name="select">Seleziona</string>
+    <string name="custom_color">Colore personalizzato…</string>
+    <string name="pick">Scegli</string>
+    <string name="remove">Rimuovi</string>
+    <string name="jump">Vai</string>
+    <string name="go">Vai</string>
+    <string name="play">Riproduci</string>
+    <string name="selected_suffix">%1$s (Selezionata)</string>
+
+    <string name="view_mode_system">Segui sistema</string>
+    <string name="view_mode_light">Chiaro</string>
+    <string name="view_mode_dark">Scuro</string>
+    <string name="view_mode_oled">Nero assoluto (OLED)</string>
+
+    <string name="theme_dynamic">Dinamico (Material You)</string>
+    <string name="theme_blue">Blu Oceano</string>
+    <string name="theme_purple">Viola Reale</string>
+    <string name="theme_emerald">Verde Smeraldo</string>
+    <string name="theme_amber">Ambra Calda</string>
+    <string name="theme_rose">Rosa Cremisi</string>
+    <string name="theme_teal">Verde Petrolio</string>
+    <string name="theme_indigo">Indaco</string>
+    <string name="theme_orange">Arancio Tramonto</string>
+    <string name="theme_slate">Ardesia Grafite</string>
+    <string name="theme_mint">Menta Fresca</string>
+    <string name="theme_pink">Rosa Magenta</string>
+
+    <string name="icon_blue">Blu Classico</string>
+    <string name="icon_light">Chiaro Minimale</string>
+    <string name="icon_oled">Nero OLED</string>
+    <string name="icon_amber">Ambra Calda</string>
+    <string name="icon_emerald">Verde Smeraldo</string>
+    <string name="icon_purple">Viola Reale</string>
+    <string name="icon_rose">Rosa Cremisi</string>
+    <string name="icon_teal">Verde Petrolio</string>
+
+    <string name="palm_strict">Rigoroso (Consigliato)</string>
+    <string name="palm_balanced">Bilanciato</string>
+    <string name="palm_off">Disattivato</string>
+
+    <string name="stylus_act_off">Disattivato</string>
+    <string name="stylus_act_none">Nessuna</string>
+    <string name="stylus_act_hold_eraser">Tieni premuto per gomma</string>
+    <string name="stylus_act_eraser_hold">Gomma (Tieni premuto)</string>
+    <string name="stylus_act_toggle_pen_eraser">Alterna Penna / Gomma</string>
+    <string name="stylus_act_highlighter_hold">Evidenziatore (Tieni premuto)</string>
+    <string name="stylus_act_pan_hold">Mano / Sposta (Tieni premuto)</string>
+    <string name="stylus_act_switch_eraser">Passa alla gomma</string>
+    <string name="stylus_act_switch_lasso">Passa al lazo</string>
+    <string name="stylus_act_switch_brush">Passa al pennello</string>
+    <string name="stylus_act_switch_last_tool">Torna allo strumento precedente</string>
+    <string name="stylus_act_undo">Annulla</string>
+    <string name="stylus_act_redo">Ripeti</string>
+
+    <string name="lang_system">Segui sistema</string>
+    <string name="lang_english">English</string>
+    <string name="lang_italian">Italiano</string>
+
+    <string name="trash_instant">Immediato (Disattiva cestino)</string>
+    <string name="trash_7d">7 giorni</string>
+    <string name="trash_14d">14 giorni</string>
+    <string name="trash_30d">30 giorni</string>
+    <string name="trash_60d">60 giorni</string>
+    <string name="trash_90d">90 giorni</string>
+    <string name="trash_never">Mai</string>
+
+    <string name="blend_normal">Normale (Traslucido)</string>
+    <string name="blend_multiply">Moltiplica</string>
+    <string name="blend_screen">Scolora</string>
+
+    <string name="cloud_gdrive_detail">La sincronizzazione con Google Drive è prevista in un aggiornamento futuro. Usa il backup ZIP locale qui sotto per trasferire le tue note in qualsiasi momento.</string>
+    <string name="cloud_onedrive_detail">La sincronizzazione con OneDrive è prevista in un aggiornamento futuro. Usa il backup ZIP locale qui sotto per trasferire le tue note in qualsiasi momento.</string>
+    <string name="cloud_nextcloud_detail">La sincronizzazione Nextcloud WebDAV è prevista in una futura versione FOSS.</string>
+    <string name="stylus_bound_sub">Associato: %1$s (codice=%2$d, scan=%3$d)</string>
+    <string name="stylus_detected_status">Rilevato: %1$s (%2$s) → %3$s</string>
+    <string name="stylus_holding_erase">Pulsante pennino premuto → Gomma attiva</string>
+    <string name="stylus_released_erase">Pulsante pennino rilasciato → Strumento precedente</string>
+    <string name="stylus_raw_key">Tasto grezzo: %1$s (codice=%2$d, scan=%3$d, disp=%4$s)</string>
+    <string name="stylus_detect_dialog_title">Rileva pulsante pennino</string>
+    <string name="stylus_detect_dialog_msg">Premi o fai doppio clic sul pulsante del pennino ora…\n\nNota: se una scorciatoia di sistema del tablet intercetta il pulsante prima dell\'app, controlla Impostazioni Tablet → Scorciatoie pennino.</string>
+    <string name="stylus_bind_detected">Associa rilevato</string>
+    <string name="stylus_clear_binding">Rimuovi associazione</string>
+    <string name="stylus_bound_toast">Pulsante pennino associato!</string>
+    <string name="stylus_none_detected_toast">Nessuna pressione ancora rilevata</string>
+    <string name="stylus_detected_raw_detail">Rilevato!\n\nTasto: %1$s\nkeyCode = %2$d\nscanCode = %3$d\nDispositivo: %4$s\n\nTocca “Associa rilevato” per salvare.</string>
+    <string name="stylus_detected_desc_detail">Rilevato!\n\n%1$s\n\nTocca “Associa rilevato” per salvare.</string>
+    <string name="settings_exported_toast">Impostazioni, modelli e palette esportati</string>
+    <string name="settings_imported_toast">Impostazioni, modelli e palette importati</string>
+    <string name="import_failed">Importazione fallita</string>
+    <string name="backup_exported_toast">Backup esportato</string>
+    <string name="backup_restored_title">Backup ripristinato</string>
+    <string name="backup_restored_msg">Libreria e %1$d quaderni ripristinati.</string>
+    <string name="restore_failed">Ripristino fallito</string>
+
+    <!-- Home Menus, Dialogs & Batch Actions -->
+    <string name="sort_name">Nome (A–Z)</string>
+    <string name="sort_modified">Data di modifica</string>
+    <string name="sort_created">Data di creazione</string>
+    <string name="sort_custom">Personalizzato (Trascina)</string>
+    <string name="pin_folders_top">Fissa cartelle in alto</string>
+    <string name="select_all">Seleziona tutto</string>
+    <string name="empty_trash">Svuota cestino</string>
+    <string name="empty_trash_title">Svuotare il cestino?</string>
+    <string name="empty_trash_msg">Tutti gli elementi nel cestino saranno eliminati definitivamente.</string>
+    <string name="search">Cerca</string>
+    <string name="search_name_hint">Cerca per nome…</string>
+    <string name="action_select">Seleziona</string>
+    <string name="options">Opzioni</string>
+    <string name="delete_forever_title">Eliminare definitivamente?</string>
+    <string name="delete_folder_forever_msg">La cartella e tutto il suo contenuto andranno persi definitivamente.</string>
+    <string name="move_folder">Sposta cartella</string>
+    <string name="delete_folder_title">Eliminare cartella?</string>
+    <string name="move_folder_trash_title">Spostare cartella nel cestino?</string>
+    <string name="delete_folder_instant_msg">Le sottocartelle verranno rimosse; le note all\'interno passeranno a Tutte le note.</string>
+    <string name="move_folder_trash_msg">La cartella e le sue note verranno spostate nel cestino.</string>
+    <string name="delete_note_forever_title">Eliminare “%1$s” definitivamente?</string>
+    <string name="cannot_be_undone">Questa azione non può essere annullata.</string>
+    <string name="add_to_favorites">Aggiungi ai preferiti</string>
+    <string name="remove_from_favorites">Rimuovi dai preferiti</string>
+    <string name="add_cover">Aggiungi copertina</string>
+    <string name="change_remove_cover">Cambia / Rimuovi copertina</string>
+    <string name="move_to_folder">Sposta in cartella</string>
+    <string name="delete_note_title">Eliminare “%1$s”?</string>
+    <string name="move_to_trash_title">Spostare nel cestino?</string>
+    <string name="delete_note_instant_msg">Questa nota verrà eliminata definitivamente.</string>
+    <string name="move_note_trash_msg">Questa nota verrà spostata nel cestino.</string>
+    <string name="notebook_cover_title">Copertina quaderno</string>
+    <string name="importing_type">Importazione %1$s…</string>
+    <string name="could_not_read_file">Impossibile leggere il file selezionato.</string>
+    <string name="quick_note_prefix">Nota rapida</string>
+    <string name="exported_successfully">Esportato con successo</string>
+    <string name="restored_items_toast">Ripristinati %1$d elementi</string>
+    <string name="no_notes_to_export">Nessuna nota selezionata da esportare</string>
+    <string name="export_single_title">Esporta “%1$s”</string>
+    <string name="export_multi_zip_title">Esporta %1$d note (ZIP)</string>
+    <string name="select_two_to_merge">Seleziona almeno 2 note da unire</string>
+    <string name="whiteboards_cannot_merge">Le lavagne non possono essere unite</string>
+    <string name="merged_into_toast">Unite in “%1$s”</string>
+    <string name="merged_name_hint">Nome quaderno unito</string>
+    <string name="merge_order_hint">Trascina per impostare l\'ordine (gli originali restano intatti)</string>
+
+    <!-- Templates, Palettes, Tags, Security -->
+    <string name="page_template_title">Modello pagina</string>
+    <string name="this_page">Questa pagina</string>
+    <string name="all_pages">Tutte le pagine</string>
+    <string name="page_size_title">Formato pagina</string>
+    <string name="folder_name_hint">Nome cartella</string>
+    <string name="folder_color_label">Colore cartella</string>
+    <string name="global_palettes_title">Palette globali (%1$s)</string>
+    <string name="new_global_palette_title">Nuova palette globale</string>
+    <string name="palette_name_hint">Nome palette</string>
+    <string name="no_tags_yet_hint">Nessun tag ancora. Creane uno sotto.</string>
+    <string name="tag_name_hint">Nome tag</string>
+    <string name="no_tags_created_yet">Nessun tag creato</string>
+    <string name="clear_tag_filters">Cancella filtri tag</string>
+    <string name="customize_toolbar_title">Personalizza barra strumenti</string>
+    <string name="notebook_locked_title">Quaderno bloccato</string>
+    <string name="enter_pin_msg">Inserisci il PIN per aprire questo quaderno.</string>
+    <string name="enter_pin_hint">Inserisci PIN</string>
+    <string name="unlock">Sblocca</string>
+    <string name="incorrect_pin">PIN errato</string>
+    <string name="notebook_lock_title">Blocco quaderno</string>
+    <string name="set_pin_title">Imposta PIN quaderno</string>
+    <string name="enter_4_digit_pin_hint">Inserisci PIN di almeno 4 cifre</string>
+    <string name="pin_min_4_digits">Il PIN deve avere almeno 4 cifre</string>
+    <string name="no_history_versions">Nessuna versione cronologia salvata</string>
+    <string name="restore_history_title">Ripristina versione cronologia</string>
+    <string name="could_not_read_snapshot">Impossibile leggere lo snapshot</string>
+
+    <!-- Editor Chrome, Popovers & Tools -->
+    <string name="desc_back">Indietro</string>
+    <string name="desc_undo">Annulla</string>
+    <string name="desc_redo">Ripeti</string>
+    <string name="desc_pages">Pagine</string>
+    <string name="desc_layers">Livelli</string>
+    <string name="desc_audio_notes">Note audio</string>
+    <string name="desc_search">Cerca</string>
+    <string name="desc_reading_mode">Modalità lettura</string>
+    <string name="desc_editor_settings">Impostazioni editor</string>
+    <string name="desc_customize_toolbar">Personalizza barra strumenti</string>
+    <string name="desc_page_options">Opzioni pagina</string>
+    <string name="tab_group_default_name">Gruppo</string>
+    <string name="active_layer_locked">Il livello attivo è bloccato</string>
+    <string name="mic_permission_required">Permesso microfono richiesto per le note audio</string>
+    <string name="added_to_outline">Aggiunto all\'indice</string>
+
+    <string name="brush_icon_color_label">Colore icona barra (distingui più strumenti)</string>
+    <string name="brush_active_palette">Palette globale attiva: %1$s (Cambia…)</string>
+    <string name="brush_width">Spessore</string>
+    <string name="brush_opacity">Opacità</string>
+    <string name="brush_feather">Grana / Sfumatura matita</string>
+    <string name="brush_round_ends">Estremità arrotondate (Off = Piatte)</string>
+    <string name="brush_line_style">Stile linea</string>
+    <string name="brush_stability">Stabilità / Levigatura</string>
+    <string name="brush_straight_line">Disegna in linea retta</string>
+    <string name="brush_tape_width">Larghezza nastro</string>
+    <string name="brush_tape_pattern">Trama nastro (colorata dalla palette)</string>
+    <string name="brush_tape_mode">Modalità disegno nastro</string>
+    <string name="tape_mode_draw">Mano libera</string>
+    <string name="tape_mode_line">Linea retta</string>
+    <string name="tape_mode_rect">Rettangolo</string>
+    <string name="brush_show_all_tape">Mostra tutti i nastri</string>
+    <string name="brush_hide_all_tape">Nascondi tutti i nastri</string>
+    <string name="brush_precision_eraser">Gomma di precisione (Cancella parzialmente)</string>
+    <string name="brush_erase_hl_only">Cancella solo evidenziatore</string>
+    <string name="brush_erase_tape_only">Cancella solo nastri di studio</string>
+    <string name="brush_erase_shapes_only">Cancella solo forme</string>
+    <string name="brush_auto_deselect">Torna allo strumento dopo la gomma</string>
+    <string name="brush_clear_page">Pulisci l\'intera pagina</string>
+    <string name="brush_text_fit_page">Adatta alla larghezza pagina</string>
+    <string name="brush_text_bold">Grassetto predefinito</string>
+    <string name="brush_text_italic">Corsivo predefinito</string>
+    <string name="brush_text_underline">Sottolineato predefinito</string>
+    <string name="brush_lasso_box_mode">Selezione rettangolare (Off = Mano libera)</string>
+    <string name="brush_lasso_types">Tipi di contenuto da selezionare</string>
+    <string name="brush_lasso_ink">Scrittura a mano (Penna / Biro / Matita)</string>
+    <string name="brush_lasso_hl">Evidenziatore</string>
+    <string name="brush_lasso_tape">Nastro di studio</string>
+    <string name="brush_lasso_objects">Oggetti (Testo, Immagini, Adesivi, Note, Link)</string>
+    <string name="brush_paste_selection">Incolla selezione copiata</string>
+    <string name="brush_tool_icon_color_title">Colore icona strumento</string>
+
+    <string name="shape_edit_style_title">Modifica stile forma</string>
+    <string name="shape_type_label">Tipo di forma</string>
+    <string name="shape_rect">Rettangolo</string>
+    <string name="shape_rounded">Arrotondato</string>
+    <string name="shape_circle">Cerchio</string>
+    <string name="shape_ellipse">Ellisse</string>
+    <string name="shape_triangle">Triangolo</string>
+    <string name="shape_diamond">Rombo</string>
+    <string name="shape_pentagon">Pentagono</string>
+    <string name="shape_hexagon">Esagono</string>
+    <string name="shape_star">Stella</string>
+    <string name="shape_arrow">Freccia</string>
+    <string name="shape_border_label">Bordo</string>
+    <string name="shape_border_thickness">Spessore bordo (0 = Nessuno)</string>
+    <string name="shape_border_color">Colore bordo</string>
+    <string name="shape_border_gradient">Sfumatura bordo</string>
+    <string name="shape_border_grad_end">Colore finale sfumatura bordo</string>
+    <string name="shape_border_grad_angle">Angolo sfumatura bordo</string>
+    <string name="shape_fill_label">Riempimento</string>
+    <string name="shape_fill_enable">Riempi forma</string>
+    <string name="shape_fill_color">Colore riempimento</string>
+    <string name="shape_fill_gradient">Sfumatura riempimento</string>
+    <string name="shape_fill_grad_end">Colore finale sfumatura riempimento</string>
+    <string name="shape_fill_grad_angle">Angolo sfumatura riempimento</string>
+    <string name="shape_effects_label">Effetti</string>
+    <string name="shape_drop_shadow">Ombra esterna</string>
+
+    <string name="layers_title">Livelli</string>
+    <string name="empty_outlines_hint">Nessun indice ancora. Tocca ⋮ su una pagina per aggiungerla all\'indice.</string>
+    <string name="empty_bookmarks_hint">Nessun segnalibro ancora. Converti una nota adesiva in segnalibro o tocca ⋮ su una pagina.</string>
+    <string name="page_badge">Pagina</string>
+    <string name="bookmarked_page">Pagina nei segnalibri</string>
+    <string name="search_doc_hint">Cerca testo, note adesive, link, indici…</string>
+    <string name="no_matches_found">Nessun risultato trovato</string>
+    <string name="enter_text_hint">Inserisci testo…</string>
+    <string name="write_sticky_hint">Scrivi una nota adesiva…</string>
+    <string name="link_label_hint">Etichetta link (es. Vedi Capitolo 2)</string>
+    <string name="link_url_hint">URL esterno (https://…) — lascia vuoto per link pagina</string>
+    <string name="start_pause">Avvia / Pausa</string>
+    <string name="no_audio_clips">Nessuna clip</string>
+    <string name="start_recording">Avvia registrazione</string>
+    <string name="stop_recording">Ferma registrazione</string>
+    <string name="recording_status">Registrazione…</string>
+    <string name="mic_unavailable">Microfono non disponibile: %1$s</string>
 </resources>

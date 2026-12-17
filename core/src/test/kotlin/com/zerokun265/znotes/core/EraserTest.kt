@@ -49,10 +49,46 @@ class EraserTest {
 
     @Test
     fun thresholdLimitsErasing() {
+        // Stroke has width=3f (outer edge at x=1.5f), path is at x=6f (4.5f from edge).
         val stroke = stroke(Point(0f, 0f), Point(0f, 10f))
         val path = listOf(Point(6f, 0f), Point(6f, 10f))
-        assertTrue(Eraser.findStrokesToErase(listOf(stroke), path, threshold = 7f).contains(stroke))
-        assertFalse(Eraser.findStrokesToErase(listOf(stroke), path, threshold = 5f).contains(stroke))
+        assertTrue(Eraser.findStrokesToErase(listOf(stroke), path, threshold = 5f).contains(stroke))
+        assertFalse(Eraser.findStrokesToErase(listOf(stroke), path, threshold = 4f).contains(stroke))
+    }
+
+    @Test
+    fun fullEraserHitsOuterEdgeOfWideStrokeWithoutTouchingNearbyThinStroke() {
+        // Wide highlighter (width=44f, outer visual edge y=78..122) behind thin pen text (width=3f, y=98.5..101.5)
+        val wideHighlighter = Stroke(
+            points = listOf(Point(0f, 100f), Point(200f, 100f)),
+            color = 0xFFFDE047.toInt(),
+            width = 44f,
+            tool = Tool.HIGHLIGHTER
+        )
+        val smallText = Stroke(
+            points = listOf(Point(40f, 100f), Point(160f, 100f)),
+            color = 0xFF000000.toInt(),
+            width = 3f,
+            tool = Tool.PEN
+        )
+        // Eraser (radius=4f) touches the outer edge of the highlighter at y=76f (24f from center, 2f past edge)
+        val edgeTouchPath = listOf(Point(100f, 76f), Point(105f, 76f))
+        val erased = Eraser.findStrokesToErase(listOf(wideHighlighter, smallText), edgeTouchPath, threshold = 4f)
+        assertEquals(listOf(wideHighlighter), erased, "Touching the outer edge of a wide stroke should erase it without hitting inner thin text")
+
+        // Touching an invisible partially-erased tail must NOT delete the stroke
+        val maskedTailStroke = Stroke(
+            points = listOf(Point(0f, 50f), Point(100f, 50f), Point(200f, 50f)),
+            color = 0xFF000000.toInt(),
+            width = 10f,
+            masks = listOf(EraserMask(listOf(Point(130f, 50f), Point(210f, 50f)), width = 30f))
+        )
+        val erasedOnInvisibleTail = Eraser.findStrokesToErase(
+            listOf(maskedTailStroke),
+            listOf(Point(180f, 50f)),
+            threshold = 6f
+        )
+        assertTrue(erasedOnInvisibleTail.isEmpty(), "Touching an invisible erased tail must not delete the stroke")
     }
 
     @Test
@@ -153,5 +189,21 @@ class EraserTest {
             maskDiameter = 220f
         )!!
         assertTrue(afterShapeFull.isEmpty(), "Fully masked shape should be deleted")
+    }
+
+    @Test
+    fun densePagePrecisionEraseCommitsInMilliseconds() {
+        val strokes = (0 until 400).map { idx ->
+            val ox = (idx % 20) * 50f
+            val oy = (idx / 20) * 70f
+            val pts = (0 until 60).map { k -> Point(ox + k * 0.7f, oy + (k % 8) * 3f) }
+            Stroke(pts, 0xFF000000.toInt(), 4f)
+        }
+        val erasePath = (0 until 120).map { k -> Point(100f + k * 1.2f, 145f + (k % 5) * 2f) }
+        val t0 = System.nanoTime()
+        val updated = Eraser.applyPrecisionMask(strokes, DEFAULT_LAYER_ID, erasePath, 24f, EraserTarget.ALL)
+        val elapsedMs = (System.nanoTime() - t0) / 1_000_000L
+        assertTrue(updated != null, "Expected strokes along path to be partially erased")
+        assertTrue(elapsedMs < 100L, "Expected fast precision erase (<100ms), took ${elapsedMs}ms")
     }
 }

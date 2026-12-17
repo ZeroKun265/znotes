@@ -15,6 +15,7 @@ import com.google.android.material.R as MaterialR
 import com.zerokun265.znotes.core.AppIconChoice
 import com.zerokun265.znotes.core.AppLanguage
 import com.zerokun265.znotes.core.ColorTheme
+import com.zerokun265.znotes.core.HighlighterBlendMode
 import com.zerokun265.znotes.core.PalmRejectionMode
 import com.zerokun265.znotes.core.StylusButtonAction
 import com.zerokun265.znotes.core.StylusGestureAction
@@ -41,7 +42,7 @@ object SettingsDialogs {
                 d.dismiss()
                 onSelect(options[idx].first)
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(context.getString(R.string.cancel), null)
             .show()
     }
 
@@ -53,7 +54,7 @@ object SettingsDialogs {
         }
         lateinit var dialog: androidx.appcompat.app.AlertDialog
         AppIconChoice.entries.forEach { choice ->
-            val title = iconLabel(choice)
+            val title = iconLabel(context, choice)
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -66,7 +67,7 @@ object SettingsDialogs {
                 }
                 addView(iconView)
                 addView(TextView(context).apply {
-                    text = if (choice == current) "$title (Selected)" else title
+                    text = if (choice == current) context.getString(R.string.selected_suffix, title) else title
                     textSize = 15f
                     setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurface, Color.BLACK))
                 })
@@ -80,7 +81,7 @@ object SettingsDialogs {
         dialog = MaterialAlertDialogBuilder(context)
             .setTitle(context.getString(R.string.app_icon))
             .setView(ScrollView(context).apply { addView(container) })
-            .setNegativeButton("Close", null)
+            .setNegativeButton(context.getString(R.string.close), null)
             .show()
     }
 
@@ -88,82 +89,106 @@ object SettingsDialogs {
         MaterialAlertDialogBuilder(context)
             .setTitle(providerName)
             .setMessage(detail)
-            .setPositiveButton("OK", null)
+            .setPositiveButton(context.getString(R.string.ok), null)
             .show()
     }
 
-    fun viewModeLabel(m: ViewMode): String = when (m) {
-        ViewMode.SYSTEM -> "Follow System"
-        ViewMode.LIGHT -> "White (Light)"
-        ViewMode.DARK -> "Dark"
-        ViewMode.OLED -> "True Dark (OLED)"
-    }
+    fun viewModeLabel(context: Context, m: ViewMode): String = context.getString(
+        when (m) {
+            ViewMode.SYSTEM -> R.string.view_mode_system
+            ViewMode.LIGHT -> R.string.view_mode_light
+            ViewMode.DARK -> R.string.view_mode_dark
+            ViewMode.OLED -> R.string.view_mode_oled
+        }
+    )
 
-    fun colorThemeLabel(c: ColorTheme): String = when (c) {
-        ColorTheme.DYNAMIC -> "Dynamic (Material You)"
-        ColorTheme.BLUE -> "Ocean Blue"
-        ColorTheme.PURPLE -> "Royal Purple"
-        ColorTheme.EMERALD -> "Emerald Green"
-        ColorTheme.AMBER -> "Warm Amber"
-        ColorTheme.ROSE -> "Crimson Rose"
-        ColorTheme.TEAL -> "Deep Teal"
-        ColorTheme.INDIGO -> "Indigo"
-        ColorTheme.ORANGE -> "Sunset Orange"
-        ColorTheme.SLATE -> "Graphite Slate"
-        ColorTheme.MINT -> "Fresh Mint"
-        ColorTheme.PINK -> "Magenta Pink"
-    }
+    fun colorThemeLabel(context: Context, c: ColorTheme): String = context.getString(
+        when (c) {
+            ColorTheme.DYNAMIC -> R.string.theme_dynamic
+            ColorTheme.BLUE -> R.string.theme_blue
+            ColorTheme.PURPLE -> R.string.theme_purple
+            ColorTheme.EMERALD -> R.string.theme_emerald
+            ColorTheme.AMBER -> R.string.theme_amber
+            ColorTheme.ROSE -> R.string.theme_rose
+            ColorTheme.TEAL -> R.string.theme_teal
+            ColorTheme.INDIGO -> R.string.theme_indigo
+            ColorTheme.ORANGE -> R.string.theme_orange
+            ColorTheme.SLATE -> R.string.theme_slate
+            ColorTheme.MINT -> R.string.theme_mint
+            ColorTheme.PINK -> R.string.theme_pink
+        }
+    )
 
-    fun iconLabel(i: AppIconChoice): String = when (i) {
-        AppIconChoice.DEFAULT_BLUE -> "Classic Blue"
-        AppIconChoice.MINIMAL_LIGHT -> "Minimal Light"
-        AppIconChoice.OLED_BLACK -> "OLED Black"
-        AppIconChoice.WARM_PAPER -> "Warm Amber"
-        AppIconChoice.EMERALD -> "Emerald Green"
-        AppIconChoice.PURPLE -> "Royal Purple"
-        AppIconChoice.ROSE -> "Crimson Rose"
-        AppIconChoice.TEAL -> "Deep Teal"
-    }
+    fun iconLabel(context: Context, i: AppIconChoice): String = context.getString(
+        when (i) {
+            AppIconChoice.DEFAULT_BLUE -> R.string.icon_blue
+            AppIconChoice.MINIMAL_LIGHT -> R.string.icon_light
+            AppIconChoice.OLED_BLACK -> R.string.icon_oled
+            AppIconChoice.WARM_PAPER -> R.string.icon_amber
+            AppIconChoice.EMERALD -> R.string.icon_emerald
+            AppIconChoice.PURPLE -> R.string.icon_purple
+            AppIconChoice.ROSE -> R.string.icon_rose
+            AppIconChoice.TEAL -> R.string.icon_teal
+        }
+    )
 
-    fun palmLabel(p: PalmRejectionMode): String = when (p) {
-        PalmRejectionMode.STRICT -> "Strict (Recommended)"
-        PalmRejectionMode.BALANCED -> "Balanced"
-        PalmRejectionMode.OFF -> "Off"
-    }
+    fun palmLabel(context: Context, p: PalmRejectionMode): String = context.getString(
+        when (p) {
+            PalmRejectionMode.STRICT -> R.string.palm_strict
+            PalmRejectionMode.BALANCED -> R.string.palm_balanced
+            PalmRejectionMode.OFF -> R.string.palm_off
+        }
+    )
 
-    fun stylusActionLabel(a: StylusButtonAction): String = when (a) {
-        StylusButtonAction.ERASER_HOLD -> "Eraser (Hold)"
-        StylusButtonAction.TOGGLE_PEN_ERASER -> "Toggle Pen / Eraser"
-        StylusButtonAction.HIGHLIGHTER_HOLD -> "Highlighter (Hold)"
-        StylusButtonAction.PAN_HOLD -> "Pan / Hand (Hold)"
-        StylusButtonAction.UNDO -> "Undo"
-        StylusButtonAction.NONE -> "None"
-    }
+    fun stylusActionLabel(context: Context, a: StylusButtonAction): String = context.getString(
+        when (a) {
+            StylusButtonAction.ERASER_HOLD -> R.string.stylus_act_eraser_hold
+            StylusButtonAction.TOGGLE_PEN_ERASER -> R.string.stylus_act_toggle_pen_eraser
+            StylusButtonAction.HIGHLIGHTER_HOLD -> R.string.stylus_act_highlighter_hold
+            StylusButtonAction.PAN_HOLD -> R.string.stylus_act_pan_hold
+            StylusButtonAction.UNDO -> R.string.stylus_act_undo
+            StylusButtonAction.NONE -> R.string.stylus_act_none
+        }
+    )
 
-    fun stylusGestureLabel(a: StylusGestureAction): String = when (a) {
-        StylusGestureAction.NONE -> "Off"
-        StylusGestureAction.HOLD_ERASER -> "Hold to Erase"
-        StylusGestureAction.SWITCH_ERASER -> "Switch Eraser"
-        StylusGestureAction.SWITCH_LASSO -> "Switch Lasso"
-        StylusGestureAction.SWITCH_BRUSH -> "Switch Brush"
-        StylusGestureAction.SWITCH_LAST_TOOL -> "Switch to Last Tool"
-        StylusGestureAction.UNDO -> "Undo"
-        StylusGestureAction.REDO -> "Redo"
-    }
+    fun stylusGestureLabel(context: Context, a: StylusGestureAction): String = context.getString(
+        when (a) {
+            StylusGestureAction.NONE -> R.string.stylus_act_off
+            StylusGestureAction.HOLD_ERASER -> R.string.stylus_act_hold_eraser
+            StylusGestureAction.SWITCH_ERASER -> R.string.stylus_act_switch_eraser
+            StylusGestureAction.SWITCH_LASSO -> R.string.stylus_act_switch_lasso
+            StylusGestureAction.SWITCH_BRUSH -> R.string.stylus_act_switch_brush
+            StylusGestureAction.SWITCH_LAST_TOOL -> R.string.stylus_act_switch_last_tool
+            StylusGestureAction.UNDO -> R.string.stylus_act_undo
+            StylusGestureAction.REDO -> R.string.stylus_act_redo
+        }
+    )
 
-    fun languageLabel(l: AppLanguage): String = when (l) {
-        AppLanguage.SYSTEM -> "Follow System"
-        AppLanguage.ENGLISH -> "English"
-        AppLanguage.ITALIAN -> "Italiano"
-    }
+    fun languageLabel(context: Context, l: AppLanguage): String = context.getString(
+        when (l) {
+            AppLanguage.SYSTEM -> R.string.lang_system
+            AppLanguage.ENGLISH -> R.string.lang_english
+            AppLanguage.ITALIAN -> R.string.lang_italian
+        }
+    )
 
-    fun trashRetentionLabel(t: TrashRetention): String = when (t) {
-        TrashRetention.INSTANT -> "Instant (Disable Trash)"
-        TrashRetention.DAYS_7 -> "7 days"
-        TrashRetention.DAYS_14 -> "14 days"
-        TrashRetention.DAYS_30 -> "30 days"
-        TrashRetention.DAYS_60 -> "60 days"
-        TrashRetention.DAYS_90 -> "90 days"
-        TrashRetention.NEVER -> "Never"
-    }
+    fun trashRetentionLabel(context: Context, t: TrashRetention): String = context.getString(
+        when (t) {
+            TrashRetention.INSTANT -> R.string.trash_instant
+            TrashRetention.DAYS_7 -> R.string.trash_7d
+            TrashRetention.DAYS_14 -> R.string.trash_14d
+            TrashRetention.DAYS_30 -> R.string.trash_30d
+            TrashRetention.DAYS_60 -> R.string.trash_60d
+            TrashRetention.DAYS_90 -> R.string.trash_90d
+            TrashRetention.NEVER -> R.string.trash_never
+        }
+    )
+
+    fun highlighterBlendLabel(context: Context, m: HighlighterBlendMode): String = context.getString(
+        when (m) {
+            HighlighterBlendMode.NORMAL -> R.string.blend_normal
+            HighlighterBlendMode.MULTIPLY -> R.string.blend_multiply
+            HighlighterBlendMode.SCREEN -> R.string.blend_screen
+        }
+    )
 }

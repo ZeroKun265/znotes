@@ -272,4 +272,279 @@
     <string name="stickers_importing">Importing sticker…</string>
     <string name="stickers_import_ok">Added sticker: %1$s</string>
     <string name="stickers_import_failed">Could not import sticker file</string>
+
+    <!-- Settings Option Labels & Dialogs -->
+    <string name="close">Close</string>
+    <string name="create">Create</string>
+    <string name="save">Save</string>
+    <string name="rename">Rename</string>
+    <string name="apply">Apply</string>
+    <string name="reset">Reset</string>
+    <string name="reset_defaults">Reset Defaults</string>
+    <string name="select">Select</string>
+    <string name="custom_color">Custom Color…</string>
+    <string name="pick">Pick</string>
+    <string name="remove">Remove</string>
+    <string name="jump">Jump</string>
+    <string name="go">Go</string>
+    <string name="play">Play</string>
+    <string name="selected_suffix">%1$s (Selected)</string>
+
+    <string name="view_mode_system">Follow System</string>
+    <string name="view_mode_light">White (Light)</string>
+    <string name="view_mode_dark">Dark</string>
+    <string name="view_mode_oled">True Dark (OLED)</string>
+
+    <string name="theme_dynamic">Dynamic (Material You)</string>
+    <string name="theme_blue">Ocean Blue</string>
+    <string name="theme_purple">Royal Purple</string>
+    <string name="theme_emerald">Emerald Green</string>
+    <string name="theme_amber">Warm Amber</string>
+    <string name="theme_rose">Crimson Rose</string>
+    <string name="theme_teal">Deep Teal</string>
+    <string name="theme_indigo">Indigo</string>
+    <string name="theme_orange">Sunset Orange</string>
+    <string name="theme_slate">Graphite Slate</string>
+    <string name="theme_mint">Fresh Mint</string>
+    <string name="theme_pink">Magenta Pink</string>
+
+    <string name="icon_blue">Classic Blue</string>
+    <string name="icon_light">Minimal Light</string>
+    <string name="icon_oled">OLED Black</string>
+    <string name="icon_amber">Warm Amber</string>
+    <string name="icon_emerald">Emerald Green</string>
+    <string name="icon_purple">Royal Purple</string>
+    <string name="icon_rose">Crimson Rose</string>
+    <string name="icon_teal">Deep Teal</string>
+
+    <string name="palm_strict">Strict (Recommended)</string>
+    <string name="palm_balanced">Balanced</string>
+    <string name="palm_off">Off</string>
+
+    <string name="stylus_act_off">Off</string>
+    <string name="stylus_act_none">None</string>
+    <string name="stylus_act_hold_eraser">Hold to Erase</string>
+    <string name="stylus_act_eraser_hold">Eraser (Hold)</string>
+    <string name="stylus_act_toggle_pen_eraser">Toggle Pen / Eraser</string>
+    <string name="stylus_act_highlighter_hold">Highlighter (Hold)</string>
+    <string name="stylus_act_pan_hold">Pan / Hand (Hold)</string>
+    <string name="stylus_act_switch_eraser">Switch Eraser</string>
+    <string name="stylus_act_switch_lasso">Switch Lasso</string>
+    <string name="stylus_act_switch_brush">Switch Brush</string>
+    <string name="stylus_act_switch_last_tool">Switch to Last Tool</string>
+    <string name="stylus_act_undo">Undo</string>
+    <string name="stylus_act_redo">Redo</string>
+
+    <string name="lang_system">Follow System</string>
+    <string name="lang_english">English</string>
+    <string name="lang_italian">Italiano</string>
+
+    <string name="trash_instant">Instant (Disable Trash)</string>
+    <string name="trash_7d">7 days</string>
+    <string name="trash_14d">14 days</string>
+    <string name="trash_30d">30 days</string>
+    <string name="trash_60d">60 days</string>
+    <string name="trash_90d">90 days</string>
+    <string name="trash_never">Never</string>
+
+    <string name="blend_normal">Normal (Translucent)</string>
+    <string name="blend_multiply">Multiply</string>
+    <string name="blend_screen">Screen</string>
+
+    <string name="cloud_gdrive_detail">Google Drive sync is planned for a future update. Use local ZIP backup below to transfer your notes anytime.</string>
+    <string name="cloud_onedrive_detail">OneDrive sync is planned for a future update. Use local ZIP backup below to transfer your notes anytime.</string>
+    <string name="cloud_nextcloud_detail">Nextcloud WebDAV sync is planned for a future FOSS release.</string>
+    <string name="stylus_bound_sub">Bound: %1$s (code=%2$d, scan=%3$d)</string>
+    <string name="stylus_detected_status">Detected: %1$s (%2$s) → %3$s</string>
+    <string name="stylus_holding_erase">Holding stylus button → Eraser active</string>
+    <string name="stylus_released_erase">Released stylus button → Back to previous tool</string>
+    <string name="stylus_raw_key">Raw key: %1$s (code=%2$d, scan=%3$d, dev=%4$s)</string>
+    <string name="stylus_detect_dialog_title">Detect Stylus Button</string>
+    <string name="stylus_detect_dialog_msg">Press or double-tap your stylus button now…\n\nNote: If your tablet\'s system stylus shortcut intercepts the button before apps see it, check Tablet Settings → Stylus / Pen shortcuts.</string>
+    <string name="stylus_bind_detected">Bind Detected</string>
+    <string name="stylus_clear_binding">Clear Binding</string>
+    <string name="stylus_bound_toast">Stylus button bound!</string>
+    <string name="stylus_none_detected_toast">No button press detected yet</string>
+    <string name="stylus_detected_raw_detail">Detected!\n\nKey: %1$s\nkeyCode = %2$d\nscanCode = %3$d\nDevice: %4$s\n\nTap “Bind Detected” to save.</string>
+    <string name="stylus_detected_desc_detail">Detected!\n\n%1$s\n\nTap “Bind Detected” to save.</string>
+    <string name="settings_exported_toast">Settings, templates &amp; palettes exported</string>
+    <string name="settings_imported_toast">Settings, templates &amp; palettes imported</string>
+    <string name="import_failed">Import failed</string>
+    <string name="backup_exported_toast">Backup exported</string>
+    <string name="backup_restored_title">Backup restored</string>
+    <string name="backup_restored_msg">Restored library and %1$d notebooks.</string>
+    <string name="restore_failed">Restore failed</string>
+
+    <!-- Home Menus, Dialogs & Batch Actions -->
+    <string name="sort_name">Name (A–Z)</string>
+    <string name="sort_modified">Modified date</string>
+    <string name="sort_created">Created date</string>
+    <string name="sort_custom">Custom (Drag)</string>
+    <string name="pin_folders_top">Pin folders to top</string>
+    <string name="select_all">Select All</string>
+    <string name="empty_trash">Empty Trash</string>
+    <string name="empty_trash_title">Empty Trash?</string>
+    <string name="empty_trash_msg">All items in Trash will be permanently deleted.</string>
+    <string name="search">Search</string>
+    <string name="search_name_hint">Search name…</string>
+    <string name="action_select">Select</string>
+    <string name="options">Options</string>
+    <string name="delete_forever_title">Delete forever?</string>
+    <string name="delete_folder_forever_msg">Folder and all its contents will be permanently lost.</string>
+    <string name="move_folder">Move folder</string>
+    <string name="delete_folder_title">Delete folder?</string>
+    <string name="move_folder_trash_title">Move folder to Trash?</string>
+    <string name="delete_folder_instant_msg">Subfolders are removed; notes inside move to All Notes.</string>
+    <string name="move_folder_trash_msg">Folder and its notes will be moved to Trash.</string>
+    <string name="delete_note_forever_title">Delete “%1$s” forever?</string>
+    <string name="cannot_be_undone">This cannot be undone.</string>
+    <string name="add_to_favorites">Add to Favorites</string>
+    <string name="remove_from_favorites">Remove from Favorites</string>
+    <string name="add_cover">Add Cover</string>
+    <string name="change_remove_cover">Change / Remove Cover</string>
+    <string name="move_to_folder">Move to folder</string>
+    <string name="delete_note_title">Delete “%1$s”?</string>
+    <string name="move_to_trash_title">Move to Trash?</string>
+    <string name="delete_note_instant_msg">This note will be permanently deleted.</string>
+    <string name="move_note_trash_msg">This note will be moved to Trash.</string>
+    <string name="notebook_cover_title">Notebook Cover</string>
+    <string name="importing_type">Importing %1$s…</string>
+    <string name="could_not_read_file">Could not read selected file.</string>
+    <string name="quick_note_prefix">Quick note</string>
+    <string name="exported_successfully">Exported successfully</string>
+    <string name="restored_items_toast">Restored %1$d item(s)</string>
+    <string name="no_notes_to_export">No notes in selection to export</string>
+    <string name="export_single_title">Export “%1$s”</string>
+    <string name="export_multi_zip_title">Export %1$d notes (ZIP)</string>
+    <string name="select_two_to_merge">Select at least 2 notes to merge</string>
+    <string name="whiteboards_cannot_merge">Whiteboards cannot be merged</string>
+    <string name="merged_into_toast">Merged into “%1$s”</string>
+    <string name="merged_name_hint">Merged notebook name</string>
+    <string name="merge_order_hint">Drag to set merge order (originals are kept)</string>
+
+    <!-- Templates, Palettes, Tags, Security -->
+    <string name="page_template_title">Page Template</string>
+    <string name="this_page">This Page</string>
+    <string name="all_pages">All Pages</string>
+    <string name="page_size_title">Page size</string>
+    <string name="folder_name_hint">Folder name</string>
+    <string name="folder_color_label">Folder color</string>
+    <string name="global_palettes_title">Global Palettes (%1$s)</string>
+    <string name="new_global_palette_title">New Global Palette</string>
+    <string name="palette_name_hint">Palette name</string>
+    <string name="no_tags_yet_hint">No tags yet. Create one below.</string>
+    <string name="tag_name_hint">Tag name</string>
+    <string name="no_tags_created_yet">No tags created yet</string>
+    <string name="clear_tag_filters">Clear tag filters</string>
+    <string name="customize_toolbar_title">Customize Toolbar</string>
+    <string name="notebook_locked_title">Notebook Locked</string>
+    <string name="enter_pin_msg">Enter PIN to open this notebook.</string>
+    <string name="enter_pin_hint">Enter PIN</string>
+    <string name="unlock">Unlock</string>
+    <string name="incorrect_pin">Incorrect PIN</string>
+    <string name="notebook_lock_title">Notebook Lock</string>
+    <string name="set_pin_title">Set Notebook PIN</string>
+    <string name="enter_4_digit_pin_hint">Enter 4+ digit PIN</string>
+    <string name="pin_min_4_digits">PIN must be at least 4 digits</string>
+    <string name="no_history_versions">No history versions saved yet</string>
+    <string name="restore_history_title">Restore History Version</string>
+    <string name="could_not_read_snapshot">Could not read snapshot</string>
+
+    <!-- Editor Chrome, Popovers & Tools -->
+    <string name="desc_back">Back</string>
+    <string name="desc_undo">Undo</string>
+    <string name="desc_redo">Redo</string>
+    <string name="desc_pages">Pages</string>
+    <string name="desc_layers">Layers</string>
+    <string name="desc_audio_notes">Audio Notes</string>
+    <string name="desc_search">Search</string>
+    <string name="desc_reading_mode">Reading Mode</string>
+    <string name="desc_editor_settings">Editor Settings</string>
+    <string name="desc_customize_toolbar">Customize toolbar</string>
+    <string name="desc_page_options">Page options</string>
+    <string name="tab_group_default_name">Group</string>
+    <string name="active_layer_locked">Active layer is locked</string>
+    <string name="mic_permission_required">Microphone permission required for audio notes</string>
+    <string name="added_to_outline">Added to outline</string>
+
+    <string name="brush_icon_color_label">Toolbar Icon Color (distinguish multiple tools)</string>
+    <string name="brush_active_palette">Active Global Palette: %1$s (Change…)</string>
+    <string name="brush_width">Width</string>
+    <string name="brush_opacity">Opacity</string>
+    <string name="brush_feather">Noise Feathering / Splotch Grain</string>
+    <string name="brush_round_ends">Round Ends (Off = Flat)</string>
+    <string name="brush_line_style">Line Style</string>
+    <string name="brush_stability">Stability / Smoothing</string>
+    <string name="brush_straight_line">Draw in Straight Line</string>
+    <string name="brush_tape_width">Tape Width</string>
+    <string name="brush_tape_pattern">Tape Pattern (colored by toolbar palette)</string>
+    <string name="brush_tape_mode">Tape Drawing Mode</string>
+    <string name="tape_mode_draw">Draw</string>
+    <string name="tape_mode_line">Straight Line</string>
+    <string name="tape_mode_rect">Rectangle</string>
+    <string name="brush_show_all_tape">Show All Tape</string>
+    <string name="brush_hide_all_tape">Hide All Tape</string>
+    <string name="brush_precision_eraser">Precision Eraser (Erase Partial Strokes)</string>
+    <string name="brush_erase_hl_only">Erase Highlighter Only</string>
+    <string name="brush_erase_tape_only">Erase Study Tape Only</string>
+    <string name="brush_erase_shapes_only">Erase Shapes Only</string>
+    <string name="brush_auto_deselect">Auto-Deselect After Erasing</string>
+    <string name="brush_clear_page">Clear Entire Page</string>
+    <string name="brush_text_fit_page">Fit to Page Width</string>
+    <string name="brush_text_bold">Bold by Default</string>
+    <string name="brush_text_italic">Italic by Default</string>
+    <string name="brush_text_underline">Underline by Default</string>
+    <string name="brush_lasso_box_mode">Boxed Rectangular Selection (Off = Freeform)</string>
+    <string name="brush_lasso_types">Select Content Types</string>
+    <string name="brush_lasso_ink">Handwriting (Pen / Ballpoint / Pencil)</string>
+    <string name="brush_lasso_hl">Highlighter</string>
+    <string name="brush_lasso_tape">Study Tape</string>
+    <string name="brush_lasso_objects">Objects (Text, Images, Stickers, Notes, Links)</string>
+    <string name="brush_paste_selection">Paste Copied Selection</string>
+    <string name="brush_tool_icon_color_title">Tool Icon Color</string>
+
+    <string name="shape_edit_style_title">Edit Shape Style</string>
+    <string name="shape_type_label">Shape Type</string>
+    <string name="shape_rect">Rectangle</string>
+    <string name="shape_rounded">Rounded</string>
+    <string name="shape_circle">Circle</string>
+    <string name="shape_ellipse">Ellipse</string>
+    <string name="shape_triangle">Triangle</string>
+    <string name="shape_diamond">Diamond</string>
+    <string name="shape_pentagon">Pentagon</string>
+    <string name="shape_hexagon">Hexagon</string>
+    <string name="shape_star">Star</string>
+    <string name="shape_arrow">Arrow</string>
+    <string name="shape_border_label">Border</string>
+    <string name="shape_border_thickness">Border Thickness (0 = None)</string>
+    <string name="shape_border_color">Border Color</string>
+    <string name="shape_border_gradient">Border Gradient</string>
+    <string name="shape_border_grad_end">Border Gradient End Color</string>
+    <string name="shape_border_grad_angle">Border Gradient Angle</string>
+    <string name="shape_fill_label">Fill</string>
+    <string name="shape_fill_enable">Fill Shape</string>
+    <string name="shape_fill_color">Fill Color</string>
+    <string name="shape_fill_gradient">Fill Gradient</string>
+    <string name="shape_fill_grad_end">Fill Gradient End Color</string>
+    <string name="shape_fill_grad_angle">Fill Gradient Angle</string>
+    <string name="shape_effects_label">Effects</string>
+    <string name="shape_drop_shadow">Drop Shadow</string>
+
+    <string name="layers_title">Layers</string>
+    <string name="empty_outlines_hint">No outlines yet. Tap ⋮ on any page to add it to Outlines.</string>
+    <string name="empty_bookmarks_hint">No bookmarks yet. Convert any Sticky Note into a Bookmark, or tap ⋮ on a page to bookmark it.</string>
+    <string name="page_badge">Page</string>
+    <string name="bookmarked_page">Bookmarked Page</string>
+    <string name="search_doc_hint">Search text, sticky notes, links, outlines…</string>
+    <string name="no_matches_found">No matches found</string>
+    <string name="enter_text_hint">Enter text…</string>
+    <string name="write_sticky_hint">Write a sticky note…</string>
+    <string name="link_label_hint">Link label (e.g. See Chapter 2 or Reference)</string>
+    <string name="link_url_hint">External URL (https://…) — leave empty for page link</string>
+    <string name="start_pause">Start / Pause</string>
+    <string name="no_audio_clips">No clips</string>
+    <string name="start_recording">Start Recording</string>
+    <string name="stop_recording">Stop Recording</string>
+    <string name="recording_status">Recording…</string>
+    <string name="mic_unavailable">Mic unavailable: %1$s</string>
 </resources>

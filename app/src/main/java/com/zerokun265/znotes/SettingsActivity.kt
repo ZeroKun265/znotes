@@ -65,11 +65,11 @@ class SettingsActivity : AppCompatActivity() {
 
         stylusTester = StylusInputHandler(
             onTrigger = { trigger, action, src ->
-                val actName = SettingsDialogs.stylusGestureLabel(action)
-                stylusTestStatusView?.text = "Detected: ${trigger.label} ($src) → $actName"
+                val actName = SettingsDialogs.stylusGestureLabel(this@SettingsActivity, action)
+                stylusTestStatusView?.text = getString(R.string.stylus_detected_status, trigger.label, src, actName)
             },
             onHoldEraseChanged = { holding ->
-                stylusTestStatusView?.text = if (holding) "Holding stylus button → Eraser active" else "Released stylus button → Back to previous tool"
+                stylusTestStatusView?.text = getString(if (holding) R.string.stylus_holding_erase else R.string.stylus_released_erase)
             }
         ).apply {
             this.settings = this@SettingsActivity.settings
@@ -96,7 +96,7 @@ class SettingsActivity : AppCompatActivity() {
                 code == KeyEvent.KEYCODE_POWER
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && (!isNavOrVol || StylusInputHandler.isStylusDevice(event.device))) {
                 val dev = event.device?.name ?: "unknown"
-                stylusTestStatusView?.text = "Raw key: ${KeyEvent.keyCodeToString(code)} (code=$code, scan=${event.scanCode}, dev=$dev)"
+                stylusTestStatusView?.text = getString(R.string.stylus_raw_key, KeyEvent.keyCodeToString(code), code, event.scanCode, dev)
             }
         }
         return super.dispatchKeyEvent(event)
@@ -164,7 +164,8 @@ class SettingsActivity : AppCompatActivity() {
         col.addView(ui.sectionCard {
             addView(ui.actionRow(
                 getString(R.string.default_template),
-                "${settings.defaultNotebookTemplate.template.name.lowercase().replaceFirstChar { it.uppercase() }} · ${settings.defaultNotebookTemplate.pageSize.label} · ${settings.defaultNotebookCover.label}"
+                "${settings.defaultNotebookTemplate.template.name.lowercase().replaceFirstChar { it.uppercase() }} · ${settings.defaultNotebookTemplate.pageSize.label} · ${settings.defaultNotebookCover.label}",
+                R.drawable.ic_notebook
             ) {
                 NotebookDialogs.showDefaultTemplateDialog(
                     this@SettingsActivity,
@@ -181,24 +182,25 @@ class SettingsActivity : AppCompatActivity() {
             addView(ui.switchRow(
                 getString(R.string.keep_screen_on),
                 getString(R.string.keep_screen_on_sub),
-                settings.keepScreenOn
+                settings.keepScreenOn,
+                R.drawable.ic_brightness
             ) { updateSettings(settings.copy(keepScreenOn = it), recreateUi = false) })
             addView(ui.divider())
-            addView(ui.actionRow(getString(R.string.view_mode), SettingsDialogs.viewModeLabel(settings.viewMode)) {
+            addView(ui.actionRow(getString(R.string.view_mode), SettingsDialogs.viewModeLabel(this@SettingsActivity, settings.viewMode), R.drawable.ic_dark_mode) {
                 SettingsDialogs.pickEnum(this@SettingsActivity, getString(R.string.view_mode),
-                    ViewMode.entries.map { it to SettingsDialogs.viewModeLabel(it) }, settings.viewMode) {
+                    ViewMode.entries.map { it to SettingsDialogs.viewModeLabel(this@SettingsActivity, it) }, settings.viewMode) {
                     updateSettings(settings.copy(viewMode = it), recreateUi = true)
                 }
             })
             addView(ui.divider())
-            addView(ui.actionRow(getString(R.string.color_theme), SettingsDialogs.colorThemeLabel(settings.colorTheme)) {
+            addView(ui.actionRow(getString(R.string.color_theme), SettingsDialogs.colorThemeLabel(this@SettingsActivity, settings.colorTheme), R.drawable.ic_palette) {
                 SettingsDialogs.pickEnum(this@SettingsActivity, getString(R.string.color_theme),
-                    ColorTheme.entries.map { it to SettingsDialogs.colorThemeLabel(it) }, settings.colorTheme) {
+                    ColorTheme.entries.map { it to SettingsDialogs.colorThemeLabel(this@SettingsActivity, it) }, settings.colorTheme) {
                     updateSettings(settings.copy(colorTheme = it), recreateUi = true)
                 }
             })
             addView(ui.divider())
-            addView(ui.actionRow(getString(R.string.app_icon), SettingsDialogs.iconLabel(settings.appIcon)) {
+            addView(ui.actionRow(getString(R.string.app_icon), SettingsDialogs.iconLabel(this@SettingsActivity, settings.appIcon), R.drawable.ic_star) {
                 SettingsDialogs.pickAppIcon(this@SettingsActivity, settings.appIcon) {
                     AppIconManager.applyIcon(this@SettingsActivity, it)
                     Toast.makeText(this@SettingsActivity, getString(R.string.app_icon_updated), Toast.LENGTH_SHORT).show()
@@ -211,40 +213,37 @@ class SettingsActivity : AppCompatActivity() {
     private fun addCloudBackupSection(col: LinearLayout, ui: SettingsUiBuilder) {
         col.addView(ui.sectionHeader(getString(R.string.section_cloud)))
         col.addView(ui.sectionCard {
-            addView(ui.actionRow("Google Drive", getString(R.string.not_connected)) {
-                SettingsDialogs.showCloudPlaceholder(this@SettingsActivity, "Google Drive",
-                    "Google Drive sync is planned for a future update. Use local ZIP backup below to transfer your notes anytime.")
+            addView(ui.actionRow("Google Drive", getString(R.string.not_connected), R.drawable.ic_cloud) {
+                SettingsDialogs.showCloudPlaceholder(this@SettingsActivity, "Google Drive", getString(R.string.cloud_gdrive_detail))
             })
             addView(ui.divider())
-            addView(ui.actionRow("Microsoft OneDrive", getString(R.string.not_connected)) {
-                SettingsDialogs.showCloudPlaceholder(this@SettingsActivity, "OneDrive",
-                    "OneDrive sync is planned for a future update. Use local ZIP backup below to transfer your notes anytime.")
+            addView(ui.actionRow("Microsoft OneDrive", getString(R.string.not_connected), R.drawable.ic_cloud) {
+                SettingsDialogs.showCloudPlaceholder(this@SettingsActivity, "OneDrive", getString(R.string.cloud_onedrive_detail))
             })
             addView(ui.divider())
-            addView(ui.actionRow("Nextcloud (WebDAV)", getString(R.string.not_connected)) {
-                SettingsDialogs.showCloudPlaceholder(this@SettingsActivity, "Nextcloud",
-                    "Nextcloud WebDAV sync is planned for a future FOSS release.")
+            addView(ui.actionRow("Nextcloud (WebDAV)", getString(R.string.not_connected), R.drawable.ic_cloud) {
+                SettingsDialogs.showCloudPlaceholder(this@SettingsActivity, "Nextcloud", getString(R.string.cloud_nextcloud_detail))
             })
             addView(ui.divider())
-            addView(ui.actionRow(getString(R.string.export_settings_profile), getString(R.string.export_settings_profile_sub)) {
+            addView(ui.actionRow(getString(R.string.export_settings_profile), getString(R.string.export_settings_profile_sub), R.drawable.ic_export) {
                 exportSettingsLauncher.launch("znotes-settings.json")
             })
             addView(ui.divider())
-            addView(ui.actionRow(getString(R.string.import_settings_profile), getString(R.string.import_settings_profile_sub)) {
+            addView(ui.actionRow(getString(R.string.import_settings_profile), getString(R.string.import_settings_profile_sub), R.drawable.ic_restore) {
                 importSettingsLauncher.launch(arrayOf("application/json", "application/zip", "*/*"))
             })
             addView(ui.divider())
-            addView(ui.actionRow(getString(R.string.export_backup), getString(R.string.export_backup_sub)) {
+            addView(ui.actionRow(getString(R.string.export_backup), getString(R.string.export_backup_sub), R.drawable.ic_export) {
                 exportBackupLauncher.launch("znotes-backup.zip")
             })
             addView(ui.divider())
-            addView(ui.actionRow(getString(R.string.import_backup), getString(R.string.import_backup_sub)) {
+            addView(ui.actionRow(getString(R.string.import_backup), getString(R.string.import_backup_sub), R.drawable.ic_restore) {
                 importBackupLauncher.launch(arrayOf("application/zip", "*/*"))
             })
             addView(ui.divider())
-            addView(ui.actionRow(getString(R.string.trash_retention), SettingsDialogs.trashRetentionLabel(settings.trashRetention)) {
+            addView(ui.actionRow(getString(R.string.trash_retention), SettingsDialogs.trashRetentionLabel(this@SettingsActivity, settings.trashRetention), R.drawable.ic_delete) {
                 SettingsDialogs.pickEnum(this@SettingsActivity, getString(R.string.trash_retention),
-                    TrashRetention.entries.map { it to SettingsDialogs.trashRetentionLabel(it) }, settings.trashRetention) {
+                    TrashRetention.entries.map { it to SettingsDialogs.trashRetentionLabel(this@SettingsActivity, it) }, settings.trashRetention) {
                     updateSettings(settings.copy(trashRetention = it), recreateUi = true)
                 }
             })
@@ -254,54 +253,54 @@ class SettingsActivity : AppCompatActivity() {
     private fun addStylusSection(col: LinearLayout, ui: SettingsUiBuilder) {
         col.addView(ui.sectionHeader(getString(R.string.section_stylus)))
         col.addView(ui.sectionCard {
-            addView(ui.actionRow(getString(R.string.palm_rejection), SettingsDialogs.palmLabel(settings.palmRejection)) {
+            addView(ui.actionRow(getString(R.string.palm_rejection), SettingsDialogs.palmLabel(this@SettingsActivity, settings.palmRejection), R.drawable.ic_pan) {
                 SettingsDialogs.pickEnum(this@SettingsActivity, getString(R.string.palm_rejection),
-                    PalmRejectionMode.entries.map { it to SettingsDialogs.palmLabel(it) }, settings.palmRejection) {
+                    PalmRejectionMode.entries.map { it to SettingsDialogs.palmLabel(this@SettingsActivity, it) }, settings.palmRejection) {
                     updateSettings(settings.copy(palmRejection = it), recreateUi = true)
                 }
             })
             addView(ui.divider())
-            addView(ui.switchRow(getString(R.string.finger_pan), getString(R.string.finger_pan_sub), settings.fingerPanWhenStylus) {
+            addView(ui.switchRow(getString(R.string.finger_pan), getString(R.string.finger_pan_sub), settings.fingerPanWhenStylus, R.drawable.ic_move) {
                 updateSettings(settings.copy(fingerPanWhenStylus = it), recreateUi = false)
             })
             addView(ui.divider())
-            addView(ui.switchRow(getString(R.string.hover_reject), getString(R.string.hover_reject_sub), settings.rejectTouchDuringHover) {
+            addView(ui.switchRow(getString(R.string.hover_reject), getString(R.string.hover_reject_sub), settings.rejectTouchDuringHover, R.drawable.ic_pen) {
                 updateSettings(settings.copy(rejectTouchDuringHover = it), recreateUi = false)
             })
             addView(ui.divider())
-            addView(ui.switchRow(getString(R.string.es_two_finger_undo), getString(R.string.es_two_finger_undo_sub), settings.twoFingerTapUndo) {
+            addView(ui.switchRow(getString(R.string.es_two_finger_undo), getString(R.string.es_two_finger_undo_sub), settings.twoFingerTapUndo, R.drawable.ic_undo) {
                 updateSettings(settings.copy(twoFingerTapUndo = it), recreateUi = false)
             })
             addView(ui.divider())
-            addView(ui.switchRow(getString(R.string.es_three_finger_redo), getString(R.string.es_three_finger_redo_sub), settings.threeFingerTapRedo) {
+            addView(ui.switchRow(getString(R.string.es_three_finger_redo), getString(R.string.es_three_finger_redo_sub), settings.threeFingerTapRedo, R.drawable.ic_redo) {
                 updateSettings(settings.copy(threeFingerTapRedo = it), recreateUi = false)
             })
             addView(ui.divider())
-            addView(ui.switchRow(getString(R.string.es_double_tap_zoom), getString(R.string.es_double_tap_zoom_sub), settings.doubleTapZoom) {
+            addView(ui.switchRow(getString(R.string.es_double_tap_zoom), getString(R.string.es_double_tap_zoom_sub), settings.doubleTapZoom, R.drawable.ic_select) {
                 updateSettings(settings.copy(doubleTapZoom = it), recreateUi = false)
             })
             addView(ui.divider())
-            addView(ui.switchRow(getString(R.string.es_hold_spot_eraser), getString(R.string.es_hold_spot_eraser_sub), settings.holdSpotForEraser) {
+            addView(ui.switchRow(getString(R.string.es_hold_spot_eraser), getString(R.string.es_hold_spot_eraser_sub), settings.holdSpotForEraser, R.drawable.ic_eraser) {
                 updateSettings(settings.copy(holdSpotForEraser = it), recreateUi = false)
             })
         })
 
         // Brand-agnostic Stylus Button Detection, Action (including Hold to Erase) & Double-Click Trigger
-        val gestureOptions = StylusGestureAction.entries.map { it to SettingsDialogs.stylusGestureLabel(it) }
+        val gestureOptions = StylusGestureAction.entries.map { it to SettingsDialogs.stylusGestureLabel(this@SettingsActivity, it) }
 
         col.addView(brandSubheader(getString(R.string.stylus_button_header)))
         col.addView(ui.sectionCard {
             val boundSub = if (settings.customStylusKeyCode != 0 || settings.customStylusScanCode != 0) {
                 val keyName = if (settings.customStylusKeyCode != 0) KeyEvent.keyCodeToString(settings.customStylusKeyCode) else "NONE"
-                "Bound: $keyName (code=${settings.customStylusKeyCode}, scan=${settings.customStylusScanCode})"
+                getString(R.string.stylus_bound_sub, keyName, settings.customStylusKeyCode, settings.customStylusScanCode)
             } else {
                 getString(R.string.stylus_detect_sub)
             }
-            addView(ui.actionRow(getString(R.string.stylus_detect_btn), boundSub) {
+            addView(ui.actionRow(getString(R.string.stylus_detect_btn), boundSub, R.drawable.ic_fountain) {
                 showCustomStylusDetectorDialog()
             })
             addView(ui.divider())
-            addView(ui.actionRow(getString(R.string.stylus_custom_action), SettingsDialogs.stylusGestureLabel(settings.customStylusAction)) {
+            addView(ui.actionRow(getString(R.string.stylus_custom_action), SettingsDialogs.stylusGestureLabel(this@SettingsActivity, settings.customStylusAction), R.drawable.ic_settings) {
                 SettingsDialogs.pickEnum(this@SettingsActivity, getString(R.string.stylus_custom_action), gestureOptions, settings.customStylusAction) {
                     updateSettings(settings.copy(customStylusAction = it), recreateUi = true)
                 }
@@ -310,7 +309,8 @@ class SettingsActivity : AppCompatActivity() {
             addView(ui.switchRow(
                 getString(R.string.stylus_require_double_click),
                 getString(R.string.stylus_require_double_click_sub),
-                settings.customStylusRequireDoubleClick
+                settings.customStylusRequireDoubleClick,
+                R.drawable.ic_lock
             ) {
                 updateSettings(settings.copy(customStylusRequireDoubleClick = it), recreateUi = false)
             })
@@ -337,16 +337,15 @@ class SettingsActivity : AppCompatActivity() {
         var detectedKeyCode = settings.customStylusKeyCode
         var detectedScanCode = settings.customStylusScanCode
         val status = TextView(this).apply {
-            text = "Press or double-tap your stylus button now...\n\n" +
-                "Note: If your tablet's system stylus shortcut intercepts the button before apps see it, check Tablet Settings → Stylus / Pen shortcuts."
+            text = getString(R.string.stylus_detect_dialog_msg)
             textSize = 14f
             val p = UiUtils.dp(context, 20)
             setPadding(p, UiUtils.dp(context, 12), p, UiUtils.dp(context, 8))
         }
         val dlg = MaterialAlertDialogBuilder(this)
-            .setTitle("Detect Stylus Button")
+            .setTitle(getString(R.string.stylus_detect_dialog_title))
             .setView(status)
-            .setPositiveButton("Bind Detected") { _, _ ->
+            .setPositiveButton(getString(R.string.stylus_bind_detected)) { _, _ ->
                 if (detectedKeyCode != 0 || detectedScanCode != 0) {
                     updateSettings(
                         settings.copy(
@@ -355,12 +354,12 @@ class SettingsActivity : AppCompatActivity() {
                         ),
                         recreateUi = true
                     )
-                    Toast.makeText(this, "Stylus button bound!", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, getString(R.string.stylus_bound_toast), Toast.LENGTH_SHORT).show()
                 } else {
-                    Toast.makeText(this, "No button press detected yet", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, getString(R.string.stylus_none_detected_toast), Toast.LENGTH_SHORT).show()
                 }
             }
-            .setNeutralButton("Clear Binding") { _, _ ->
+            .setNeutralButton(getString(R.string.stylus_clear_binding)) { _, _ ->
                 updateSettings(settings.copy(customStylusKeyCode = 0, customStylusScanCode = 0), recreateUi = true)
             }
             .setNegativeButton(getString(R.string.cancel), null)
@@ -372,7 +371,7 @@ class SettingsActivity : AppCompatActivity() {
                 detectedKeyCode = keyCode
                 detectedScanCode = event.scanCode
                 val dev = event.device?.name ?: "unknown"
-                status.text = "Detected!\n\nKey: ${KeyEvent.keyCodeToString(keyCode)}\nkeyCode = $keyCode\nscanCode = ${event.scanCode}\nDevice: $dev\n\nTap 'Bind Detected' to save."
+                status.text = getString(R.string.stylus_detected_raw_detail, KeyEvent.keyCodeToString(keyCode), keyCode, event.scanCode, dev)
             }
             true
         }
@@ -381,7 +380,7 @@ class SettingsActivity : AppCompatActivity() {
                 detectedKeyCode = keyCode
                 detectedScanCode = scanCode
             }
-            status.post { status.text = "Detected!\n\n$desc\n\nTap 'Bind Detected' to save." }
+            status.post { status.text = getString(R.string.stylus_detected_desc_detail, desc) }
         }
         dlg.setOnDismissListener { stylusTester.onRawEventObserved = null }
         dlg.show()
@@ -390,9 +389,9 @@ class SettingsActivity : AppCompatActivity() {
     private fun addLanguageSection(col: LinearLayout, ui: SettingsUiBuilder) {
         col.addView(ui.sectionHeader(getString(R.string.section_language)))
         col.addView(ui.sectionCard {
-            addView(ui.actionRow(getString(R.string.app_language), SettingsDialogs.languageLabel(settings.language)) {
+            addView(ui.actionRow(getString(R.string.app_language), SettingsDialogs.languageLabel(this@SettingsActivity, settings.language), R.drawable.ic_language) {
                 SettingsDialogs.pickEnum(this@SettingsActivity, getString(R.string.app_language),
-                    AppLanguage.entries.map { it to SettingsDialogs.languageLabel(it) }, settings.language) {
+                    AppLanguage.entries.map { it to SettingsDialogs.languageLabel(this@SettingsActivity, it) }, settings.language) {
                     updateSettings(settings.copy(language = it), recreateUi = true)
                 }
             })
@@ -428,8 +427,8 @@ class SettingsActivity : AppCompatActivity() {
         Thread {
             val res = runCatching { BackupManager.exportSettingsProfile(this, uri) }
             runOnUiThread {
-                res.onSuccess { Toast.makeText(this, "Settings, templates & palettes exported", Toast.LENGTH_SHORT).show() }
-                    .onFailure { Toast.makeText(this, it.message ?: "Export failed", Toast.LENGTH_LONG).show() }
+                res.onSuccess { Toast.makeText(this, getString(R.string.settings_exported_toast), Toast.LENGTH_SHORT).show() }
+                    .onFailure { Toast.makeText(this, it.message ?: getString(R.string.export_failed), Toast.LENGTH_LONG).show() }
             }
         }.start()
     }
@@ -442,10 +441,10 @@ class SettingsActivity : AppCompatActivity() {
                     settings = loaded
                     ThemeHelper.applyNightMode(loaded.viewMode)
                     ThemeHelper.applyLanguage(loaded.language)
-                    Toast.makeText(this, "Settings, templates & palettes imported", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, getString(R.string.settings_imported_toast), Toast.LENGTH_SHORT).show()
                     recreate()
                 }.onFailure {
-                    Toast.makeText(this, it.message ?: "Import failed", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, it.message ?: getString(R.string.import_failed), Toast.LENGTH_LONG).show()
                 }
             }
         }.start()
@@ -455,8 +454,8 @@ class SettingsActivity : AppCompatActivity() {
         Thread {
             val res = runCatching { BackupManager.exportBackup(this, uri) }
             runOnUiThread {
-                res.onSuccess { Toast.makeText(this, "Backup exported", Toast.LENGTH_SHORT).show() }
-                    .onFailure { Toast.makeText(this, it.message ?: "Export failed", Toast.LENGTH_LONG).show() }
+                res.onSuccess { Toast.makeText(this, getString(R.string.backup_exported_toast), Toast.LENGTH_SHORT).show() }
+                    .onFailure { Toast.makeText(this, it.message ?: getString(R.string.export_failed), Toast.LENGTH_LONG).show() }
             }
         }.start()
     }
@@ -467,12 +466,12 @@ class SettingsActivity : AppCompatActivity() {
             runOnUiThread {
                 res.onSuccess { count ->
                     MaterialAlertDialogBuilder(this)
-                        .setTitle("Backup restored")
-                        .setMessage("Restored library and $count notebooks.")
-                        .setPositiveButton("OK") { _, _ -> recreate() }
+                        .setTitle(getString(R.string.backup_restored_title))
+                        .setMessage(getString(R.string.backup_restored_msg, count))
+                        .setPositiveButton(getString(R.string.ok)) { _, _ -> recreate() }
                         .show()
                 }.onFailure {
-                    Toast.makeText(this, it.message ?: "Restore failed", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, it.message ?: getString(R.string.restore_failed), Toast.LENGTH_LONG).show()
                 }
             }
         }.start()

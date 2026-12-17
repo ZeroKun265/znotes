@@ -173,7 +173,7 @@ class TemplatePickerHelper(
         val entries = PageSize.entries
         val names = entries.map { it.label }.toTypedArray()
         MaterialAlertDialogBuilder(context)
-            .setTitle("Page size")
+            .setTitle(context.getString(R.string.page_size_title))
             .setSingleChoiceItems(names, entries.indexOf(spec.pageSize)) { d, idx ->
                 d.dismiss()
                 spec = spec.copy(pageSize = entries[idx])

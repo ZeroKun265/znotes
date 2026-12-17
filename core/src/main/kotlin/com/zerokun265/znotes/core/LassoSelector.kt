@@ -51,26 +51,191 @@ object LassoSelector {
         return if (o.rotation == 0f) raw else raw.map { rotatePoint(it, cx, cy, o.rotation) }
     }
 
+    private data class Bounds(val minX: Float, val minY: Float, val maxX: Float, val maxY: Float)
+
+    private fun pointsBounds(pts: List<Point>, pad: Float = 0f): Bounds? {
+        if (pts.isEmpty()) return null
+        var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE
+        var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+        for (p in pts) {
+            if (p.x < minX) minX = p.x
+            if (p.y < minY) minY = p.y
+            if (p.x > maxX) maxX = p.x
+            if (p.y > maxY) maxY = p.y
+        }
+        return Bounds(minX - pad, minY - pad, maxX + pad, maxY + pad)
+    }
+
+    private fun boundsOverlap(a: Bounds, b: Bounds): Boolean =
+        a.maxX >= b.minX && a.minX <= b.maxX && a.maxY >= b.minY && a.minY <= b.maxY
+
+    /** Thins dense 120Hz raw stylus lasso vertices (~300 pts -> ~30-50 pts) with zero visible loss. */
+    private fun simplifyPolygon(polygon: List<Point>, minSpacing: Float = 4f): List<Point> {
+        if (polygon.size <= 16) return polygon
+        val minSq = minSpacing * minSpacing
+        val out = ArrayList<Point>(polygon.size / 3 + 2)
+        var last = polygon[0]
+        out.add(last)
+        for (i in 1 until polygon.size) {
+            val p = polygon[i]
+            val dx = p.x - last.x
+            val dy = p.y - last.y
+            if (dx * dx + dy * dy >= minSq) {
+                out.add(p)
+                last = p
+            }
+        }
+        return if (out.size >= 3) out else polygon
+    }
+
+    /** Returns `true` if [p] is hidden underneath any precision [EraserMask] in [masks]. */
+    fun isPointMasked(p: Point, masks: List<EraserMask>): Boolean {
+        if (masks.isEmpty()) return false
+        for (m in masks) {
+            if (m.points.isEmpty()) continue
+            val r = m.width * 0.50f
+            if (Eraser.distanceToPolyline(p, m.points) <= r) return true
+        }
+        return false
+    }
+
+    private fun isPointMaskedFast(p: Point, masks: List<EraserMask>, maskBounds: List<Bounds?>): Boolean {
+        for (i in masks.indices) {
+            val mb = maskBounds[i] ?: continue
+            if (p.x < mb.minX || p.x > mb.maxX || p.y < mb.minY || p.y > mb.maxY) continue
+            val m = masks[i]
+            if (Eraser.distanceToPolyline(p, m.points) <= m.width * 0.50f) return true
+        }
+        return false
+    }
+
     /**
-     * Low-threshold stroke selection: selects any stroke on [activeLayerId] that
-     * has ANY point inside [polygon], crosses ANY edge of [polygon], or is
-     * touched by ANY vertex of [polygon] within its stroke thickness.
+     * Extracts the visible (non-masked) sample runs of [stroke] so lasso selection
+     * and selection bounds only react to visible ink—never invisible erased tails!
+     */
+    fun visibleStrokeRuns(stroke: Stroke): List<List<Point>> {
+        if (stroke.points.isEmpty()) return emptyList()
+        if (stroke.masks.isEmpty()) return listOf(stroke.points)
+
+        val maskBounds = stroke.masks.map { m -> pointsBounds(m.points, m.width * 0.50f) }
+        val sampled = ArrayList<Point>(stroke.points.size * 2)
+        if (stroke.points.size == 1) {
+            sampled.add(stroke.points[0])
+        } else {
+            val maxStep = 12f
+            for (i in 0 until stroke.points.lastIndex) {
+                val a = stroke.points[i]
+                val b = stroke.points[i + 1]
+                val dx = b.x - a.x
+                val dy = b.y - a.y
+                val distSq = dx * dx + dy * dy
+                if (distSq <= maxStep * maxStep) {
+                    sampled.add(a)
+                } else {
+                    val dist = sqrt(distSq.toDouble()).toFloat()
+                    val steps = (dist / maxStep).toInt().coerceAtLeast(1)
+                    for (k in 0 until steps) {
+                        val t = k.toFloat() / steps
+                        sampled.add(Point(a.x + dx * t, a.y + dy * t, a.pressure + (b.pressure - a.pressure) * t))
+                    }
+                }
+            }
+            sampled.add(stroke.points.last())
+        }
+
+        val runs = mutableListOf<List<Point>>()
+        var cur = mutableListOf<Point>()
+        for (p in sampled) {
+            if (!isPointMaskedFast(p, stroke.masks, maskBounds)) {
+                cur.add(p)
+            } else if (cur.isNotEmpty()) {
+                runs.add(cur)
+                cur = mutableListOf()
+            }
+        }
+        if (cur.isNotEmpty()) runs.add(cur)
+        return runs
+    }
+
+    /**
+     * Precise, mask-aware stroke selection with fast AABB rejection + polygon thinning:
+     * selects a stroke on [activeLayerId] ONLY when its **visible** (unmasked) ink lies
+     * inside [polygon], crosses a polygon edge, or (for wide brushes like highlighters/tapes)
+     * is touched within its real visual half-width.
      */
     fun selectStrokes(strokes: List<Stroke>, polygon: List<Point>, activeLayerId: String? = null): List<Stroke> {
-        if (polygon.size < 3) return emptyList()
+        if (polygon.size < 3 || strokes.isEmpty()) return emptyList()
+        val poly = simplifyPolygon(polygon, minSpacing = 4f)
+        val polyBounds = pointsBounds(poly) ?: return emptyList()
+
         return strokes.filter { s ->
             if (activeLayerId != null && s.layerId != activeLayerId) return@filter false
             if (s.points.isEmpty()) return@filter false
-            if (s.points.any { containsPoint(it, polygon) }) return@filter true
-            val touchTol = maxOf(s.width * 0.55f, 12f)
-            if (polygon.any { Eraser.distanceToPolyline(it, s.points) <= touchTol }) return@filter true
-            // Check segment-edge crossings (catches long straight lines / highlighters whose endpoints lie outside)
-            for (i in 0 until s.points.lastIndex) {
-                val a = s.points[i]; val b = s.points[i + 1]
-                for (j in polygon.indices) {
-                    val c = polygon[j]
-                    val d = polygon[(j + 1) % polygon.size]
-                    if (Eraser.segmentsIntersect(a, b, c, d)) return@filter true
+
+            val visualHalfW = if (s.tool == Tool.TAPE) maxOf(s.width, 22f) * 0.50f else s.width * 0.50f
+            val hitPad = if (visualHalfW >= 5f) visualHalfW else 0f
+            // Fast O(N) AABB rejection: skips ~98% of strokes on the page immediately!
+            val sBounds = pointsBounds(s.points, hitPad) ?: return@filter false
+            if (!boundsOverlap(sBounds, polyBounds)) return@filter false
+
+            // Rectangle study tape stores its 4 corners: check visible corners/edges/interior
+            if (s.isRectTape && s.points.size >= 4) {
+                val quad = s.points.take(4)
+                val maskBounds = s.masks.map { m -> pointsBounds(m.points, m.width * 0.50f) }
+                val visibleCorners = quad.filterNot { isPointMaskedFast(it, s.masks, maskBounds) }
+                if (visibleCorners.any { containsPoint(it, poly) }) return@filter true
+                if (poly.any { !isPointMaskedFast(it, s.masks, maskBounds) && containsPoint(it, quad) }) return@filter true
+                for (i in quad.indices) {
+                    val a = quad[i]; val b = quad[(i + 1) % quad.size]
+                    val mid = Point((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f)
+                    if (isPointMaskedFast(mid, s.masks, maskBounds) &&
+                        isPointMaskedFast(a, s.masks, maskBounds) &&
+                        isPointMaskedFast(b, s.masks, maskBounds)
+                    ) continue
+                    for (j in poly.indices) {
+                        val c = poly[j]; val d = poly[(j + 1) % poly.size]
+                        if (Eraser.segmentsIntersect(a, b, c, d)) return@filter true
+                    }
+                }
+                return@filter false
+            }
+
+            val runs = visibleStrokeRuns(s)
+            if (runs.isEmpty()) return@filter false
+
+            for (run in runs) {
+                val rBounds = pointsBounds(run, hitPad) ?: continue
+                if (!boundsOverlap(rBounds, polyBounds)) continue
+
+                for (p in run) {
+                    if (p.x >= polyBounds.minX && p.x <= polyBounds.maxX &&
+                        p.y >= polyBounds.minY && p.y <= polyBounds.maxY &&
+                        containsPoint(p, poly)
+                    ) return@filter true
+                }
+                if (visualHalfW >= 5f) {
+                    for (pv in poly) {
+                        if (pv.x >= rBounds.minX && pv.x <= rBounds.maxX &&
+                            pv.y >= rBounds.minY && pv.y <= rBounds.maxY &&
+                            Eraser.distanceToPolyline(pv, run) <= visualHalfW
+                        ) return@filter true
+                    }
+                }
+                for (i in 0 until run.lastIndex) {
+                    val a = run[i]; val b = run[i + 1]
+                    val segMinX = minOf(a.x, b.x); val segMaxX = maxOf(a.x, b.x)
+                    val segMinY = minOf(a.y, b.y); val segMaxY = maxOf(a.y, b.y)
+                    if (segMaxX < polyBounds.minX || segMinX > polyBounds.maxX ||
+                        segMaxY < polyBounds.minY || segMinY > polyBounds.maxY
+                    ) continue
+                    for (j in poly.indices) {
+                        val c = poly[j]
+                        val d = poly[(j + 1) % poly.size]
+                        if (maxOf(c.x, d.x) < segMinX || minOf(c.x, d.x) > segMaxX ||
+                            maxOf(c.y, d.y) < segMinY || minOf(c.y, d.y) > segMaxY
+                        ) continue
+                        if (Eraser.segmentsIntersect(a, b, c, d)) return@filter true
+                    }
                 }
             }
             false
@@ -78,27 +243,53 @@ object LassoSelector {
     }
 
     /**
-     * Low-threshold object selection: selects any object whose rotated bounding
-     * quad overlaps or touches [polygon] in any way (any corner/center inside
-     * [polygon], any polygon vertex inside the object, or any edge intersection).
+     * Low-threshold, mask-aware object selection with fast AABB rejection: selects any
+     * object whose rotated bounding quad overlaps or touches [polygon] (for partially-erased
+     * shapes, ignores points that fall strictly inside erased masks).
      */
     fun selectObjects(objects: List<PageObject>, polygon: List<Point>, activeLayerId: String? = null): List<PageObject> {
-        if (polygon.size < 3) return emptyList()
+        if (polygon.size < 3 || objects.isEmpty()) return emptyList()
+        val poly = simplifyPolygon(polygon, minSpacing = 4f)
+        val polyBounds = pointsBounds(poly) ?: return emptyList()
+
         return objects.filter { o ->
             if (activeLayerId != null && o.layerId != activeLayerId) return@filter false
             val quad = objectCorners(o)
+            val oBounds = pointsBounds(quad) ?: return@filter false
+            if (!boundsOverlap(oBounds, polyBounds)) return@filter false
+
             val center = Point(o.x + o.effectiveWidth() * 0.5f, o.y + o.effectiveHeight() * 0.5f)
-            if (containsPoint(center, polygon)) return@filter true
-            if (quad.any { containsPoint(it, polygon) }) return@filter true
-            if (polygon.any { containsPoint(it, quad) }) return@filter true
-            for (i in quad.indices) {
-                val a = quad[i]; val b = quad[(i + 1) % quad.size]
-                for (j in polygon.indices) {
-                    val c = polygon[j]; val d = polygon[(j + 1) % polygon.size]
-                    if (Eraser.segmentsIntersect(a, b, c, d)) return@filter true
+            if (o.masks.isEmpty()) {
+                if (containsPoint(center, poly)) return@filter true
+                if (quad.any { containsPoint(it, poly) }) return@filter true
+                if (poly.any { containsPoint(it, quad) }) return@filter true
+                for (i in quad.indices) {
+                    val a = quad[i]; val b = quad[(i + 1) % quad.size]
+                    for (j in poly.indices) {
+                        val c = poly[j]; val d = poly[(j + 1) % poly.size]
+                        if (Eraser.segmentsIntersect(a, b, c, d)) return@filter true
+                    }
                 }
+                false
+            } else {
+                val maskBounds = o.masks.map { m -> pointsBounds(m.points, m.width * 0.50f) }
+                if (!isPointMaskedFast(center, o.masks, maskBounds) && containsPoint(center, poly)) return@filter true
+                if (quad.any { !isPointMaskedFast(it, o.masks, maskBounds) && containsPoint(it, poly) }) return@filter true
+                if (poly.any { !isPointMaskedFast(it, o.masks, maskBounds) && containsPoint(it, quad) }) return@filter true
+                val ew = o.effectiveWidth(); val eh = o.effectiveHeight()
+                val cx = o.x + ew * 0.5f; val cy = o.y + eh * 0.5f
+                for (iy in 0..5) {
+                    for (ix in 0..5) {
+                        val raw = Point(o.x + ew * (ix / 5f), o.y + eh * (iy / 5f))
+                        val wp = if (o.rotation == 0f) raw else rotatePoint(raw, cx, cy, o.rotation)
+                        if (wp.x >= polyBounds.minX && wp.x <= polyBounds.maxX &&
+                            wp.y >= polyBounds.minY && wp.y <= polyBounds.maxY &&
+                            !isPointMaskedFast(wp, o.masks, maskBounds) && containsPoint(wp, poly)
+                        ) return@filter true
+                    }
+                }
+                false
             }
-            false
         }
     }
 

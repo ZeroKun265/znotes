@@ -39,7 +39,7 @@ object MergeNotesDialog {
         var targetFolderId = initialFolderId
 
         val nameInput = EditText(context).apply {
-            hint = "Merged notebook name"
+            hint = context.getString(R.string.merged_name_hint)
             setSingleLine(true)
             setText("Merged Notebook")
             selectAll()
@@ -100,7 +100,7 @@ object MergeNotesDialog {
                 ).apply { topMargin = UiUtils.dp(context, 8); bottomMargin = UiUtils.dp(context, 10) }
             })
             addView(TextView(context).apply {
-                text = "Drag to set merge order (originals are kept)"
+                text = context.getString(R.string.merge_order_hint)
                 textSize = 12f
                 setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurfaceVariant, Color.GRAY))
                 setPadding(0, 0, 0, UiUtils.dp(context, 6))
@@ -115,7 +115,7 @@ object MergeNotesDialog {
                 val title = nameInput.text.toString().trim().ifEmpty { "Merged Notebook" }
                 onMerge(ordered.toList(), title, targetFolderId)
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(context.getString(R.string.cancel), null)
             .show()
     }
 

@@ -65,14 +65,14 @@ object ToolbarCustomizeDialog {
         touchHelper.attachToRecyclerView(recycler)
 
         MaterialAlertDialogBuilder(context)
-            .setTitle("Customize Toolbar")
+            .setTitle(context.getString(R.string.customize_toolbar_title))
             .setView(recycler)
-            .setPositiveButton("Save") { _, _ ->
+            .setPositiveButton(context.getString(R.string.save)) { _, _ ->
                 val chosen = ordered.filter { it.id in activeIds }
                 onSave(if (chosen.isNotEmpty()) chosen else DefaultPalettes.defaultToolPresets())
             }
-            .setNeutralButton("Reset") { _, _ -> onSave(DefaultPalettes.defaultToolPresets()) }
-            .setNegativeButton("Cancel", null)
+            .setNeutralButton(context.getString(R.string.reset)) { _, _ -> onSave(DefaultPalettes.defaultToolPresets()) }
+            .setNegativeButton(context.getString(R.string.cancel), null)
             .show()
     }
 

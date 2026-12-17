@@ -1107,7 +1107,7 @@ class InkView(context: Context) : View(context) {
                 }
 
                 if (effTool != EditorTool.LASER && effTool != EditorTool.LASSO && model.isActiveLayerLocked(activePageIdx)) {
-                    Toast.makeText(context, "Active layer is locked", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, context.getString(R.string.active_layer_locked), Toast.LENGTH_SHORT).show()
                     activePageIdx = -1
                     return
                 }
@@ -1183,12 +1183,21 @@ class InkView(context: Context) : View(context) {
                         val pt = toPagePoint((rawSx - viewport.panX) / viewport.zoom, (rawSy - viewport.panY) / viewport.zoom, 1f, activePageIdx)
                         eraserCursor = pt
                         if (currentPreset.eraserPrecision) {
+                            fun addMaskPt(p: Point) {
+                                val prev = liveEraseMaskPts.lastOrNull()
+                                if (prev == null) {
+                                    liveEraseMaskPts.add(p)
+                                } else {
+                                    val dx = p.x - prev.x; val dy = p.y - prev.y
+                                    if (dx * dx + dy * dy >= 6.25f) liveEraseMaskPts.add(p)
+                                }
+                            }
                             for (i in 0 until event.historySize) {
                                 val hwx = (event.getHistoricalX(pIdx, i) - viewport.panX) / viewport.zoom
                                 val hwy = (event.getHistoricalY(pIdx, i) - viewport.panY) / viewport.zoom
-                                liveEraseMaskPts.add(toPagePoint(hwx, hwy, 1f, activePageIdx))
+                                addMaskPt(toPagePoint(hwx, hwy, 1f, activePageIdx))
                             }
-                            liveEraseMaskPts.add(pt)
+                            addMaskPt(pt)
                         } else {
                             // Fast lag-free full-stroke / shape erase: test only the clean segment [prevCursor -> pt]
                             val seg = if (prevCursor != null && hypot(pt.x - prevCursor.x, pt.y - prevCursor.y) > 0.5f) {
@@ -1251,14 +1260,22 @@ class InkView(context: Context) : View(context) {
                                 current.add(rawPt)
                             } else {
                                 val smoothLvl = if (isBrushTool(effTool) && effTool != EditorTool.TAPE) currentPreset.smoothing else 0
+                                val minDistSq = if (effTool == EditorTool.LASSO) 9.0f else 1.44f
+                                fun appendIfMoved(candidate: Point) {
+                                    val prev = current.last()
+                                    val dx = candidate.x - prev.x
+                                    val dy = candidate.y - prev.y
+                                    if (dx * dx + dy * dy >= minDistSq) {
+                                        current.add(if (smoothLvl > 0) StrokeSmoother.smoothLivePoint(prev, candidate, smoothLvl) else candidate)
+                                    }
+                                }
                                 for (i in 0 until event.historySize) {
                                     val (hsx, hsy) = snapToRulerIfBrush(event.getHistoricalX(pIdx, i), event.getHistoricalY(pIdx, i), effTool)
                                     val hwx = (hsx - viewport.panX) / viewport.zoom
                                     val hwy = (hsy - viewport.panY) / viewport.zoom
-                                    val hRaw = toPagePoint(hwx, hwy, event.getHistoricalPressure(pIdx, i), activePageIdx)
-                                    current.add(if (smoothLvl > 0) StrokeSmoother.smoothLivePoint(current.last(), hRaw, smoothLvl) else hRaw)
+                                    appendIfMoved(toPagePoint(hwx, hwy, event.getHistoricalPressure(pIdx, i), activePageIdx))
                                 }
-                                current.add(if (smoothLvl > 0) StrokeSmoother.smoothLivePoint(current.last(), rawPt, smoothLvl) else rawPt)
+                                appendIfMoved(rawPt)
                             }
                             if (hypot(sx - lastMotionX, sy - lastMotionY) > 6f) {
                                 lastMotionX = sx; lastMotionY = sy
@@ -1300,8 +1317,14 @@ class InkView(context: Context) : View(context) {
         } else pt
         val tol = (34f / viewport.zoom).coerceIn(18f, 64f)
         if (includeRotate) {
-            val rotCy = r.bottom + viewport.rotateHandleOffsetWorld()
-            if (hypot(localPt.x - r.centerX(), localPt.y - rotCy) <= tol * 1.15f) {
+            val offset = viewport.rotateHandleOffsetWorld()
+            val knobTol = minOf(tol * 1.10f, offset * 0.68f)
+            val moveCy = r.top - offset
+            if (hypot(localPt.x - r.centerX(), localPt.y - moveCy) <= knobTol) {
+                return TransformHandle.MOVE
+            }
+            val rotCy = r.bottom + offset
+            if (hypot(localPt.x - r.centerX(), localPt.y - rotCy) <= knobTol) {
                 return TransformHandle.ROTATE
             }
         }

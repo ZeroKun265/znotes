@@ -55,15 +55,15 @@ object NotebookDialogs {
         val scroll = ScrollView(context).apply { addView(content) }
 
         MaterialAlertDialogBuilder(context)
-            .setTitle(if (isWhiteboard) "New Whiteboard" else "New Notebook")
+            .setTitle(context.getString(if (isWhiteboard) R.string.new_whiteboard else R.string.new_notebook))
             .setView(scroll)
-            .setPositiveButton("Create") { _, _ ->
+            .setPositiveButton(context.getString(R.string.create)) { _, _ ->
                 val title = titleInput.text.toString().trim().ifEmpty {
-                    if (isWhiteboard) "Untitled Whiteboard" else "Untitled Notebook"
+                    context.getString(R.string.untitled)
                 }
                 onCreate(title, picker.spec, if (isWhiteboard) CoverStyle.NONE else picker.cover)
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(context.getString(R.string.cancel), null)
             .show()
     }
 
@@ -78,10 +78,10 @@ object NotebookDialogs {
         val scroll = ScrollView(context).apply { addView(content) }
 
         MaterialAlertDialogBuilder(context)
-            .setTitle("Default Template for New Notebooks")
+            .setTitle(context.getString(R.string.default_template))
             .setView(scroll)
-            .setPositiveButton("Save") { _, _ -> onSave(picker.spec, picker.cover) }
-            .setNegativeButton("Cancel", null)
+            .setPositiveButton(context.getString(R.string.save)) { _, _ -> onSave(picker.spec, picker.cover) }
+            .setNegativeButton(context.getString(R.string.cancel), null)
             .show()
     }
 
@@ -95,11 +95,11 @@ object NotebookDialogs {
         val scroll = ScrollView(context).apply { addView(content) }
 
         MaterialAlertDialogBuilder(context)
-            .setTitle("Page Template")
+            .setTitle(context.getString(R.string.page_template_title))
             .setView(scroll)
-            .setPositiveButton("This Page") { _, _ -> onApply(picker.spec, false) }
-            .setNeutralButton("All Pages") { _, _ -> onApply(picker.spec, true) }
-            .setNegativeButton("Cancel", null)
+            .setPositiveButton(context.getString(R.string.this_page)) { _, _ -> onApply(picker.spec, false) }
+            .setNeutralButton(context.getString(R.string.all_pages)) { _, _ -> onApply(picker.spec, true) }
+            .setNegativeButton(context.getString(R.string.cancel), null)
             .show()
     }
 
@@ -110,7 +110,7 @@ object NotebookDialogs {
     ) {
         var selectedColor = existing?.color ?: UiUtils.FOLDER_COLORS.first()
         val nameInput = EditText(context).apply {
-            hint = "Folder name"
+            hint = context.getString(R.string.folder_name_hint)
             setSingleLine(true)
             setText(existing?.name.orEmpty())
             setSelection(text.length)
@@ -152,7 +152,7 @@ object NotebookDialogs {
         val body = paddedColumn(context).apply {
             addView(nameInput)
             addView(TextView(context).apply {
-                text = "Folder color"
+                text = context.getString(R.string.folder_color_label)
                 textSize = 13f
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
                 setPadding(0, UiUtils.dp(context, 14), 0, 0)
@@ -164,13 +164,13 @@ object NotebookDialogs {
         }
 
         MaterialAlertDialogBuilder(context)
-            .setTitle(if (existing == null) "New Folder" else "Edit Folder")
+            .setTitle(context.getString(if (existing == null) R.string.new_folder else R.string.action_edit_folder))
             .setView(body)
-            .setPositiveButton(if (existing == null) "Create" else "Save") { _, _ ->
+            .setPositiveButton(context.getString(if (existing == null) R.string.create else R.string.save)) { _, _ ->
                 val name = nameInput.text.toString().trim()
                 if (name.isNotEmpty()) onSave(name, selectedColor)
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(context.getString(R.string.cancel), null)
             .show()
     }
 
@@ -184,11 +184,11 @@ object NotebookDialogs {
         MaterialAlertDialogBuilder(context)
             .setTitle(title)
             .setView(body)
-            .setPositiveButton("Rename") { _, _ ->
+            .setPositiveButton(context.getString(R.string.rename)) { _, _ ->
                 val v = input.text.toString().trim()
                 if (v.isNotEmpty()) onRename(v)
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(context.getString(R.string.cancel), null)
             .show()
     }
 
@@ -198,14 +198,14 @@ object NotebookDialogs {
         folders: List<Folder>,
         onPickFolder: (String?) -> Unit
     ) {
-        val names = arrayOf("Library (Root)") + folders.map { it.name }.toTypedArray()
+        val names = arrayOf(context.getString(R.string.all_notes)) + folders.map { it.name }.toTypedArray()
         MaterialAlertDialogBuilder(context)
             .setTitle(title)
             .setItems(names) { _, idx ->
                 val targetId = if (idx == 0) null else folders[idx - 1].id
                 onPickFolder(targetId)
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(context.getString(R.string.cancel), null)
             .show()
     }
 
@@ -213,8 +213,8 @@ object NotebookDialogs {
         MaterialAlertDialogBuilder(context)
             .setTitle(title)
             .setMessage(message)
-            .setPositiveButton("Delete") { _, _ -> onConfirm() }
-            .setNegativeButton("Cancel", null)
+            .setPositiveButton(context.getString(R.string.action_delete)) { _, _ -> onConfirm() }
+            .setNegativeButton(context.getString(R.string.cancel), null)
             .show()
     }
 

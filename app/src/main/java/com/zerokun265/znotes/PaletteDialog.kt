@@ -79,7 +79,7 @@ object PaletteDialog {
                 })
                 if (!pal.builtIn && palettes.size > 1) {
                     top.addView(TextView(context).apply {
-                        text = "Delete"
+                        text = context.getString(R.string.action_delete)
                         textSize = 12f
                         setTextColor(Color.parseColor("#FFDC2626"))
                         setOnClickListener {
@@ -185,18 +185,18 @@ object PaletteDialog {
         }
 
         dialog = MaterialAlertDialogBuilder(context)
-            .setTitle("Global Palettes (${activePreset.slot.label})")
+            .setTitle(context.getString(R.string.global_palettes_title, activePreset.slot.label))
             .setView(root)
-            .setNeutralButton("Reset Defaults") { _, _ ->
+            .setNeutralButton(context.getString(R.string.reset_defaults)) { _, _ ->
                 val customOnly = palettes.filterNot { it.builtIn }
                 commitPalettes(DefaultPalettes.ALL_BUILT_IN + customOnly)
             }
-            .setNegativeButton("Close", null)
+            .setNegativeButton(context.getString(R.string.close), null)
             .show()
     }
 
     private fun showCreatePaletteDialog(context: Context, onCreate: (ColorPalette) -> Unit) {
-        val nameInput = EditText(context).apply { hint = "Palette name"; setSingleLine(true) }
+        val nameInput = EditText(context).apply { hint = context.getString(R.string.palette_name_hint); setSingleLine(true) }
         val colors = mutableListOf(0xFF111827.toInt(), 0xFF2563EB.toInt(), 0xFF059669.toInt())
         val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, UiUtils.dp(context, 10), 0, 0) }
 
@@ -245,13 +245,13 @@ object PaletteDialog {
         }
 
         MaterialAlertDialogBuilder(context)
-            .setTitle("New Global Palette")
+            .setTitle(context.getString(R.string.new_global_palette_title))
             .setView(body)
-            .setPositiveButton("Create") { _, _ ->
+            .setPositiveButton(context.getString(R.string.create)) { _, _ ->
                 val name = nameInput.text.toString().trim().ifEmpty { "My Palette" }
                 onCreate(ColorPalette(UUID.randomUUID().toString(), name, colors.toList(), builtIn = false))
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(context.getString(R.string.cancel), null)
             .show()
     }
 }

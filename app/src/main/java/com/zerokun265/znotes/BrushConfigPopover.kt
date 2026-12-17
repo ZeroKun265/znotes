@@ -85,7 +85,7 @@ object BrushConfigPopover {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
         headerRow.addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
-            text = "Duplicate"
+            text = context.getString(R.string.action_duplicate)
             textSize = 11f
             setPadding(UiUtils.dp(context, 10), 0, UiUtils.dp(context, 10), 0)
             setOnClickListener {
@@ -95,7 +95,7 @@ object BrushConfigPopover {
         })
         if (canDeletePreset) {
             headerRow.addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
-                text = "Remove"
+                text = context.getString(R.string.remove)
                 textSize = 11f
                 setTextColor(Color.parseColor("#FFDC2626"))
                 setPadding(UiUtils.dp(context, 10), 0, UiUtils.dp(context, 10), 0)
@@ -110,7 +110,7 @@ object BrushConfigPopover {
         }
         col.addView(headerRow)
 
-        col.addView(sectionLabel(context, "Toolbar Icon Color (distinguish multiple tools)"))
+        col.addView(sectionLabel(context, context.getString(R.string.brush_icon_color_label)))
         col.addView(iconColorSwatchRow(context, preset.iconColor) { chosen ->
             emit(preset.copy(iconColor = chosen))
         })
@@ -123,7 +123,7 @@ object BrushConfigPopover {
         )
         if (usesColorPalette) {
             col.addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
-                text = "Active Global Palette: $activePaletteName (Change...)"
+                text = context.getString(R.string.brush_active_palette, activePaletteName)
                 textSize = 12f
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                     bottomMargin = UiUtils.dp(context, 8)
@@ -142,71 +142,71 @@ object BrushConfigPopover {
                 val maxW = if (isHl) 64 else 32
                 val minW = if (isHl) 8 else 1
                 val curW = preset.width.roundToInt().coerceIn(minW, maxW)
-                col.addView(sliderRow(context, "Width", "${curW}pt", maxW - minW, curW - minW) { v ->
+                col.addView(sliderRow(context, context.getString(R.string.brush_width), "${curW}pt", maxW - minW, curW - minW) { v ->
                     emit(preset.copy(width = (minW + v).toFloat()))
                     "${minW + v}pt"
                 })
 
                 val curOp = (preset.opacity * 100f).roundToInt().coerceIn(10, 100)
-                col.addView(sliderRow(context, "Opacity", "$curOp%", 90, curOp - 10) { v ->
+                col.addView(sliderRow(context, context.getString(R.string.brush_opacity), "$curOp%", 90, curOp - 10) { v ->
                     emit(preset.copy(opacity = (10 + v) / 100f))
                     "${10 + v}%"
                 })
 
                 if (isPencil) {
                     val curFeather = (preset.feather * 100f).roundToInt().coerceIn(0, 100)
-                    col.addView(sliderRow(context, "Noise Feathering / Splotch Grain", "$curFeather%", 100, curFeather) { v ->
+                    col.addView(sliderRow(context, context.getString(R.string.brush_feather), "$curFeather%", 100, curFeather) { v ->
                         emit(preset.copy(feather = v / 100f))
                         "$v%"
                     })
                 }
 
                 if (isHl) {
-                    col.addView(switchRow(context, "Round Ends (Off = Flat)", preset.roundCap) {
+                    col.addView(switchRow(context, context.getString(R.string.brush_round_ends), preset.roundCap) {
                         emit(preset.copy(roundCap = it))
                     })
                 }
 
-                col.addView(sectionLabel(context, "Line Style"))
+                col.addView(sectionLabel(context, context.getString(R.string.brush_line_style)))
                 col.addView(chipChoiceRow(
                     context = context,
                     items = StrokeStyle.entries.map { it to it.name.lowercase().replaceFirstChar { ch -> ch.uppercase() } },
                     selected = preset.style
                 ) { st -> emit(preset.copy(style = st)) })
 
-                col.addView(sliderRow(context, "Stability / Smoothing", "${preset.smoothing}", 5, preset.smoothing.coerceIn(0, 5)) { v ->
+                col.addView(sliderRow(context, context.getString(R.string.brush_stability), "${preset.smoothing}", 5, preset.smoothing.coerceIn(0, 5)) { v ->
                     emit(preset.copy(smoothing = v))
                     "$v"
                 })
 
-                col.addView(switchRow(context, "Draw in Straight Line", preset.straightLine) {
+                col.addView(switchRow(context, context.getString(R.string.brush_straight_line), preset.straightLine) {
                     emit(preset.copy(straightLine = it))
                 })
             }
 
             EditorToolSlot.TAPE -> {
                 val curW = preset.width.roundToInt().coerceIn(20, 76)
-                col.addView(sliderRow(context, "Tape Width", "${curW}pt", 56, curW - 20) { v ->
+                col.addView(sliderRow(context, context.getString(R.string.brush_tape_width), "${curW}pt", 56, curW - 20) { v ->
                     emit(preset.copy(width = (20 + v).toFloat()))
                     "${20 + v}pt"
                 })
-                col.addView(switchRow(context, "Round Ends (Off = Flat)", preset.roundCap) {
+                col.addView(switchRow(context, context.getString(R.string.brush_round_ends), preset.roundCap) {
                     emit(preset.copy(roundCap = it))
                 })
-                col.addView(sectionLabel(context, "Tape Pattern (colored by toolbar palette)"))
+                col.addView(sectionLabel(context, context.getString(R.string.brush_tape_pattern)))
                 col.addView(chipChoiceRow(
                     context = context,
                     items = TapePattern.entries.map { it to it.label },
                     selected = preset.tapePattern
                 ) { pat -> emit(preset.copy(tapePattern = pat)) })
 
-                col.addView(sectionLabel(context, "Tape Drawing Mode"))
+                col.addView(sectionLabel(context, context.getString(R.string.brush_tape_mode)))
                 col.addView(chipChoiceRow(
                     context = context,
                     items = listOf(
-                        TapeDrawMode.DRAW to "Draw",
-                        TapeDrawMode.STRAIGHT_LINE to "Straight Line",
-                        TapeDrawMode.RECTANGLE to "Rectangle"
+                        TapeDrawMode.DRAW to context.getString(R.string.tape_mode_draw),
+                        TapeDrawMode.STRAIGHT_LINE to context.getString(R.string.tape_mode_line),
+                        TapeDrawMode.RECTANGLE to context.getString(R.string.tape_mode_rect)
                     ),
                     selected = preset.tapeDrawMode
                 ) { m -> emit(preset.copy(tapeDrawMode = m)) })
@@ -216,14 +216,14 @@ object BrushConfigPopover {
                     setPadding(0, UiUtils.dp(context, 8), 0, UiUtils.dp(context, 4))
                 }
                 visRow.addView(MaterialButton(context).apply {
-                    text = "Show All Tape"
+                    text = context.getString(R.string.brush_show_all_tape)
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                         marginEnd = UiUtils.dp(context, 8)
                     }
                     setOnClickListener { onShowAllTape(); sheet.dismiss() }
                 })
                 visRow.addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
-                    text = "Hide All Tape"
+                    text = context.getString(R.string.brush_hide_all_tape)
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                     setOnClickListener { onHideAllTape(); sheet.dismiss() }
                 })
@@ -231,7 +231,7 @@ object BrushConfigPopover {
             }
 
             EditorToolSlot.ERASER -> {
-                col.addView(switchRow(context, "Precision Eraser (Erase Partial Strokes)", preset.eraserPrecision) {
+                col.addView(switchRow(context, context.getString(R.string.brush_precision_eraser), preset.eraserPrecision) {
                     emit(preset.copy(eraserPrecision = it))
                 })
                 lateinit var hlSwitch: MaterialSwitch
@@ -265,7 +265,7 @@ object BrushConfigPopover {
                     col.addView(row)
                 }
 
-                makeExclusiveEraserRow("Erase Highlighter Only", preset.eraserHighlightOnly, { hlSwitch = it }) { checked ->
+                makeExclusiveEraserRow(context.getString(R.string.brush_erase_hl_only), preset.eraserHighlightOnly, { hlSwitch = it }) { checked ->
                     if (checked) {
                         suppressToggle = true
                         tapeSwitch.isChecked = false
@@ -281,7 +281,7 @@ object BrushConfigPopover {
                     )
                 }
 
-                makeExclusiveEraserRow("Erase Study Tape Only", preset.eraserTapeOnly, { tapeSwitch = it }) { checked ->
+                makeExclusiveEraserRow(context.getString(R.string.brush_erase_tape_only), preset.eraserTapeOnly, { tapeSwitch = it }) { checked ->
                     if (checked) {
                         suppressToggle = true
                         hlSwitch.isChecked = false
@@ -297,7 +297,7 @@ object BrushConfigPopover {
                     )
                 }
 
-                makeExclusiveEraserRow("Erase Shapes Only", preset.eraserShapesOnly, { shapeSwitch = it }) { checked ->
+                makeExclusiveEraserRow(context.getString(R.string.brush_erase_shapes_only), preset.eraserShapesOnly, { shapeSwitch = it }) { checked ->
                     if (checked) {
                         suppressToggle = true
                         hlSwitch.isChecked = false
@@ -313,11 +313,11 @@ object BrushConfigPopover {
                     )
                 }
 
-                col.addView(switchRow(context, "Auto-Deselect After Erasing", preset.eraserAutoDeselect) {
+                col.addView(switchRow(context, context.getString(R.string.brush_auto_deselect), preset.eraserAutoDeselect) {
                     emit(preset.copy(eraserAutoDeselect = it))
                 })
                 col.addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
-                    text = "Clear Entire Page"
+                    text = context.getString(R.string.brush_clear_page)
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                         topMargin = UiUtils.dp(context, 10)
                     }
@@ -363,16 +363,16 @@ object BrushConfigPopover {
                     emit(preset.copy(textFontSize = (14 + v).toFloat()))
                     "${14 + v}pt"
                 })
-                col.addView(switchRow(context, "Fit to Page Width", preset.textFitToPage) {
+                col.addView(switchRow(context, context.getString(R.string.brush_text_fit_page), preset.textFitToPage) {
                     emit(preset.copy(textFitToPage = it))
                 })
-                col.addView(switchRow(context, "Bold by Default", preset.textBold) {
+                col.addView(switchRow(context, context.getString(R.string.brush_text_bold), preset.textBold) {
                     emit(preset.copy(textBold = it))
                 })
-                col.addView(switchRow(context, "Italic by Default", preset.textItalic) {
+                col.addView(switchRow(context, context.getString(R.string.brush_text_italic), preset.textItalic) {
                     emit(preset.copy(textItalic = it))
                 })
-                col.addView(switchRow(context, "Underline by Default", preset.textUnderline) {
+                col.addView(switchRow(context, context.getString(R.string.brush_text_underline), preset.textUnderline) {
                     emit(preset.copy(textUnderline = it))
                 })
             }
@@ -400,25 +400,25 @@ object BrushConfigPopover {
             }
 
             EditorToolSlot.LASSO -> {
-                col.addView(switchRow(context, "Boxed Rectangular Selection (Off = Freeform)", preset.lassoBoxMode) {
+                col.addView(switchRow(context, context.getString(R.string.brush_lasso_box_mode), preset.lassoBoxMode) {
                     emit(preset.copy(lassoBoxMode = it))
                 })
-                col.addView(sectionLabel(context, "Select Content Types"))
-                col.addView(switchRow(context, "Handwriting (Pen / Ballpoint / Pencil)", preset.lassoSelectInk) {
+                col.addView(sectionLabel(context, context.getString(R.string.brush_lasso_types)))
+                col.addView(switchRow(context, context.getString(R.string.brush_lasso_ink), preset.lassoSelectInk) {
                     emit(preset.copy(lassoSelectInk = it))
                 })
-                col.addView(switchRow(context, "Highlighter", preset.lassoSelectHighlighter) {
+                col.addView(switchRow(context, context.getString(R.string.brush_lasso_hl), preset.lassoSelectHighlighter) {
                     emit(preset.copy(lassoSelectHighlighter = it))
                 })
-                col.addView(switchRow(context, "Study Tape", preset.lassoSelectTape) {
+                col.addView(switchRow(context, context.getString(R.string.brush_lasso_tape), preset.lassoSelectTape) {
                     emit(preset.copy(lassoSelectTape = it))
                 })
-                col.addView(switchRow(context, "Objects (Text, Images, Stickers, Notes, Links)", preset.lassoSelectObjects) {
+                col.addView(switchRow(context, context.getString(R.string.brush_lasso_objects), preset.lassoSelectObjects) {
                     emit(preset.copy(lassoSelectObjects = it))
                 })
                 if (hasClipboard) {
                     col.addView(MaterialButton(context).apply {
-                        text = "Paste Copied Selection"
+                        text = context.getString(R.string.brush_paste_selection)
                         layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                             topMargin = UiUtils.dp(context, 10)
                         }
@@ -518,7 +518,7 @@ object BrushConfigPopover {
             }
             layoutParams = LinearLayout.LayoutParams(sz, sz)
             setOnClickListener {
-                ColorPickerDialog.show(context, "Tool Icon Color", if (cur == 0) primary else cur) { picked ->
+                ColorPickerDialog.show(context, context.getString(R.string.brush_tool_icon_color_title), if (cur == 0) primary else cur) { picked ->
                     cur = picked; refresh(); onPick(picked)
                 }
             }
@@ -595,7 +595,7 @@ object BrushConfigPopover {
             setPadding(p, p, p, UiUtils.dp(context, 24))
         }
         col.addView(TextView(context).apply {
-            text = "Edit Shape Style"
+            text = context.getString(R.string.shape_edit_style_title)
             textSize = 18f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             setPadding(0, 0, 0, UiUtils.dp(context, 8))
@@ -698,7 +698,7 @@ object BrushConfigPopover {
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             })
             row.addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
-                text = "Pick"
+                text = context.getString(R.string.pick)
                 textSize = 12f
                 setPadding(UiUtils.dp(context, 12), 0, UiUtils.dp(context, 12), 0)
                 setOnClickListener {
@@ -711,82 +711,82 @@ object BrushConfigPopover {
             return row
         }
 
-        col.addView(sectionLabel(context, "Shape Type"))
+        col.addView(sectionLabel(context, context.getString(R.string.shape_type_label)))
         col.addView(chipChoiceRow(
             context = context,
             items = listOf(
-                "rectangle" to "Rectangle",
-                "rounded_rect" to "Rounded",
-                "circle" to "Circle",
-                "ellipse" to "Ellipse",
-                "triangle" to "Triangle",
-                "diamond" to "Diamond",
-                "pentagon" to "Pentagon",
-                "hexagon" to "Hexagon",
-                "star" to "Star",
-                "arrow" to "Arrow"
+                "rectangle" to context.getString(R.string.shape_rect),
+                "rounded_rect" to context.getString(R.string.shape_rounded),
+                "circle" to context.getString(R.string.shape_circle),
+                "ellipse" to context.getString(R.string.shape_ellipse),
+                "triangle" to context.getString(R.string.shape_triangle),
+                "diamond" to context.getString(R.string.shape_diamond),
+                "pentagon" to context.getString(R.string.shape_pentagon),
+                "hexagon" to context.getString(R.string.shape_hexagon),
+                "star" to context.getString(R.string.shape_star),
+                "arrow" to context.getString(R.string.shape_arrow)
             ),
             selected = shapeType
         ) { st -> shapeType = st; emitAll() })
 
         // ---- Border Section ----
-        col.addView(sectionLabel(context, "Border"))
+        col.addView(sectionLabel(context, context.getString(R.string.shape_border_label)))
         val bw = borderWidth.roundToInt().coerceIn(0, 24)
-        col.addView(sliderRow(context, "Border Thickness (0 = None)", "${bw}pt", 24, bw) { v ->
+        col.addView(sliderRow(context, context.getString(R.string.shape_border_thickness), "${bw}pt", 24, bw) { v ->
             borderWidth = v.toFloat()
             emitAll()
             "${v}pt"
         })
-        col.addView(colorPickerRow("Border Color", { borderColor }, allowNone = false) { c ->
+        col.addView(colorPickerRow(context.getString(R.string.shape_border_color), { borderColor }, allowNone = false) { c ->
             borderColor = c
             emitAll()
         })
-        col.addView(switchRow(context, "Border Gradient", borderGradEnd != 0) { on ->
+        col.addView(switchRow(context, context.getString(R.string.shape_border_gradient), borderGradEnd != 0) { on ->
             borderGradEnd = if (on) (if (borderGradEnd != 0) borderGradEnd else Color.parseColor("#FF7C3AED")) else 0
             emitAll()
         })
-        col.addView(colorPickerRow("Border Gradient End Color", { borderGradEnd }, allowNone = true) { c ->
+        col.addView(colorPickerRow(context.getString(R.string.shape_border_grad_end), { borderGradEnd }, allowNone = true) { c ->
             borderGradEnd = c
             emitAll()
         })
         val bga = borderGradAngle.roundToInt().coerceIn(0, 360)
-        col.addView(sliderRow(context, "Border Gradient Angle", "${bga}°", 360, bga) { v ->
+        col.addView(sliderRow(context, context.getString(R.string.shape_border_grad_angle), "${bga}°", 360, bga) { v ->
             borderGradAngle = v.toFloat()
             emitAll()
             "${v}°"
         })
 
         // ---- Fill Section ----
-        col.addView(sectionLabel(context, "Fill"))
-        col.addView(switchRow(context, "Fill Shape", fillColor != 0) { on ->
+        col.addView(sectionLabel(context, context.getString(R.string.shape_fill_label)))
+        col.addView(switchRow(context, context.getString(R.string.shape_fill_enable), fillColor != 0) { on ->
             fillColor = if (on) (if (fillColor != 0) fillColor else Color.argb(96, Color.red(borderColor), Color.green(borderColor), Color.blue(borderColor))) else 0
             if (!on) fillGradEnd = 0
             emitAll()
         })
-        col.addView(colorPickerRow("Fill Color", { fillColor }, allowNone = true) { c ->
+        col.addView(colorPickerRow(context.getString(R.string.shape_fill_color), { fillColor }, allowNone = true) { c ->
             fillColor = c
             emitAll()
         })
-        col.addView(switchRow(context, "Fill Gradient", fillGradEnd != 0) { on ->
+        col.addView(switchRow(context, context.getString(R.string.shape_fill_gradient), fillGradEnd != 0) { on ->
             fillGradEnd = if (on) (if (fillGradEnd != 0) fillGradEnd else Color.parseColor("#FF7C3AED")) else 0
             if (on && fillColor == 0) fillColor = borderColor
             emitAll()
         })
-        col.addView(colorPickerRow("Fill Gradient End Color", { fillGradEnd }, allowNone = true) { c ->
+        col.addView(colorPickerRow(context.getString(R.string.shape_fill_grad_end), { fillGradEnd }, allowNone = true) { c ->
             fillGradEnd = c
             if (c != 0 && fillColor == 0) fillColor = borderColor
             emitAll()
         })
         val fga = fillGradAngle.roundToInt().coerceIn(0, 360)
-        col.addView(sliderRow(context, "Fill Gradient Angle", "${fga}°", 360, fga) { v ->
+        col.addView(sliderRow(context, context.getString(R.string.shape_fill_grad_angle), "${fga}°", 360, fga) { v ->
             fillGradAngle = v.toFloat()
             emitAll()
             "${v}°"
         })
 
         // ---- Shadow ----
-        col.addView(sectionLabel(context, "Effects"))
-        col.addView(switchRow(context, "Drop Shadow", hasShadow) { on ->
+        col.addView(sectionLabel(context, context.getString(R.string.shape_effects_label)))
+        col.addView(switchRow(context, context.getString(R.string.shape_drop_shadow), hasShadow) { on ->
             hasShadow = on
             emitAll()
         })

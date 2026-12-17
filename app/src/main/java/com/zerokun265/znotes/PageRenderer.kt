@@ -105,7 +105,22 @@ object PageRenderer {
     private val tapeShaderCache = object : LruCache<Long, BitmapShader>(48) {}
     private val tapeOutlineCache = object : LruCache<Int, Path>(64) {}
     private data class CachedSmoothPath(val ref: WeakReference<List<Point>>, val size: Int, val path: Path)
-    private val smoothPathCache = object : LruCache<Int, CachedSmoothPath>(256) {}
+    private val smoothPathCache = object : LruCache<Int, CachedSmoothPath>(1024) {}
+    private data class CachedBounds(val ref: WeakReference<List<Point>>, val size: Int, val padBits: Int, val rect: RectF)
+    private val boundsCache = object : LruCache<Int, CachedBounds>(1024) {}
+    private data class TextLayoutKey(
+        val text: String,
+        val color: Int,
+        val sizeBits: Int,
+        val flags: Int,
+        val availW: Int
+    )
+    private val textLayoutCache = object : LruCache<TextLayoutKey, StaticLayout>(128) {}
+    private val dashEffectCache = object : LruCache<Long, DashPathEffect>(64) {}
+    private val tapeDashEffect = DashPathEffect(floatArrayOf(10f, 7f), 0f)
+    private val fountainScratchPath = Path()
+    private val bgRectTmp = RectF()
+    private var patternPtsBuf = FloatArray(4096)
 
     private data class PageNodeKey(
         val pageIdentity: Int,
@@ -163,7 +178,8 @@ object PageRenderer {
             canvas.drawRect(0f, 0f, page.width, page.height, patternPaint)
 
             if (bgBitmap != null && !bgBitmap.isRecycled) {
-                canvas.drawBitmap(bgBitmap, null, RectF(0f, 0f, page.width, page.height), bitmapPaint)
+                bgRectTmp.set(0f, 0f, page.width, page.height)
+                canvas.drawBitmap(bgBitmap, null, bgRectTmp, bitmapPaint)
             }
             if (pdfDetailTile != null && !pdfDetailTile.bitmap.isRecycled) {
                 canvas.drawBitmap(pdfDetailTile.bitmap, null, pdfDetailTile.pageRect, bitmapPaint)
@@ -202,6 +218,92 @@ object PageRenderer {
             } else {
                 val rn = RenderNode("znotes_page_content")
                 rn.setPosition(0, 0, page.width.roundToInt().coerceAtLeast(1), page.height.roundToInt().coerceAtLeast(1))
+                rn.clipToBounds = false
+                val rec = rn.beginRecording()
+                try {
+                    drawPageContentDirect(
+                        canvas = rec,
+                        page = page,
+                        visibleLayers = visibleLayers,
+                        assetLookup = assetLookup,
+                        strokePaint = strokePaint,
+                        bitmapPaint = bitmapPaint,
+                        smartDarkInversion = smartDarkInversion,
+                        allTapeRevealed = allTapeRevealed,
+                        highlighterBlendMode = highlighterBlendMode,
+                        hiddenObjectId = hiddenObjectId,
+                        liveEraseMask = null,
+                        audioReplayClipId = null,
+                        audioReplayPosMs = null
+                    )
+                } finally {
+                    rn.endRecording()
+                }
+                pageRenderNodeCache.put(key, PageNodeEntry(WeakReference(page), rn))
+                rn
+            }
+            canvas.drawRenderNode(node)
+            return
+        }
+
+        drawPageContentDirect(
+            canvas = canvas,
+            page = page,
+            visibleLayers = visibleLayers,
+            assetLookup = assetLookup,
+            strokePaint = strokePaint,
+            bitmapPaint = bitmapPaint,
+            smartDarkInversion = smartDarkInversion,
+            allTapeRevealed = allTapeRevealed,
+            highlighterBlendMode = highlighterBlendMode,
+            hiddenObjectId = hiddenObjectId,
+            liveEraseMask = liveEraseMask,
+            audioReplayClipId = audioReplayClipId,
+            audioReplayPosMs = audioReplayPosMs
+        )
+    }
+
+    /**
+     * Renders an infinite whiteboard page's committed objects and strokes using
+     * an unbounded hardware GPU [RenderNode] (API 29+) when static, falling back
+     * seamlessly to direct drawing during live erasing or audio replay.
+     */
+    fun drawWhiteboardContent(
+        canvas: Canvas,
+        page: Page,
+        assetLookup: (String) -> Bitmap?,
+        strokePaint: Paint,
+        bitmapPaint: Paint,
+        smartDarkInversion: Boolean,
+        allTapeRevealed: Boolean,
+        highlighterBlendMode: HighlighterBlendMode,
+        hiddenObjectId: String?,
+        liveEraseMask: Stroke?,
+        audioReplayClipId: String?,
+        audioReplayPosMs: Long?
+    ) {
+        if (page.objects.isEmpty() && page.strokes.isEmpty() && liveEraseMask == null) return
+        val visibleLayers = page.layers.filter { it.visible }.map { it.id }.toSet()
+        val canUseRenderNode = Build.VERSION.SDK_INT >= 29 &&
+            canvas.isHardwareAccelerated &&
+            liveEraseMask == null &&
+            audioReplayClipId == null
+
+        if (canUseRenderNode) {
+            val key = PageNodeKey(
+                pageIdentity = System.identityHashCode(page),
+                smartDark = smartDarkInversion,
+                allTapeRevealed = allTapeRevealed,
+                blendOrdinal = highlighterBlendMode.ordinal,
+                hiddenObjectId = hiddenObjectId
+            )
+            val cached = pageRenderNodeCache.get(key)
+            val existingNode = if (cached != null && cached.pageRef.get() === page) cached.node as RenderNode else null
+            val node = if (existingNode != null && existingNode.hasDisplayList()) {
+                existingNode
+            } else {
+                val rn = RenderNode("znotes_whiteboard_content")
+                rn.setPosition(0, 0, 1, 1)
                 rn.clipToBounds = false
                 val rec = rn.beginRecording()
                 try {
@@ -315,8 +417,9 @@ object PageRenderer {
     /**
      * Renders a layer's strokes cleanly, applying any attached [EraserMask]s
      * and live eraser cutouts via tight per-stroke `saveLayer` + `DST_OUT`.
-     * When [audioReplayClipId] & [audioReplayPosMs] are set, strokes tagged to
-     * that audio clip appear live as playback passes their timestamp.
+     * Heavily optimized for 120Hz live rendering: O(1) cached stroke/mask bounds,
+     * O(N) non-legacy path (no O(N²) inner scans), single prebuilt live-mask Path
+     * per frame, and fast viewport quickReject culling for all strokes.
      */
     fun drawLayerStrokes(
         canvas: Canvas,
@@ -334,58 +437,71 @@ object PageRenderer {
                 s.tool == Tool.ERASER || s.audioClipId != audioReplayClipId || (s.audioTimeMs ?: 0L) <= audioReplayPosMs
             }
         } else strokes
-        val all = if (liveMask != null) visibleStrokes + liveMask else visibleStrokes
-        if (all.isEmpty()) return
+        if (visibleStrokes.isEmpty()) return
 
-        val hasAnyMask = all.any { it.tool == Tool.ERASER || it.masks.isNotEmpty() || (it.tool == Tool.TAPE && (it.revealed || allTapeRevealed)) }
-        if (!hasAnyMask) {
-            all.forEach { s ->
+        var hasLegacyErasers = false
+        var hasAnyMaskOrRevealed = liveMask != null
+        for (i in visibleStrokes.indices) {
+            val s = visibleStrokes[i]
+            if (s.tool == Tool.ERASER) {
+                hasLegacyErasers = true
+                hasAnyMaskOrRevealed = true
+            } else if (!hasAnyMaskOrRevealed && (s.masks.isNotEmpty() || (s.tool == Tool.TAPE && (s.revealed || allTapeRevealed)))) {
+                hasAnyMaskOrRevealed = true
+            }
+        }
+
+        if (!hasAnyMaskOrRevealed) {
+            for (i in visibleStrokes.indices) {
+                val s = visibleStrokes[i]
+                val b = strokeBounds(s)
+                if (b != null && canvas.quickReject(b.left, b.top, b.right, b.bottom, Canvas.EdgeType.AA)) continue
                 drawStroke(canvas, s, strokePaint, smartDarkInversion, allTapeRevealed, highlighterBlendMode)
             }
             return
         }
 
-        for (i in all.indices) {
-            val s = all[i]
+        // Precompute liveMask bounds & Path ONCE per frame instead of once per overlapping stroke!
+        val liveMaskBounds = liveMask?.let { strokeBounds(it) }
+        val liveMaskPath = if (liveMask != null && liveMask.points.size >= 2) {
+            buildSmoothPath(liveMask.points, cacheable = false)
+        } else null
+        val liveMaskObj = liveMask?.let { EraserMask(it.points, it.width) }
+
+        for (i in visibleStrokes.indices) {
+            val s = visibleStrokes[i]
             if (s.tool == Tool.ERASER) continue
 
-            // Collect per-stroke attached masks + any legacy subsequent Tool.ERASER / liveMask strokes
-            val masks = ArrayList<EraserMask>(s.masks.size + 2)
-            masks.addAll(s.masks)
-            for (j in (i + 1) until all.size) {
-                val m = all[j]
-                if (m.tool != Tool.ERASER) continue
-                val applies = when (m.eraserTarget) {
-                    EraserTarget.ALL -> s.tool != Tool.TAPE
-                    EraserTarget.HIGHLIGHTER -> s.tool == Tool.HIGHLIGHTER
-                    EraserTarget.TAPE -> s.tool == Tool.TAPE
-                    EraserTarget.SHAPES -> false
-                }
-                if (applies) masks.add(EraserMask(m.points, m.width))
-            }
+            val bounds = strokeBounds(s)
+            if (bounds != null && canvas.quickReject(bounds.left, bounds.top, bounds.right, bounds.bottom, Canvas.EdgeType.AA)) continue
 
             val isRevealedTape = s.tool == Tool.TAPE && (s.revealed || allTapeRevealed)
             if (isRevealedTape) {
-                val bounds = strokeBounds(s)
-                // Only use committed masks for perimeter calculation — NEVER recompute contour every frame while dragging a live eraser!
-                val committedMasks = ArrayList<EraserMask>(s.masks.size + 1)
-                committedMasks.addAll(s.masks)
-                for (j in (i + 1) until visibleStrokes.size) {
-                    val m = visibleStrokes[j]
-                    if (m.tool != Tool.ERASER) continue
-                    if (m.eraserTarget == EraserTarget.TAPE) committedMasks.add(EraserMask(m.points, m.width))
+                val committedMasks = if (!hasLegacyErasers) {
+                    s.masks
+                } else {
+                    val tmp = ArrayList<EraserMask>(s.masks.size + 1)
+                    tmp.addAll(s.masks)
+                    for (j in (i + 1) until visibleStrokes.size) {
+                        val m = visibleStrokes[j]
+                        if (m.tool == Tool.ERASER && m.eraserTarget == EraserTarget.TAPE) {
+                            tmp.add(EraserMask(m.points, m.width))
+                        }
+                    }
+                    tmp
                 }
-                val intersectingCommitted = if (bounds != null) {
+                val intersectingCommitted = if (bounds != null && committedMasks.isNotEmpty()) {
                     committedMasks.filter { m ->
                         val mb = maskBounds(m)
                         mb != null && RectF.intersects(bounds, mb)
                     }
                 } else emptyList()
-                val activeLive = liveMask?.takeIf { it.eraserTarget == EraserTarget.TAPE && bounds != null && (strokeBounds(it)?.let { lb -> RectF.intersects(bounds, lb) } == true) }
-                if (activeLive != null && bounds != null) {
+                val liveHitsTape = liveMask != null && liveMask.eraserTarget == EraserTarget.TAPE &&
+                    bounds != null && liveMaskBounds != null && RectF.intersects(bounds, liveMaskBounds)
+                if (liveHitsTape && bounds != null && liveMaskObj != null) {
                     val saveId = canvas.saveLayer(bounds, null)
                     drawRevealedTapeWithPerimeter(canvas, s, intersectingCommitted, strokePaint)
-                    drawEraserMaskCutout(canvas, EraserMask(activeLive.points, activeLive.width), cacheable = false)
+                    drawEraserMaskCutoutPrebuilt(canvas, liveMaskObj, liveMaskPath)
                     canvas.restoreToCount(saveId)
                 } else {
                     drawRevealedTapeWithPerimeter(canvas, s, intersectingCommitted, strokePaint)
@@ -393,34 +509,75 @@ object PageRenderer {
                 continue
             }
 
-            if (masks.isEmpty()) {
+            val liveApplies = liveMask != null && liveMaskBounds != null && bounds != null &&
+                RectF.intersects(bounds, liveMaskBounds) &&
+                when (liveMask.eraserTarget) {
+                    EraserTarget.ALL -> s.tool != Tool.TAPE
+                    EraserTarget.HIGHLIGHTER -> s.tool == Tool.HIGHLIGHTER
+                    EraserTarget.TAPE -> s.tool == Tool.TAPE
+                    EraserTarget.SHAPES -> false
+                }
+
+            // Ultra-fast zero-allocation path: stroke has no attached masks, no legacy masks, and live eraser doesn't overlap!
+            if (s.masks.isEmpty() && !hasLegacyErasers && !liveApplies) {
                 drawStroke(canvas, s, strokePaint, smartDarkInversion, allTapeRevealed, highlighterBlendMode)
-            } else {
-                val bounds = strokeBounds(s)
-                if (bounds != null) {
-                    if (canvas.quickReject(bounds.left, bounds.top, bounds.right, bounds.bottom, Canvas.EdgeType.AA)) continue
-                    // Only apply masks whose bounding boxes overlap this stroke
-                    val intersecting = masks.filter { m ->
-                        val mb = maskBounds(m)
-                        mb != null && RectF.intersects(bounds, mb)
+                continue
+            }
+
+            if (bounds == null) continue
+
+            // Check if any committed mask overlaps this stroke
+            var anyMaskHits = liveApplies
+            if (!anyMaskHits && s.masks.isNotEmpty()) {
+                for (k in s.masks.indices) {
+                    val mb = maskBounds(s.masks[k])
+                    if (mb != null && RectF.intersects(bounds, mb)) { anyMaskHits = true; break }
+                }
+            }
+            var legacyMasks: ArrayList<EraserMask>? = null
+            if (hasLegacyErasers) {
+                for (j in (i + 1) until visibleStrokes.size) {
+                    val m = visibleStrokes[j]
+                    if (m.tool != Tool.ERASER) continue
+                    val applies = when (m.eraserTarget) {
+                        EraserTarget.ALL -> s.tool != Tool.TAPE
+                        EraserTarget.HIGHLIGHTER -> s.tool == Tool.HIGHLIGHTER
+                        EraserTarget.TAPE -> s.tool == Tool.TAPE
+                        EraserTarget.SHAPES -> false
                     }
-                    if (intersecting.isEmpty()) {
-                        drawStroke(canvas, s, strokePaint, smartDarkInversion, allTapeRevealed, highlighterBlendMode)
-                    } else {
-                        val savePaint = if (s.tool == Tool.HIGHLIGHTER && highlighterBlendMode != HighlighterBlendMode.NORMAL) {
-                            layerBlendPaint.apply {
-                                xfermode = if (highlighterBlendMode == HighlighterBlendMode.MULTIPLY) multiplyXfermode else screenXfermode
-                            }
-                        } else null
-                        val saveId = canvas.saveLayer(bounds, savePaint)
-                        // Inside the offscreen layer, draw with normal SRC_OVER, then punch out DST_OUT masks
-                        drawStroke(canvas, s, strokePaint, smartDarkInversion, allTapeRevealed, HighlighterBlendMode.NORMAL)
-                        for (m in intersecting) {
-                            drawEraserMaskCutout(canvas, m, cacheable = (liveMask == null || m.points !== liveMask.points))
+                    if (applies) {
+                        val mb = strokeBounds(m)
+                        if (mb != null && RectF.intersects(bounds, mb)) {
+                            if (legacyMasks == null) legacyMasks = ArrayList(2)
+                            legacyMasks.add(EraserMask(m.points, m.width))
+                            anyMaskHits = true
                         }
-                        canvas.restoreToCount(saveId)
                     }
                 }
+            }
+
+            if (!anyMaskHits) {
+                drawStroke(canvas, s, strokePaint, smartDarkInversion, allTapeRevealed, highlighterBlendMode)
+            } else {
+                val savePaint = if (s.tool == Tool.HIGHLIGHTER && highlighterBlendMode != HighlighterBlendMode.NORMAL) {
+                    layerBlendPaint.apply {
+                        xfermode = if (highlighterBlendMode == HighlighterBlendMode.MULTIPLY) multiplyXfermode else screenXfermode
+                    }
+                } else null
+                val saveId = canvas.saveLayer(bounds, savePaint)
+                drawStroke(canvas, s, strokePaint, smartDarkInversion, allTapeRevealed, HighlighterBlendMode.NORMAL)
+                for (k in s.masks.indices) {
+                    val m = s.masks[k]
+                    val mb = maskBounds(m)
+                    if (mb != null && RectF.intersects(bounds, mb)) {
+                        drawEraserMaskCutout(canvas, m, cacheable = true)
+                    }
+                }
+                legacyMasks?.forEach { m -> drawEraserMaskCutout(canvas, m, cacheable = true) }
+                if (liveApplies && liveMaskObj != null) {
+                    drawEraserMaskCutoutPrebuilt(canvas, liveMaskObj, liveMaskPath)
+                }
+                canvas.restoreToCount(saveId)
             }
         }
     }
@@ -436,21 +593,41 @@ object PageRenderer {
         }
     }
 
+    private fun drawEraserMaskCutoutPrebuilt(canvas: Canvas, mask: EraserMask, prebuiltPath: Path?) {
+        if (mask.points.isEmpty()) return
+        maskCutPaint.strokeWidth = mask.width.coerceAtLeast(4f)
+        maskCutPaint.xfermode = dstOutXfermode
+        if (mask.points.size == 1 || prebuiltPath == null) {
+            canvas.drawPoint(mask.points[0].x, mask.points[0].y, maskCutPaint)
+        } else {
+            canvas.drawPath(prebuiltPath, maskCutPaint)
+        }
+    }
+
     private fun strokeBounds(s: Stroke): RectF? = pointsBounds(s.points, s.width * 1.4f + 16f)
 
     private fun maskBounds(m: EraserMask): RectF? = pointsBounds(m.points, m.width * 1.4f + 16f)
 
     private fun pointsBounds(points: List<Point>, pad: Float): RectF? {
         if (points.isEmpty()) return null
+        val key = System.identityHashCode(points)
+        val padBits = pad.toBits()
+        val hit = boundsCache.get(key)
+        if (hit != null && hit.ref.get() === points && hit.size == points.size && hit.padBits == padBits) {
+            return hit.rect
+        }
         var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE
         var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
-        for (p in points) {
+        for (i in points.indices) {
+            val p = points[i]
             if (p.x < minX) minX = p.x
             if (p.y < minY) minY = p.y
             if (p.x > maxX) maxX = p.x
             if (p.y > maxY) maxY = p.y
         }
-        return RectF(minX - pad, minY - pad, maxX + pad, maxY + pad)
+        val r = RectF(minX - pad, minY - pad, maxX + pad, maxY + pad)
+        boundsCache.put(key, CachedBounds(WeakReference(points), points.size, padBits, r))
+        return r
     }
 
     private fun drawCoverBackdrop(canvas: Canvas, page: Page, paint: Paint) {
@@ -507,13 +684,31 @@ object PageRenderer {
         when (template) {
             PageTemplate.PLAIN -> Unit
             PageTemplate.DOTS -> {
-                paint.style = Paint.Style.FILL
+                // Single batched Skia drawPoints(Cap.ROUND) call instead of ~875 individual drawCircle JNI calls!
                 val radius = (1.6f / scaleHint.coerceAtLeast(0.35f)).coerceIn(1.2f, 4f)
-                var y = ceil(top / effectiveStep) * effectiveStep
-                while (y <= bottom) {
-                    var x = ceil(left / effectiveStep) * effectiveStep
-                    while (x <= right) { canvas.drawCircle(x, y, radius, paint); x += effectiveStep }
-                    y += effectiveStep
+                paint.style = Paint.Style.STROKE
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.strokeWidth = radius * 2f
+                val startY = ceil(top / effectiveStep) * effectiveStep
+                val startX = ceil(left / effectiveStep) * effectiveStep
+                val cols = if (startX <= right) ((right - startX) / effectiveStep).toInt() + 1 else 0
+                val rows = if (startY <= bottom) ((bottom - startY) / effectiveStep).toInt() + 1 else 0
+                val needed = cols * rows * 2
+                if (needed > 0) {
+                    if (patternPtsBuf.size < needed) patternPtsBuf = FloatArray(needed.coerceAtLeast(patternPtsBuf.size * 2))
+                    val buf = patternPtsBuf
+                    var idx = 0
+                    var y = startY
+                    while (y <= bottom && idx + 1 < buf.size) {
+                        var x = startX
+                        while (x <= right && idx + 1 < buf.size) {
+                            buf[idx++] = x
+                            buf[idx++] = y
+                            x += effectiveStep
+                        }
+                        y += effectiveStep
+                    }
+                    canvas.drawPoints(buf, 0, idx, paint)
                 }
             }
             PageTemplate.GRID -> drawGridLines(canvas, left, top, right, bottom, effectiveStep, paint)
@@ -544,14 +739,18 @@ object PageRenderer {
                 paint.style = Paint.Style.STROKE
                 val lineGap = (effectiveStep * 0.38f).coerceAtLeast(8f)
                 val staffGap = lineGap * 8.5f
+                var idx = 0
                 var y = top + staffGap * 0.55f
                 while (y + lineGap * 4 <= bottom - 20f) {
+                    if (patternPtsBuf.size < idx + 20) patternPtsBuf = patternPtsBuf.copyOf(patternPtsBuf.size * 2)
                     for (s in 0 until 5) {
                         val ly = y + s * lineGap
-                        canvas.drawLine(left + 32f, ly, right - 32f, ly, paint)
+                        patternPtsBuf[idx++] = left + 32f; patternPtsBuf[idx++] = ly
+                        patternPtsBuf[idx++] = right - 32f; patternPtsBuf[idx++] = ly
                     }
                     y += staffGap
                 }
+                if (idx > 0) canvas.drawLines(patternPtsBuf, 0, idx, paint)
             }
             PageTemplate.WEEKLY -> {
                 paint.style = Paint.Style.STROKE
@@ -568,17 +767,44 @@ object PageRenderer {
 
     private fun drawGridLines(canvas: Canvas, left: Float, top: Float, right: Float, bottom: Float, step: Float, paint: Paint) {
         paint.style = Paint.Style.STROKE
-        var x = ceil(left / step) * step
-        while (x <= right) { canvas.drawLine(x, top, x, bottom, paint); x += step }
-        var y = ceil(top / step) * step
-        while (y <= bottom) { canvas.drawLine(left, y, right, y, paint); y += step }
+        val startX = ceil(left / step) * step
+        val startY = ceil(top / step) * step
+        val vCount = if (startX <= right) ((right - startX) / step).toInt() + 1 else 0
+        val hCount = if (startY <= bottom) ((bottom - startY) / step).toInt() + 1 else 0
+        val needed = (vCount + hCount) * 4
+        if (needed <= 0) return
+        if (patternPtsBuf.size < needed) patternPtsBuf = FloatArray(needed.coerceAtLeast(patternPtsBuf.size * 2))
+        val buf = patternPtsBuf
+        var idx = 0
+        var x = startX
+        while (x <= right && idx + 3 < buf.size) {
+            buf[idx++] = x; buf[idx++] = top; buf[idx++] = x; buf[idx++] = bottom
+            x += step
+        }
+        var y = startY
+        while (y <= bottom && idx + 3 < buf.size) {
+            buf[idx++] = left; buf[idx++] = y; buf[idx++] = right; buf[idx++] = y
+            y += step
+        }
+        if (idx > 0) canvas.drawLines(buf, 0, idx, paint)
     }
 
     private fun drawRuleLines(canvas: Canvas, left: Float, top: Float, right: Float, bottom: Float, step: Float, paint: Paint) {
         paint.style = Paint.Style.STROKE
         val firstY = maxOf(floor(top / step) * step, top + step * 0.5f)
-        var y = ceil(firstY / step) * step
-        while (y <= bottom) { canvas.drawLine(left, y, right, y, paint); y += step }
+        val startY = ceil(firstY / step) * step
+        val hCount = if (startY <= bottom) ((bottom - startY) / step).toInt() + 1 else 0
+        val needed = hCount * 4
+        if (needed <= 0) return
+        if (patternPtsBuf.size < needed) patternPtsBuf = FloatArray(needed.coerceAtLeast(patternPtsBuf.size * 2))
+        val buf = patternPtsBuf
+        var idx = 0
+        var y = startY
+        while (y <= bottom && idx + 3 < buf.size) {
+            buf[idx++] = left; buf[idx++] = y; buf[idx++] = right; buf[idx++] = y
+            y += step
+        }
+        if (idx > 0) canvas.drawLines(buf, 0, idx, paint)
     }
 
     fun drawObject(
@@ -620,10 +846,9 @@ object PageRenderer {
                     canvas.drawRoundRect(rect, 10f, 10f, paint)
                 }
                 val c = if (smartDarkInversion && obj.bgColor == 0) SmartDarkColors.invertInk(obj.color) else obj.color
-                val tp = makeTextPaint(c, obj.fontSize, obj.bold, obj.italic, obj.underline, obj.strikethrough)
                 val pad = if (obj.bgColor != 0) 12f else 0f
                 val availW = (ew - pad * 2f).toInt().coerceAtLeast(40)
-                val layout = StaticLayout.Builder.obtain(obj.text, 0, obj.text.length, tp, availW).build()
+                val layout = getOrBuildTextLayout(obj.text, c, obj.fontSize, obj.bold, obj.italic, obj.underline, obj.strikethrough, availW)
                 canvas.save()
                 canvas.translate(obj.x + pad, obj.y + pad)
                 layout.draw(canvas)
@@ -654,12 +879,11 @@ object PageRenderer {
                     paint.style = Paint.Style.STROKE; paint.strokeWidth = 2f; paint.color = darkenColor(bg, 0.68f)
                     canvas.drawPath(arrowPath(0f, 0f), paint)
                     if (!obj.collapsed && obj.text.isNotBlank()) {
-                        val tp = makeTextPaint(obj.color, obj.fontSize.coerceAtLeast(14f), obj.bold, obj.italic, obj.underline, obj.strikethrough)
                         val leftPad = (ew * 0.08f).coerceIn(10f, 18f) + 10f
                         val availW = (ew - leftPad - tip - 6f).toInt().coerceAtLeast(32)
-                        val layout = StaticLayout.Builder.obtain(obj.text, 0, obj.text.length, tp, availW).build()
+                        val layout = getOrBuildTextLayout(obj.text, obj.color, obj.fontSize.coerceAtLeast(14f), obj.bold, obj.italic, obj.underline, obj.strikethrough, availW)
                         canvas.save()
-                        canvas.clipRect(RectF(rect.left + leftPad, rect.top + 6f, rect.right - tip, rect.bottom - 6f))
+                        canvas.clipRect(rect.left + leftPad, rect.top + 6f, rect.right - tip, rect.bottom - 6f)
                         canvas.translate(rect.left + leftPad, rect.top + ((eh - layout.height) * 0.5f).coerceAtLeast(8f))
                         layout.draw(canvas)
                         canvas.restore()
@@ -687,10 +911,9 @@ object PageRenderer {
                     canvas.drawRect(rect.left, rect.top + 13f, rect.right, rect.top + 26f, paint)
                     paint.style = Paint.Style.STROKE; paint.strokeWidth = 1.6f; paint.color = darkenColor(bg, 0.72f)
                     canvas.drawRoundRect(rect, 14f, 14f, paint)
-                    val tp = makeTextPaint(obj.color, obj.fontSize.coerceAtLeast(14f), obj.bold, obj.italic, obj.underline, obj.strikethrough)
-                    val layout = StaticLayout.Builder.obtain(obj.text, 0, obj.text.length, tp, (ew - 28f).toInt().coerceAtLeast(40)).build()
+                    val layout = getOrBuildTextLayout(obj.text, obj.color, obj.fontSize.coerceAtLeast(14f), obj.bold, obj.italic, obj.underline, obj.strikethrough, (ew - 28f).toInt().coerceAtLeast(40))
                     canvas.save()
-                    canvas.clipRect(RectF(rect.left + 10f, rect.top + 30f, rect.right - 10f, rect.bottom - 10f))
+                    canvas.clipRect(rect.left + 10f, rect.top + 30f, rect.right - 10f, rect.bottom - 10f)
                     canvas.translate(rect.left + 14f, rect.top + 34f)
                     layout.draw(canvas)
                     canvas.restore()
@@ -706,8 +929,7 @@ object PageRenderer {
                 canvas.drawRoundRect(rect, 14f, 14f, paint)
                 val prefix = if (obj.linkPageIndex != null) "📄 " else "↗ "
                 val label = prefix + obj.text.ifBlank { obj.linkUrl ?: "Link" }
-                val tp = makeTextPaint(accent, obj.fontSize.coerceIn(16f, 34f), bold = true, italic = false, underline = true, strikethrough = false)
-                val layout = StaticLayout.Builder.obtain(label, 0, label.length, tp, (obj.width - 24f).toInt().coerceAtLeast(40)).build()
+                val layout = getOrBuildTextLayout(label, accent, obj.fontSize.coerceIn(16f, 34f), bold = true, italic = false, underline = true, strikethrough = false, (obj.width - 24f).toInt().coerceAtLeast(40))
                 canvas.save()
                 canvas.translate(rect.left + 12f, rect.top + ((rect.height() - layout.height) * 0.5f).coerceAtLeast(6f))
                 layout.draw(canvas)
@@ -871,6 +1093,38 @@ object PageRenderer {
         }
     }
 
+    private fun getOrBuildTextLayout(
+        text: String,
+        color: Int,
+        size: Float,
+        bold: Boolean,
+        italic: Boolean,
+        underline: Boolean,
+        strikethrough: Boolean,
+        availW: Int
+    ): StaticLayout {
+        val flags = (if (bold) 1 else 0) or (if (italic) 2 else 0) or (if (underline) 4 else 0) or (if (strikethrough) 8 else 0)
+        val key = TextLayoutKey(text, color, size.toBits(), flags, availW)
+        textLayoutCache.get(key)?.let { return it }
+        val tp = makeTextPaint(color, size, bold, italic, underline, strikethrough)
+        return StaticLayout.Builder.obtain(text, 0, text.length, tp, availW).build().also {
+            textLayoutCache.put(key, it)
+        }
+    }
+
+    private fun getCachedDashEffect(dashed: Boolean, width: Float): DashPathEffect {
+        val wBucket = (width * 4f).roundToInt().coerceAtLeast(1)
+        val key = (if (dashed) 1L shl 32 else 0L) or wBucket.toLong()
+        dashEffectCache.get(key)?.let { return it }
+        val eff = if (dashed) {
+            DashPathEffect(floatArrayOf(width * 3.2f, width * 2.1f), 0f)
+        } else {
+            DashPathEffect(floatArrayOf(0.5f, width * 2.2f), 0f)
+        }
+        dashEffectCache.put(key, eff)
+        return eff
+    }
+
     private fun makeTextPaint(
         color: Int,
         size: Float,
@@ -988,10 +1242,10 @@ object PageRenderer {
         }
 
         when (style) {
-            StrokeStyle.DASHED -> paint.pathEffect = DashPathEffect(floatArrayOf(width * 3.2f, width * 2.1f), 0f)
+            StrokeStyle.DASHED -> paint.pathEffect = getCachedDashEffect(dashed = true, width = width)
             StrokeStyle.DOTTED -> {
                 paint.strokeCap = Paint.Cap.ROUND
-                paint.pathEffect = DashPathEffect(floatArrayOf(0.5f, width * 2.2f), 0f)
+                paint.pathEffect = getCachedDashEffect(dashed = false, width = width)
             }
             StrokeStyle.SOLID, StrokeStyle.WAVY, StrokeStyle.ZIGZAG, StrokeStyle.DOUBLE -> Unit
         }
@@ -1029,10 +1283,11 @@ object PageRenderer {
         }
 
         // Fountain pen: pressure-sensitive smooth segments batched into quantized width runs
-        // (cuts drawPath calls by ~4x while preserving smooth pressure tapering).
+        // using reusable scratch Path (zero Path allocations per stroke!).
         var prevMidX = points[0].x
         var prevMidY = points[0].y
-        val batch = Path()
+        val batch = fountainScratchPath
+        batch.rewind()
         var currentBucket = -1
         var currentWidth = width
         for (i in 1 until points.size) {
@@ -1046,7 +1301,7 @@ object PageRenderer {
                 if (currentBucket >= 0) {
                     paint.strokeWidth = currentWidth
                     canvas.drawPath(batch, paint)
-                    batch.reset()
+                    batch.rewind()
                 }
                 batch.moveTo(prevMidX, prevMidY)
                 currentBucket = bucket
@@ -1492,7 +1747,7 @@ object PageRenderer {
                 paint.style = Paint.Style.STROKE
                 paint.color = Color.argb(185, Color.red(color), Color.green(color), Color.blue(color))
                 paint.strokeWidth = 3.0f
-                paint.pathEffect = DashPathEffect(floatArrayOf(10f, 7f), 0f)
+                paint.pathEffect = tapeDashEffect
                 canvas.drawRoundRect(localRect, cornerR, cornerR, paint)
             } else {
                 // Soft outer drop shadow underneath opaque tape
@@ -1531,7 +1786,7 @@ object PageRenderer {
             paint.style = Paint.Style.STROKE
             paint.color = Color.argb(185, Color.red(color), Color.green(color), Color.blue(color))
             paint.strokeWidth = 3.0f
-            paint.pathEffect = DashPathEffect(floatArrayOf(10f, 7f), 0f)
+            paint.pathEffect = tapeDashEffect
             canvas.drawPath(clean, paint)
             clearPaintEffects(paint)
             return
@@ -1618,7 +1873,7 @@ object PageRenderer {
         paint.strokeWidth = 3.0f
         paint.strokeCap = Paint.Cap.ROUND
         paint.strokeJoin = Paint.Join.ROUND
-        paint.pathEffect = DashPathEffect(floatArrayOf(10f, 7f), 0f)
+        paint.pathEffect = tapeDashEffect
         canvas.drawPath(silhouette, paint)
         clearPaintEffects(paint)
     }

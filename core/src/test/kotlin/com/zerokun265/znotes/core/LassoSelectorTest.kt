@@ -86,4 +86,50 @@ class LassoSelectorTest {
         assertEquals(180f, rotated.masks[0].points[0].x, 0.01f)
         assertEquals(150f, rotated.masks[0].points[0].y, 0.01f)
     }
+
+    @Test
+    fun nearbyStrokeIsNotGrabbedByPhantomHaloAndErasedTailIsIgnored() {
+        // Two thin pen strokes 8 units apart (x=50 and x=58)
+        val leftStroke = Stroke(listOf(Point(50f, 20f), Point(50f, 80f)), 0xFF000000.toInt(), 3f)
+        val rightStroke = Stroke(listOf(Point(58f, 20f), Point(58f, 80f)), 0xFF000000.toInt(), 3f)
+        // Lasso tightly around leftStroke passing through x=54 (only 4px from rightStroke)
+        val leftPoly = listOf(Point(42f, 15f), Point(54f, 15f), Point(54f, 85f), Point(42f, 85f))
+        assertEquals(listOf(leftStroke), LassoSelector.selectStrokes(listOf(leftStroke, rightStroke), leftPoly))
+
+        // Stroke whose left half (x=20..60) was partially erased by a precision mask
+        val maskedStroke = Stroke(
+            points = listOf(Point(20f, 50f), Point(120f, 50f)),
+            color = 0xFF000000.toInt(),
+            width = 4f,
+            masks = listOf(EraserMask(listOf(Point(20f, 50f), Point(60f, 50f)), width = 20f))
+        )
+        // Circling only the invisible erased region (x=15..50) must NOT grab maskedStroke
+        val erasedAreaPoly = listOf(Point(15f, 35f), Point(50f, 35f), Point(50f, 65f), Point(15f, 65f))
+        assertTrue(LassoSelector.selectStrokes(listOf(maskedStroke), erasedAreaPoly).isEmpty())
+
+        // Circling the visible right half (x=85..115) MUST select maskedStroke
+        val visibleAreaPoly = listOf(Point(85f, 35f), Point(115f, 35f), Point(115f, 65f), Point(85f, 65f))
+        assertEquals(listOf(maskedStroke), LassoSelector.selectStrokes(listOf(maskedStroke), visibleAreaPoly))
+    }
+
+    @Test
+    fun densePageWithLargeLassoSelectsInMilliseconds() {
+        // 400 strokes x 80 points each + 360-vertex freehand lasso circle around a small area
+        val strokes = (0 until 400).map { idx ->
+            val ox = (idx % 20) * 50f
+            val oy = (idx / 20) * 70f
+            val pts = (0 until 80).map { k -> Point(ox + k * 0.5f, oy + (k % 10) * 3f) }
+            Stroke(pts, 0xFF000000.toInt(), 3f)
+        }
+        val poly = (0 until 360).map { deg ->
+            val rad = Math.toRadians(deg.toDouble())
+            Point(120f + (35.0 * kotlin.math.cos(rad)).toFloat(), 155f + (35.0 * kotlin.math.sin(rad)).toFloat())
+        }
+        val t0 = System.nanoTime()
+        val picked = LassoSelector.selectStrokes(strokes, poly)
+        val elapsedMs = (System.nanoTime() - t0) / 1_000_000L
+        assertTrue(picked.isNotEmpty(), "Should select strokes inside the circle")
+        assertTrue(picked.size < 10, "Should only grab strokes near the small circle, got ${picked.size}")
+        assertTrue(elapsedMs < 100L, "Expected fast lasso selection (<100ms), took ${elapsedMs}ms")
+    }
 }

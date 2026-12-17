@@ -73,7 +73,7 @@ object EditorActions {
         NotebookDialogs.showRenameDialog(context, "Add Page ${pageIdx + 1} to Outline", "Section p.${pageIdx + 1}") { title ->
             val updated = currentDoc.copy(outlines = currentDoc.outlines + OutlineEntry(title, pageIdx, 0))
             onUpdateDoc(updated, null, true)
-            Toast.makeText(context, "Added to outline", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(R.string.added_to_outline), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -159,7 +159,7 @@ object EditorActions {
                     "Outlines: ${doc.outlines.size}\n" +
                     "Locked: ${if (doc.lockPinHash != null) "Yes" else "No"}"
             )
-            .setPositiveButton("OK", null)
+            .setPositiveButton(context.getString(R.string.ok), null)
             .show()
     }
 }
