@@ -59,6 +59,7 @@ internal data class PageObjectDto(
     val borderGradientAngle: Float = 45f,
     val strokeWidth: Float = 4f,
     val hasShadow: Boolean = false,
+    val masks: List<EraserMaskDto> = emptyList(),
     val layerId: String = DEFAULT_LAYER_ID
 )
 

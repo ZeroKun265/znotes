@@ -117,4 +117,41 @@ class EraserTest {
         assertTrue(tapeOnlyRes[0].masks.isNotEmpty(), "Tape-only eraser SHOULD erase Study Tape")
         assertTrue(tapeOnlyRes[1].masks.isEmpty(), "Tape-only eraser must NOT erase Highlighter")
     }
+
+    @Test
+    fun partialEraseDoesNotPrematurelyDeleteWhenVisibleChunkRemainsAndSupportsShapes() {
+        // Erase 90% of a stroke -> MUST NOT delete since 10% is still visibly left!
+        val stroke = Stroke(listOf(Point(0f, 50f), Point(200f, 50f)), 0xFF000000.toInt(), 10f, Tool.PEN)
+        val after90 = Eraser.applyPrecisionMask(
+            strokes = listOf(stroke),
+            layerId = DEFAULT_LAYER_ID,
+            maskPoints = listOf(Point(0f, 50f), Point(172f, 50f)),
+            maskDiameter = 20f,
+            target = EraserTarget.ALL
+        )!!
+        assertEquals(1, after90.size, "Stroke with visible remaining chunk should NOT be deleted")
+        assertEquals(1, after90[0].masks.size)
+
+        // Precision partial erase on a SHAPE attaches mask, and deletes only when fully covered
+        val shape = PageObject(
+            id = "sh1", kind = PageItemKind.SHAPE, x = 50f, y = 50f, width = 100f, height = 100f,
+            shapeType = "rectangle", fillColor = 0x882563EB.toInt()
+        )
+        val afterShapePartial = Eraser.applyPrecisionMaskToShapes(
+            objects = listOf(shape),
+            layerId = DEFAULT_LAYER_ID,
+            maskPoints = listOf(Point(60f, 60f), Point(90f, 90f)),
+            maskDiameter = 24f
+        )!!
+        assertEquals(1, afterShapePartial.size)
+        assertEquals(1, afterShapePartial[0].masks.size)
+
+        val afterShapeFull = Eraser.applyPrecisionMaskToShapes(
+            objects = afterShapePartial,
+            layerId = DEFAULT_LAYER_ID,
+            maskPoints = listOf(Point(50f, 100f), Point(150f, 100f)),
+            maskDiameter = 220f
+        )!!
+        assertTrue(afterShapeFull.isEmpty(), "Fully masked shape should be deleted")
+    }
 }

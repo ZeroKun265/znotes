@@ -702,7 +702,7 @@ object BrushConfigPopover {
                 textSize = 12f
                 setPadding(UiUtils.dp(context, 12), 0, UiUtils.dp(context, 12), 0)
                 setOnClickListener {
-                    ColorPickerDialog.showWithPalettes(context, label, getColor(), palettes, allowNone) { c ->
+                    ColorPickerDialog.showWithPalettes(context, label, getColor(), palettes, allowNone, allowAlpha = true) { c ->
                         onPicked(c)
                         updateDot()
                     }

@@ -1,4 +1,6 @@
 # Storage, version 1
+*(For the full `.onote` open format specification and backward-compatibility policy, see [`docs/ONOTE_SPEC.md`](ONOTE_SPEC.md).)*
+
 App data under filesDir:
     library.json          folders, notes, tags
     settings.json         user settings
@@ -36,21 +38,22 @@ library.json
                      "text":"","color":"#FF000000","bgColor":null,"fontSize":28.0,
                      "bold":false,"italic":false,"underline":false,"strikethrough":false,
                      "linkUrl":null,"linkPageIndex":null,"collapsed":false,"isBookmark":false,"rotation":0.0,
-                     "shapeType":"rectangle","fillColor":0,"gradientEndColor":0,"fillGradientAngle":45.0,
-                     "borderGradientEndColor":0,"borderGradientAngle":45.0,"strokeWidth":4.0,"hasShadow":false}],
+                     "shapeType":"rectangle","fillColor":"#00000000","gradientEndColor":"#00000000","fillGradientAngle":45.0,
+                     "borderGradientEndColor":"#00000000","borderGradientAngle":45.0,"strokeWidth":4.0,"hasShadow":false,
+                     "masks":[{"width":24.0,"points":[{"x":15.0,"y":20.0,"pressure":1.0}]}]},
          "strokes":[{"tool":"pen","color":"#FF000000","width":3.0,"layerId":"layer_1",
                      "style":"solid","opacity":1.0,"revealed":false,"roundCap":true,
                      "feather":0.5,"tapePattern":"striped","isRectTape":false,"eraserTarget":"all",
                      "audioClipId":null,"audioTimeMs":null,
-                     "masks":[{"width":24.0,"points":[[15.0,20.0,1.0]]}],
-                     "points":[[10.0,20.0,0.5]]}]}
+                     "masks":[{"width":24.0,"points":[{"x":15.0,"y":20.0,"pressure":1.0}]}],
+                     "points":[{"x":10.0,"y":20.0,"pressure":0.5}]}]}
     assets/               images, embedded PDFs (`source.pdf`), and audio recordings (`.m4a`)
 
 - template: plain | dots | grid | rule | cornell_rule | cornell_grid | staff | weekly.
 - kind: notebook | whiteboard. tool: pen | ballpoint | pencil | highlighter | tape | eraser | laser.
 - style: solid | dashed | dotted | wavy | zigzag | double.
-- eraserTarget: all | highlighter | tape (used on `tool:"eraser"` non-destructive mask strokes).
-- color: #AARRGGBB. point: [x, y, pressure], page units, pressure 0..1.
+- eraserTarget: all | highlighter | tape | shapes.
+- color: #AARRGGBB. point: {"x", "y", "pressure"}, page units, pressure 0..1.
 - settings.json: {"version":1,"keepScreenOn":true,"viewMode":"SYSTEM|LIGHT|DARK|OLED",
                   "colorTheme":"DYNAMIC|BLUE|PURPLE|EMERALD|AMBER|ROSE|TEAL|INDIGO|ORANGE|SLATE|MINT|PINK",
                   "appIcon":"DEFAULT_BLUE|MINIMAL_LIGHT|OLED_BLACK|WARM_PAPER|EMERALD|PURPLE|ROSE|TEAL",

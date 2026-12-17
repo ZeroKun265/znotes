@@ -30,6 +30,7 @@ import com.zerokun265.znotes.core.StrokeSmoother
 import com.zerokun265.znotes.core.TapeDrawMode
 import com.zerokun265.znotes.core.Tool
 import com.zerokun265.znotes.core.ToolPreset
+import com.zerokun265.znotes.core.ViewportBookmark
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
@@ -345,22 +346,63 @@ class InkView(context: Context) : View(context) {
         invalidate()
     }
 
+    private var pendingViewportBookmark: ViewportBookmark? = null
+
     fun applySettings(settings: AppSettings) {
+        val layoutChanged = appSettings.turnHorizontal != settings.turnHorizontal ||
+            appSettings.twoPageSpread != settings.twoPageSpread
         appSettings = settings
         router.settings = settings
         viewport.rulerMetric = settings.rulerMetric
         backdropColor = ThemeHelper.canvasBackdropColor(settings)
+        model.globalAutoAddPage = settings.autoAddPage
+        model.globalTurnHorizontal = settings.turnHorizontal
+        model.globalTwoPageSpread = settings.twoPageSpread
+        if (layoutChanged && width > 0) fitInitialView()
         invalidate()
     }
 
-    fun setDocument(newDoc: NotebookDoc, preserveViewport: Boolean = false) {
+    fun setDocument(newDoc: NotebookDoc, preserveViewport: Boolean = false, restoreBookmark: ViewportBookmark? = null) {
         model.setDocument(newDoc)
-        if (!preserveViewport && width > 0) fitInitialView()
+        if (restoreBookmark != null) {
+            pendingViewportBookmark = restoreBookmark
+            if (width > 0 && height > 0) applyPendingBookmark()
+        } else if (!preserveViewport && width > 0) {
+            pendingViewportBookmark = null
+            fitInitialView()
+        }
         onHistoryChanged?.invoke()
         onActivePageChanged?.invoke(currentPageIndex())
         onLassoStateChanged?.invoke(false)
         onObjectSelectedChanged?.invoke(null)
         invalidate()
+    }
+
+    /** Captures exact scroll/zoom position so this notebook reopens where the user left off. */
+    fun captureViewportBookmark(): ViewportBookmark = ViewportBookmark(
+        pageIndex = currentPageIndex(),
+        zoom = viewport.zoom,
+        panX = viewport.panX,
+        panY = viewport.panY
+    )
+
+    private fun applyPendingBookmark() {
+        val bm = pendingViewportBookmark ?: return
+        pendingViewportBookmark = null
+        viewport.ready = true
+        val safeZoom = bm.zoom.coerceIn(0.18f, 9f)
+        viewport.zoom = safeZoom
+        viewport.panX = bm.panX
+        viewport.panY = bm.panY
+        // Sanity check: if pan was never saved (all 0 and pageIndex > 0), scroll to that page cleanly
+        if (bm.panX == 0f && bm.panY == 0f && bm.pageIndex > 0) {
+            fitInitialView()
+            scrollToPage(bm.pageIndex.coerceIn(0, (model.pages().size - 1).coerceAtLeast(0)))
+            return
+        }
+        onZoomChanged?.invoke(zoomPercent())
+        onActivePageChanged?.invoke(currentPageIndex())
+        onViewportChanged?.invoke()
     }
 
     fun getDocument(): NotebookDoc = model.snapshot()
@@ -612,7 +654,14 @@ class InkView(context: Context) : View(context) {
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         viewport.updateRulerSpan(w, h)
-        if (!viewport.ready && w > 0 && h > 0) { viewport.ready = true; fitInitialView() }
+        if (w > 0 && h > 0) {
+            if (pendingViewportBookmark != null) {
+                applyPendingBookmark()
+            } else if (!viewport.ready) {
+                viewport.ready = true
+                fitInitialView()
+            }
+        }
     }
 
     private fun fitInitialView() {
@@ -620,7 +669,7 @@ class InkView(context: Context) : View(context) {
         viewport.fitInitial(
             width, height, first.width, UiUtils.dpF(context, 16f),
             isWhiteboard = model.doc.kind == NoteKind.WHITEBOARD,
-            twoPageSpread = model.doc.twoPageSpread,
+            twoPageSpread = model.globalTwoPageSpread,
             rulerHeightPx = UiUtils.dpF(context, 50f)
         )
         onZoomChanged?.invoke(zoomPercent())
@@ -1079,7 +1128,7 @@ class InkView(context: Context) : View(context) {
                         eraserRadiusWorld = (size * 1.8f).coerceIn(3f, 120f)
                         eraserCursor = pt
                         liveEraseMaskPts.clear()
-                        if (currentPreset.eraserPrecision && !currentPreset.eraserShapesOnly) {
+                        if (currentPreset.eraserPrecision) {
                             liveEraseMaskPts.add(pt)
                         } else {
                             model.beginLiveErase(activePageIdx)
@@ -1112,9 +1161,9 @@ class InkView(context: Context) : View(context) {
                         current.clear()
                         current.add(pt)
                         scheduleShapeCheck(effTool)
-                        // Hold STYLUS still in the same spot -> temporarily switch to latest used Eraser (never finger!)
+                        // Hold STYLUS still in the same spot -> temporarily switch to latest used Eraser (when enabled in Writing settings!)
                         handler.removeCallbacks(holdToEraseRunnable)
-                        if (isStylus && isBrushTool(effTool)) {
+                        if (isStylus && appSettings.holdSpotForEraser && isBrushTool(effTool)) {
                             handler.postDelayed(holdToEraseRunnable, 520L)
                         }
                     }
@@ -1133,7 +1182,7 @@ class InkView(context: Context) : View(context) {
                         val prevCursor = eraserCursor
                         val pt = toPagePoint((rawSx - viewport.panX) / viewport.zoom, (rawSy - viewport.panY) / viewport.zoom, 1f, activePageIdx)
                         eraserCursor = pt
-                        if (currentPreset.eraserPrecision && !currentPreset.eraserShapesOnly) {
+                        if (currentPreset.eraserPrecision) {
                             for (i in 0 until event.historySize) {
                                 val hwx = (event.getHistoricalX(pIdx, i) - viewport.panX) / viewport.zoom
                                 val hwy = (event.getHistoricalY(pIdx, i) - viewport.panY) / viewport.zoom
@@ -1593,7 +1642,7 @@ class InkView(context: Context) : View(context) {
     private fun finishGesture(pageIdx: Int, tool: EditorTool, upScreenX: Float, upScreenY: Float) {
         if (tool == EditorTool.ERASER) {
             eraserCursor = null
-            val changed = if (currentPreset.eraserPrecision && !currentPreset.eraserShapesOnly) {
+            val changed = if (currentPreset.eraserPrecision) {
                 val pts = liveEraseMaskPts.toList()
                 liveEraseMaskPts.clear()
                 model.commitPrecisionEraseMask(
@@ -1601,7 +1650,8 @@ class InkView(context: Context) : View(context) {
                     points = pts,
                     diameter = eraserRadiusWorld * 2f,
                     highlightOnly = currentPreset.eraserHighlightOnly,
-                    tapeOnly = currentPreset.eraserTapeOnly
+                    tapeOnly = currentPreset.eraserTapeOnly,
+                    shapesOnly = currentPreset.eraserShapesOnly
                 )
             } else {
                 model.finishLiveErase()
@@ -1859,6 +1909,7 @@ class InkView(context: Context) : View(context) {
 
         val activeLiveMask = if (activePageIdx in model.pages().indices && liveEraseMaskPts.isNotEmpty()) {
             val target = when {
+                currentPreset.eraserShapesOnly -> EraserTarget.SHAPES
                 currentPreset.eraserHighlightOnly -> EraserTarget.HIGHLIGHTER
                 currentPreset.eraserTapeOnly -> EraserTarget.TAPE
                 else -> EraserTarget.ALL
@@ -1910,7 +1961,9 @@ class InkView(context: Context) : View(context) {
                 shapePreviewObj = shapePreviewObj,
                 editingObjectId = editingObjectId,
                 audioReplayClipId = audioReplayClipId,
-                audioReplayPosMs = audioReplayPosMs
+                audioReplayPosMs = audioReplayPosMs,
+                smartDarkPaper = appSettings.smartDarkPaper,
+                hideBackgroundPattern = appSettings.hideBackgroundPattern
             )
         )
 

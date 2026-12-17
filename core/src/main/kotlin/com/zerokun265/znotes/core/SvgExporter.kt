@@ -161,6 +161,7 @@ object SvgExporter {
                             EraserTarget.ALL -> s.tool != Tool.TAPE
                             EraserTarget.HIGHLIGHTER -> s.tool == Tool.HIGHLIGHTER
                             EraserTarget.TAPE -> s.tool == Tool.TAPE
+                            EraserTarget.SHAPES -> false
                         }
                         if (applies) combinedMasks.add(EraserMask(m.points, m.width))
                     }
@@ -347,6 +348,22 @@ object SvgExporter {
         val ew = obj.effectiveWidth()
         val eh = obj.effectiveHeight()
         val rotated = abs(obj.rotation) > 0.05f
+        val hasShapeMasks = obj.kind == PageItemKind.SHAPE && obj.masks.isNotEmpty()
+        var shapeMaskId: String? = null
+        if (hasShapeMasks) {
+            val mid = "${idPrefix}shape_mask_${gradCounter++}"
+            shapeMaskId = mid
+            defs.append("""    <mask id="$mid" maskUnits="userSpaceOnUse">""").append('\n')
+            defs.append("""      <rect x="-10000" y="-10000" width="30000" height="30000" fill="white"/>""").append('\n')
+            obj.masks.forEach { m ->
+                if (m.points.isNotEmpty()) {
+                    val md = buildSmoothPathData(m.points)
+                    defs.append("""      <path d="$md" fill="none" stroke="black" stroke-width="${fmt(m.width)}" stroke-linecap="round" stroke-linejoin="round"/>""").append('\n')
+                }
+            }
+            defs.append("    </mask>\n")
+            sb.append("""    <g mask="url(#$mid)">""").append('\n')
+        }
         if (rotated) {
             val cx = fmt(obj.x + ew * 0.5f)
             val cy = fmt(obj.y + eh * 0.5f)
@@ -434,6 +451,7 @@ object SvgExporter {
                 }
 
                 val strokeAttr: String
+                val strokeOpacityAttr: String
                 if (obj.strokeWidth > 0.2f) {
                     val startB = if (dark) SmartDarkColors.invertInk(obj.color) else obj.color
                     if (obj.borderGradientEndColor != 0) {
@@ -441,18 +459,25 @@ object SvgExporter {
                         val endB = if (dark) SmartDarkColors.invertInk(obj.borderGradientEndColor) else obj.borderGradientEndColor
                         appendLinearGradDef(defs, bgid, obj.borderGradientAngle, startB, endB)
                         strokeAttr = "url(#$bgid)"
+                        strokeOpacityAttr = ""
                     } else {
                         strokeAttr = cssHex(startB)
+                        val sa = alphaFrac(startB)
+                        strokeOpacityAttr = if (sa < 0.999f) """ stroke-opacity="${fmt(sa)}"""" else ""
                     }
                 } else {
                     strokeAttr = "none"
+                    strokeOpacityAttr = ""
                 }
 
                 val d = buildShapeSvgPath(obj.shapeType ?: "rectangle", obj.x, obj.y, ew, eh)
-                sb.append("""    <path d="$d" fill="$fillAttr"$fillOpacityAttr stroke="$strokeAttr" stroke-width="${fmt(obj.strokeWidth)}" stroke-linejoin="round" stroke-linecap="round"/>""").append('\n')
+                sb.append("""    <path d="$d" fill="$fillAttr"$fillOpacityAttr stroke="$strokeAttr"$strokeOpacityAttr stroke-width="${fmt(obj.strokeWidth)}" stroke-linejoin="round" stroke-linecap="round"/>""").append('\n')
             }
         }
         if (rotated) {
+            sb.append("    </g>\n")
+        }
+        if (shapeMaskId != null) {
             sb.append("    </g>\n")
         }
         return gradCounter

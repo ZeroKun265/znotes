@@ -49,7 +49,8 @@ class ToolPresetSwitcher {
                     ?: presets.firstOrNull { it.id == lastBrushPresetId && it.id != activePreset.id }
             }
 
-            StylusGestureAction.SWITCH_ERASER -> resolveSlotToggle(EditorToolSlot.ERASER, presets, activePreset)
+            StylusGestureAction.SWITCH_ERASER,
+            StylusGestureAction.HOLD_ERASER -> resolveSlotToggle(EditorToolSlot.ERASER, presets, activePreset)
 
             StylusGestureAction.SWITCH_LASSO -> resolveSlotToggle(EditorToolSlot.LASSO, presets, activePreset)
 

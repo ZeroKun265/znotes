@@ -4,7 +4,8 @@ import kotlinx.serialization.Serializable
 
 const val DEFAULT_LAYER_ID = "layer_1"
 
-/** Non-destructive precision-eraser cutout path attached to a [Stroke]. */
+/** Non-destructive precision-eraser cutout path attached to a [Stroke] or [PageObject]. */
+@Serializable
 data class EraserMask(
     val points: List<Point>,
     val width: Float
@@ -73,6 +74,7 @@ data class PageObject(
     val borderGradientAngle: Float = 45f,
     val strokeWidth: Float = 4f,
     val hasShadow: Boolean = false,
+    val masks: List<EraserMask> = emptyList(),
     val layerId: String = DEFAULT_LAYER_ID
 ) {
     /** Effective visual/hit-test width (compact badge when a sticky note is collapsed). */

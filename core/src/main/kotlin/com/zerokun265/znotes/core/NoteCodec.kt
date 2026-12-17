@@ -206,6 +206,7 @@ object NoteCodec {
         borderGradientAngle = borderGradientAngle,
         strokeWidth = strokeWidth,
         hasShadow = hasShadow,
+        masks = masks.map { m -> EraserMaskDto(m.points.map { PointDto(it.x, it.y, it.pressure) }, m.width) },
         layerId = layerId
     )
 
@@ -279,6 +280,7 @@ object NoteCodec {
         borderGradientAngle = borderGradientAngle,
         strokeWidth = strokeWidth,
         hasShadow = hasShadow,
+        masks = masks.map { m -> EraserMask(m.points.map { Point(it.x, it.y, it.pressure) }, m.width) },
         layerId = layerId.ifBlank { DEFAULT_LAYER_ID }
     )
 

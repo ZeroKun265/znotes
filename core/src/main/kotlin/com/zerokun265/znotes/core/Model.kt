@@ -3,6 +3,7 @@ package com.zerokun265.znotes.core
 import kotlinx.serialization.Serializable
 
 /** Coordinates are page units, not screen pixels. A standard A4 page is 1000 x 1414. */
+@Serializable
 data class Point(val x: Float, val y: Float, val pressure: Float = 1f)
 
 /** Drawing brush and tool types. */
@@ -32,9 +33,9 @@ enum class HighlighterBlendMode(val label: String) {
     SCREEN("Screen")
 }
 
-/** Which stroke categories a precision [Tool.ERASER] mask cuts out. */
+/** Which stroke/object categories a precision [Tool.ERASER] mask cuts out. */
 @Serializable
-enum class EraserTarget { ALL, HIGHLIGHTER, TAPE }
+enum class EraserTarget { ALL, HIGHLIGHTER, TAPE, SHAPES }
 
 /** Page background pattern templates. */
 @Serializable

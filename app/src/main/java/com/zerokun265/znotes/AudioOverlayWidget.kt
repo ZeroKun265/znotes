@@ -152,6 +152,17 @@ class AudioOverlayWidget(
             gravity = Gravity.CENTER_VERTICAL
         }
 
+        val dragGrip = TextView(context).apply {
+            text = "⋮⋮"
+            textSize = 14f
+            setTextColor(muted)
+            setPadding(UiUtils.dp(context, 2), UiUtils.dp(context, 2), UiUtils.dp(context, 6), UiUtils.dp(context, 2))
+        }
+        topRow.addView(dragGrip)
+        UiUtils.attachDragToMove(dragGrip, view)
+        UiUtils.attachDragToMove(timerLabel, view)
+        UiUtils.attachDragToMove(view, view)
+
         recBtn.apply {
             text = "● Rec"
             styleChip(this, Color.parseColor("#FFDC2626"), Color.WHITE)

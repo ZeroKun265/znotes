@@ -41,6 +41,11 @@ class CanvasDocumentModel {
     var doc: NotebookDoc = NotebookDoc()
         private set
 
+    // Global editor-wide canvas layout flags (from AppSettings, NOT per-sheet!)
+    var globalAutoAddPage: Boolean = false
+    var globalTurnHorizontal: Boolean = false
+    var globalTwoPageSpread: Boolean = false
+
     private val currentPages = mutableListOf<Page>()
     private val undoStack = mutableListOf<HistoryEntry>()
     private val redoStack = mutableListOf<HistoryEntry>()
@@ -281,21 +286,36 @@ class CanvasDocumentModel {
         points: List<Point>,
         diameter: Float,
         highlightOnly: Boolean,
-        tapeOnly: Boolean
+        tapeOnly: Boolean,
+        shapesOnly: Boolean = false
     ): Boolean {
         if (points.isEmpty()) return false
         val page = currentPages.getOrNull(pageIdx) ?: return false
         if (isActiveLayerLocked(pageIdx)) return false
         val layerId = page.activeLayerId
         val target = when {
+            shapesOnly -> EraserTarget.SHAPES
             highlightOnly -> EraserTarget.HIGHLIGHTER
             tapeOnly -> EraserTarget.TAPE
             else -> EraserTarget.ALL
         }
-        val nextStrokes = Eraser.applyPrecisionMask(page.strokes, layerId, points, diameter, target) ?: return false
+        val nextStrokes = if (!shapesOnly) {
+            Eraser.applyPrecisionMask(page.strokes, layerId, points, diameter, target)
+        } else null
+        val nextObjects = if (shapesOnly || (!highlightOnly && !tapeOnly)) {
+            Eraser.applyPrecisionMaskToShapes(page.objects, layerId, points, diameter)
+        } else null
+        if (nextStrokes == null && nextObjects == null) return false
 
         val before = PageSnapshot(page.strokes, page.objects)
-        val updated = page.copy(strokes = nextStrokes)
+        val finalObjects = nextObjects ?: page.objects
+        if (selectedObjectPageIdx == pageIdx && finalObjects.none { it.id == selectedObjectId }) {
+            clearObjectSelection()
+        }
+        val updated = page.copy(
+            strokes = nextStrokes ?: page.strokes,
+            objects = finalObjects
+        )
         currentPages[pageIdx] = updated
         recordHistory(pageIdx, before, PageSnapshot(updated.strokes, updated.objects))
         return true
@@ -370,9 +390,10 @@ class CanvasDocumentModel {
 
     fun hitTestObject(pageIdx: Int, pt: Point): PageObject? {
         val page = currentPages.getOrNull(pageIdx) ?: return null
-        val visibleLayers = page.layers.filter { it.visible }.map { it.id }.toSet()
+        val activeLayer = page.layers.firstOrNull { it.id == page.activeLayerId }
+        if (activeLayer != null && (!activeLayer.visible || activeLayer.locked)) return null
         return page.objects.lastOrNull { o ->
-            if (o.layerId !in visibleLayers) return@lastOrNull false
+            if (o.layerId != page.activeLayerId) return@lastOrNull false
             val ew = o.effectiveWidth()
             val eh = o.effectiveHeight()
             val localPt = if (o.rotation == 0f) pt else LassoSelector.rotatePoint(pt, o.x + ew * 0.5f, o.y + eh * 0.5f, -o.rotation)
@@ -398,6 +419,37 @@ class CanvasDocumentModel {
         selectedObjectId = null
     }
 
+    private fun transformObjectMasks(
+        obj: PageObject,
+        newX: Float,
+        newY: Float,
+        newW: Float,
+        newH: Float,
+        newRot: Float
+    ): List<com.zerokun265.znotes.core.EraserMask> {
+        if (obj.masks.isEmpty()) return emptyList()
+        val oldW = obj.width.coerceAtLeast(1f)
+        val oldH = obj.height.coerceAtLeast(1f)
+        val sx = newW / oldW
+        val sy = newH / oldH
+        val avgScale = kotlin.math.sqrt((sx * sy).toDouble()).toFloat().coerceIn(0.2f, 5f)
+        val oldCx = obj.x + oldW * 0.5f
+        val oldCy = obj.y + oldH * 0.5f
+        val newCx = newX + newW * 0.5f
+        val newCy = newY + newH * 0.5f
+        val dRot = newRot - obj.rotation
+        return obj.masks.map { m ->
+            val pts = m.points.map { p ->
+                val unrot = if (kotlin.math.abs(obj.rotation) > 0.05f) LassoSelector.rotatePoint(p, oldCx, oldCy, -obj.rotation) else p
+                val scaled = Point(newX + (unrot.x - obj.x) * sx, newY + (unrot.y - obj.y) * sy, p.pressure)
+                if (kotlin.math.abs(newRot) > 0.05f || kotlin.math.abs(dRot) > 0.05f) {
+                    LassoSelector.rotatePoint(scaled, newCx, newCy, newRot)
+                } else scaled
+            }
+            m.copy(points = pts, width = (m.width * avgScale).coerceAtLeast(2f))
+        }
+    }
+
     fun transformSelectedObject(
         newX: Float,
         newY: Float,
@@ -407,14 +459,18 @@ class CanvasDocumentModel {
     ): Boolean {
         val idx = selectedObjectPageIdx
         val obj = selectedObject() ?: return false
+        val cw = newWidth.coerceAtLeast(48f)
+        val ch = newHeight.coerceAtLeast(36f)
+        val rot = newRotation ?: obj.rotation
         return updateObject(
             idx,
             obj.copy(
                 x = newX,
                 y = newY,
-                width = newWidth.coerceAtLeast(48f),
-                height = newHeight.coerceAtLeast(36f),
-                rotation = newRotation ?: obj.rotation
+                width = cw,
+                height = ch,
+                rotation = rot,
+                masks = transformObjectMasks(obj, newX, newY, cw, ch, rot)
             )
         )
     }
@@ -436,11 +492,14 @@ class CanvasDocumentModel {
 
         val srcBefore = PageSnapshot(srcPage.strokes, srcPage.objects)
         val dstBefore = PageSnapshot(dstPage.strokes, dstPage.objects)
+        val cw = newWidth.coerceAtLeast(48f)
+        val ch = newHeight.coerceAtLeast(36f)
         val moved = obj.copy(
             x = newX,
             y = newY,
-            width = newWidth.coerceAtLeast(48f),
-            height = newHeight.coerceAtLeast(36f),
+            width = cw,
+            height = ch,
+            masks = transformObjectMasks(obj, newX, newY, cw, ch, obj.rotation),
             layerId = dstPage.activeLayerId
         )
         val srcAfterPage = srcPage.copy(objects = srcPage.objects.filterNot { it.id == obj.id })
@@ -904,7 +963,7 @@ class CanvasDocumentModel {
     }
 
     private fun maybeAutoAppendPage(writtenPageIdx: Int) {
-        if (doc.autoAddPage && doc.kind == NoteKind.NOTEBOOK && writtenPageIdx == currentPages.lastIndex) {
+        if (globalAutoAddPage && doc.kind == NoteKind.NOTEBOOK && writtenPageIdx == currentPages.lastIndex) {
             currentPages.add(Page.fromTemplate(doc.defaultTemplate))
         }
     }
@@ -921,8 +980,8 @@ class CanvasDocumentModel {
 
     fun pageLayoutRects(gap: Float = PAGE_GAP): List<RectF> {
         val rects = ArrayList<RectF>(currentPages.size)
-        if (doc.twoPageSpread && currentPages.size > 1) {
-            if (doc.turnHorizontal) {
+        if (globalTwoPageSpread && currentPages.size > 1) {
+            if (globalTurnHorizontal) {
                 var x = 0f
                 var i = 0
                 while (i < currentPages.size) {
@@ -960,7 +1019,7 @@ class CanvasDocumentModel {
 
         var pos = 0f
         for (p in currentPages) {
-            if (doc.turnHorizontal) {
+            if (globalTurnHorizontal) {
                 rects.add(RectF(pos, 0f, pos + p.width, p.height))
                 pos += p.width + gap
             } else {

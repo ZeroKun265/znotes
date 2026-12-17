@@ -21,9 +21,29 @@ enum class StylusGestureAction {
     SWITCH_LAST_TOOL,
     SWITCH_LASSO,
     SWITCH_ERASER,
+    HOLD_ERASER,
     UNDO,
     REDO
 }
+
+/** Last remembered viewport scroll/zoom position for a notebook. */
+@Serializable
+data class ViewportBookmark(
+    val pageIndex: Int = 0,
+    val zoom: Float = 1f,
+    val panX: Float = 0f,
+    val panY: Float = 0f
+)
+
+/** Collapsible colored tab group for organizing open editor tabs. */
+@Serializable
+data class TabGroup(
+    val id: String,
+    val name: String,
+    val color: Int = 0xFF2563EB.toInt(),
+    val noteIds: List<String> = emptyList(),
+    val collapsed: Boolean = false
+)
 
 @Serializable
 enum class PalmRejectionMode { STRICT, BALANCED, OFF }
@@ -228,6 +248,7 @@ data class AppSettings(
     val customStylusKeyCode: Int = 0,
     val customStylusScanCode: Int = 0,
     val customStylusAction: StylusGestureAction = StylusGestureAction.SWITCH_ERASER,
+    val customStylusRequireDoubleClick: Boolean = false,
     val palmRejection: PalmRejectionMode = PalmRejectionMode.STRICT,
     val fingerPanWhenStylus: Boolean = true,
     val rejectTouchDuringHover: Boolean = true,
@@ -238,9 +259,15 @@ data class AppSettings(
     val showFolderTree: Boolean = false,
     val trashRetention: TrashRetention = TrashRetention.DAYS_30,
     val shapeRecognition: Boolean = true,
+    val holdSpotForEraser: Boolean = true,
     val pinEditorToolbar: Boolean = true,
     val highlighterProminent: Boolean = false,
-    val highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL,
+    val highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.MULTIPLY,
+    val smartDarkPaper: Boolean = false,
+    val autoAddPage: Boolean = false,
+    val turnHorizontal: Boolean = false,
+    val twoPageSpread: Boolean = false,
+    val hideBackgroundPattern: Boolean = false,
     val rulerMetric: Boolean = true,
     val twoFingerTapUndo: Boolean = true,
     val threeFingerTapRedo: Boolean = true,
@@ -258,6 +285,8 @@ data class AppSettings(
     val toolPresets: List<ToolPreset> = DefaultPalettes.defaultToolPresets(),
     val activeToolPresetId: String = "preset_fountain",
     val openTabNoteIds: List<String> = emptyList(),
+    val tabGroups: List<TabGroup> = emptyList(),
+    val lastNotebookPositions: Map<String, ViewportBookmark> = emptyMap(),
     val videoFavorites: List<String> = emptyList(),
     val defaultNotebookTemplate: TemplateSpec = TemplateSpec(template = PageTemplate.RULE),
     val defaultNotebookCover: CoverStyle = CoverStyle.NONE,

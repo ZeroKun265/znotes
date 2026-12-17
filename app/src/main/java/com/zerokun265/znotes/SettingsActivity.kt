@@ -63,10 +63,15 @@ class SettingsActivity : AppCompatActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         ThemeHelper.applyWindowFlags(this, settings)
 
-        stylusTester = StylusInputHandler { trigger, action, src ->
-            val actName = SettingsDialogs.stylusGestureLabel(action)
-            stylusTestStatusView?.text = "Detected: ${trigger.label} ($src) → $actName"
-        }.apply {
+        stylusTester = StylusInputHandler(
+            onTrigger = { trigger, action, src ->
+                val actName = SettingsDialogs.stylusGestureLabel(action)
+                stylusTestStatusView?.text = "Detected: ${trigger.label} ($src) → $actName"
+            },
+            onHoldEraseChanged = { holding ->
+                stylusTestStatusView?.text = if (holding) "Holding stylus button → Eraser active" else "Released stylus button → Back to previous tool"
+            }
+        ).apply {
             this.settings = this@SettingsActivity.settings
             captureAllForTesting = true
         }
@@ -275,21 +280,16 @@ class SettingsActivity : AppCompatActivity() {
             addView(ui.switchRow(getString(R.string.es_double_tap_zoom), getString(R.string.es_double_tap_zoom_sub), settings.doubleTapZoom) {
                 updateSettings(settings.copy(doubleTapZoom = it), recreateUi = false)
             })
-        })
-
-        // Brand-grouped Stylus Button & Gesture Mapping
-        val gestureOptions = StylusGestureAction.entries.map { it to SettingsDialogs.stylusGestureLabel(it) }
-
-        col.addView(brandSubheader("Huawei / Honor / OPPO / OnePlus / vivo / Xiaomi Stylus"))
-        col.addView(ui.sectionCard {
-            addView(ui.actionRow("Stylus (Double Tap)", SettingsDialogs.stylusGestureLabel(settings.stylusDoubleTapAction)) {
-                SettingsDialogs.pickEnum(this@SettingsActivity, "Stylus (Double Tap)", gestureOptions, settings.stylusDoubleTapAction) {
-                    updateSettings(settings.copy(stylusDoubleTapAction = it), recreateUi = true)
-                }
+            addView(ui.divider())
+            addView(ui.switchRow(getString(R.string.es_hold_spot_eraser), getString(R.string.es_hold_spot_eraser_sub), settings.holdSpotForEraser) {
+                updateSettings(settings.copy(holdSpotForEraser = it), recreateUi = false)
             })
         })
 
-        col.addView(brandSubheader(getString(R.string.stylus_custom_header)))
+        // Brand-agnostic Stylus Button Detection, Action (including Hold to Erase) & Double-Click Trigger
+        val gestureOptions = StylusGestureAction.entries.map { it to SettingsDialogs.stylusGestureLabel(it) }
+
+        col.addView(brandSubheader(getString(R.string.stylus_button_header)))
         col.addView(ui.sectionCard {
             val boundSub = if (settings.customStylusKeyCode != 0 || settings.customStylusScanCode != 0) {
                 val keyName = if (settings.customStylusKeyCode != 0) KeyEvent.keyCodeToString(settings.customStylusKeyCode) else "NONE"
@@ -306,38 +306,13 @@ class SettingsActivity : AppCompatActivity() {
                     updateSettings(settings.copy(customStylusAction = it), recreateUi = true)
                 }
             })
-        })
-
-        col.addView(brandSubheader("Lenovo Stylus / vivo First Generation Pen / Samsung S-Pen"))
-        col.addView(ui.sectionCard {
-            addView(ui.actionRow("Button (Long Press)", SettingsDialogs.stylusGestureLabel(settings.stylusLongPressAction)) {
-                SettingsDialogs.pickEnum(this@SettingsActivity, "Button (Long Press)", gestureOptions, settings.stylusLongPressAction) {
-                    updateSettings(settings.copy(stylusLongPressAction = it), recreateUi = true)
-                }
-            })
-        })
-
-        col.addView(brandSubheader("Xiaomi Stylus / vivo Pencil 2S / USI 2.0"))
-        col.addView(ui.sectionCard {
-            addView(ui.actionRow("Main Button (Single Click)", SettingsDialogs.stylusGestureLabel(settings.stylusMainClickAction)) {
-                SettingsDialogs.pickEnum(this@SettingsActivity, "Main Button (Single Click)", gestureOptions, settings.stylusMainClickAction) {
-                    updateSettings(settings.copy(stylusMainClickAction = it), recreateUi = true)
-                }
-            })
             addView(ui.divider())
-            addView(ui.actionRow("Secondary Button (Single Click)", SettingsDialogs.stylusGestureLabel(settings.stylusSecondaryClickAction)) {
-                SettingsDialogs.pickEnum(this@SettingsActivity, "Secondary Button (Single Click)", gestureOptions, settings.stylusSecondaryClickAction) {
-                    updateSettings(settings.copy(stylusSecondaryClickAction = it), recreateUi = true)
-                }
-            })
-        })
-
-        col.addView(brandSubheader("Xiaomi Focus Pen Pro"))
-        col.addView(ui.sectionCard {
-            addView(ui.actionRow("Up/Down Swipe", SettingsDialogs.stylusGestureLabel(settings.stylusSwipeAction)) {
-                SettingsDialogs.pickEnum(this@SettingsActivity, "Up/Down Swipe", gestureOptions, settings.stylusSwipeAction) {
-                    updateSettings(settings.copy(stylusSwipeAction = it), recreateUi = true)
-                }
+            addView(ui.switchRow(
+                getString(R.string.stylus_require_double_click),
+                getString(R.string.stylus_require_double_click_sub),
+                settings.customStylusRequireDoubleClick
+            ) {
+                updateSettings(settings.copy(customStylusRequireDoubleClick = it), recreateUi = false)
             })
             addView(ui.divider())
             val testText = TextView(this@SettingsActivity).apply {

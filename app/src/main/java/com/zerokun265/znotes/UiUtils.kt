@@ -1,11 +1,14 @@
 package com.zerokun265.znotes
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
+import android.view.MotionEvent
 import android.view.View
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.color.MaterialColors
+import kotlin.math.hypot
 
 object UiUtils {
     fun dp(context: Context, value: Int): Int =
@@ -67,6 +70,58 @@ object UiUtils {
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             v.setPadding(baseLeft + bars.left, baseTop, baseRight + bars.right, baseBottomPx + bars.bottom)
             insets
+        }
+    }
+
+    /** Lets users drag a floating overlay widget smoothly anywhere inside its parent container. */
+    @SuppressLint("ClickableViewAccessibility")
+    fun attachDragToMove(handle: View, target: View) {
+        var downRawX = 0f
+        var downRawY = 0f
+        var startTx = 0f
+        var startTy = 0f
+        var dragging = false
+        val slop = dpF(handle.context, 6f)
+        handle.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = ev.rawX
+                    downRawY = ev.rawY
+                    startTx = target.translationX
+                    startTy = target.translationY
+                    dragging = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - downRawX
+                    val dy = ev.rawY - downRawY
+                    if (!dragging && hypot(dx.toDouble(), dy.toDouble()) > slop) {
+                        dragging = true
+                    }
+                    if (dragging) {
+                        val parent = target.parent as? View
+                        var nextTx = startTx + dx
+                        var nextTy = startTy + dy
+                        if (parent != null && parent.width > 0 && parent.height > 0) {
+                            val minTx = -target.left.toFloat() + dpF(handle.context, 4f)
+                            val maxTx = (parent.width - target.right).toFloat() - dpF(handle.context, 4f)
+                            val minTy = -target.top.toFloat() + dpF(handle.context, 4f)
+                            val maxTy = (parent.height - target.bottom).toFloat() - dpF(handle.context, 4f)
+                            if (minTx <= maxTx) nextTx = nextTx.coerceIn(minTx, maxTx)
+                            if (minTy <= maxTy) nextTy = nextTy.coerceIn(minTy, maxTy)
+                        }
+                        target.translationX = nextTx
+                        target.translationY = nextTy
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val wasDrag = dragging
+                    dragging = false
+                    wasDrag
+                }
+                else -> false
+            }
         }
     }
 

@@ -95,6 +95,29 @@
     <string name="eyedropper_tool">Color Picker (Eyedropper)</string>
     <string name="eyedropper_hint">Drag anywhere to pick a color • Release to copy</string>
     <string name="eyedropper_copied">Copied %1$s to clipboard</string>
+    <string name="tab_new_group">Create New Tab Group</string>
+    <string name="tab_add_to_group">Add to Tab Group</string>
+    <string name="tab_remove_from_group">Remove from Group</string>
+    <string name="tab_rename_group">Edit Group</string>
+    <string name="tab_ungroup">Ungroup All Tabs</string>
+    <string name="tab_group_name_hint">Group name</string>
+
+    <!-- Floating Timer & Stopwatch -->
+    <string name="timer_mode_pomodoro">Pomodoro</string>
+    <string name="timer_mode_timer">Timer</string>
+    <string name="timer_mode_stopwatch">Stopwatch</string>
+    <string name="timer_lap">Lap</string>
+    <string name="timer_focus_badge">FOCUS</string>
+    <string name="timer_break_badge">BREAK</string>
+    <string name="timer_focus_started">Focus session started!</string>
+    <string name="timer_break_started">Break time!</string>
+    <string name="timer_finished">Timer finished!</string>
+    <string name="timer_custom_pomodoro">Custom Pomodoro</string>
+    <string name="timer_custom_duration">Custom Timer</string>
+    <string name="timer_work_min_hint">Focus (minutes)</string>
+    <string name="timer_break_min_hint">Break (minutes)</string>
+    <string name="timer_minutes_hint">Minutes</string>
+    <string name="timer_seconds_hint">Seconds</string>
 
     <!-- Exports & History -->
     <string name="exported_pdf">Exported PDF</string>
@@ -157,6 +180,8 @@
     <string name="es_two_page_spread_sub">Display pages in side-by-side pairs like a book</string>
     <string name="es_horizontal_turning">Horizontal Page Turning</string>
     <string name="es_horizontal_turning_sub">Lay out pages horizontally instead of vertical</string>
+    <string name="es_hide_pattern">Hide Background Pattern</string>
+    <string name="es_hide_pattern_sub">Temporarily hide dots, grids, or lines without changing template</string>
     <string name="es_copy_page">Copy Page</string>
     <string name="es_copy_page_sub">Duplicate the current page after itself</string>
     <string name="es_expand_page">Expand Page</string>
@@ -165,6 +190,8 @@
     <string name="es_rotate_page_sub">Rotate page dimensions, strokes, and objects</string>
     <string name="es_shape_recognition">Shape Recognition</string>
     <string name="es_shape_recognition_sub">Hold pen at end of stroke to snap lines, circles &amp; polygons</string>
+    <string name="es_hold_spot_eraser">Hold Stylus for Eraser</string>
+    <string name="es_hold_spot_eraser_sub">Hold pen still on a spot to switch to eraser until lifted</string>
     <string name="es_two_finger_undo">2-Finger Tap to Undo</string>
     <string name="es_two_finger_undo_sub">Quickly tap with two fingers to undo</string>
     <string name="es_three_finger_redo">3-Finger Tap to Redo</string>
@@ -218,11 +245,14 @@
     <string name="hover_reject_sub">Ignore palm touches while the pen nib is hovering</string>
     <string name="stylus_primary">Primary stylus button</string>
     <string name="stylus_secondary">Secondary button / tail eraser</string>
+    <string name="stylus_button_header">Stylus Button (Auto-Detection)</string>
     <string name="stylus_custom_header">Custom / OnePlus / OEM Stylus Button Detector</string>
-    <string name="stylus_detect_btn">Detect &amp; Bind Custom Stylus Button</string>
+    <string name="stylus_detect_btn">Detect &amp; Bind Stylus Button</string>
     <string name="stylus_detect_sub">Tap here, then press your stylus button to auto-detect &amp; bind it</string>
-    <string name="stylus_custom_action">Custom Button Action</string>
-    <string name="stylus_test_prompt">Stylus Test: press, double-tap, long-press, or swipe your stylus here</string>
+    <string name="stylus_custom_action">Stylus Button Action</string>
+    <string name="stylus_require_double_click">Require Double-Click to Trigger</string>
+    <string name="stylus_require_double_click_sub">Press button twice quickly to trigger (helps avoid OS single-click shortcuts)</string>
+    <string name="stylus_test_prompt">Stylus Test: press or hold your stylus button here</string>
 
     <string name="section_language">Language</string>
     <string name="app_language">App language</string>

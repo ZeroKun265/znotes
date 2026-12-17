@@ -19,7 +19,9 @@ import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
+import kotlin.math.roundToInt
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.R as MaterialR
 import com.zerokun265.znotes.core.ColorHex
@@ -42,17 +44,44 @@ object ColorPickerDialog {
         initialColor: Int,
         palettes: List<ColorPalette> = DefaultPalettes.ALL_BUILT_IN,
         allowNone: Boolean = false,
+        allowAlpha: Boolean = false,
         onPick: (Int) -> Unit
     ) {
         val allPalettes = palettes.ifEmpty { DefaultPalettes.ALL_BUILT_IN }
         val primary = UiUtils.colorPrimary(context)
         val muted = UiUtils.themeColor(context, MaterialR.attr.colorOnSurfaceVariant, Color.GRAY)
         lateinit var dialog: androidx.appcompat.app.AlertDialog
+        var alphaByte = if (allowAlpha && initialColor != 0) Color.alpha(initialColor) else 255
 
         val col = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             val p = UiUtils.dp(context, 18)
             setPadding(p, UiUtils.dp(context, 10), p, UiUtils.dp(context, 8))
+        }
+
+        if (allowAlpha) {
+            val pct = ((alphaByte / 255f) * 100f).roundToInt()
+            val alphaLabel = TextView(context).apply {
+                text = "Opacity: $pct%"
+                textSize = 12.5f
+                setTextColor(muted)
+            }
+            col.addView(alphaLabel)
+            col.addView(SeekBar(context).apply {
+                max = 255
+                progress = alphaByte
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = UiUtils.dp(context, 8)
+                }
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                        alphaByte = p
+                        alphaLabel.text = "Opacity: ${((p / 255f) * 100f).roundToInt()}%"
+                    }
+                    override fun onStartTrackingTouch(sb: SeekBar?) = Unit
+                    override fun onStopTrackingTouch(sb: SeekBar?) = Unit
+                })
+            })
         }
 
         if (allowNone) {
@@ -101,7 +130,13 @@ object ColorPickerDialog {
                     }
                     setOnClickListener {
                         dialog.dismiss()
-                        onPick(c)
+                        if (allowAlpha) {
+                            val combined = Color.argb(alphaByte, Color.red(c), Color.green(c), Color.blue(c))
+                            // Keep 0%-opacity active color distinct from 0 ("None/Disabled") so fading gradients work even with black!
+                            onPick(if (combined == 0) 0x00010101 else combined)
+                        } else {
+                            onPick(c)
+                        }
                     }
                 })
             }
@@ -121,18 +156,21 @@ object ColorPickerDialog {
             .setTitle(title)
             .setView(scroll)
             .setNeutralButton("Custom Color...") { _, _ ->
-                show(context, title, if (initialColor != 0) initialColor else Color.parseColor("#FF2563EB"), onPick)
+                val base = if (initialColor != 0) initialColor else Color.parseColor("#FF2563EB")
+                val initWithAlpha = if (allowAlpha) Color.argb(alphaByte, Color.red(base), Color.green(base), Color.blue(base)) else base
+                show(context, title, initWithAlpha, allowAlpha = allowAlpha, onPick = onPick)
             }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
-    fun show(context: Context, title: String, initialColor: Int, onPick: (Int) -> Unit) {
+    fun show(context: Context, title: String, initialColor: Int, allowAlpha: Boolean = false, onPick: (Int) -> Unit) {
         val hsv = FloatArray(3)
         Color.colorToHSV(initialColor, hsv)
         var hue = hsv[0]
         var sat = hsv[1]
         var value = hsv[2]
+        var alpha = if (allowAlpha) Color.alpha(initialColor) else 255
         var updatingText = false
 
         val preview = View(context).apply {
@@ -143,13 +181,15 @@ object ColorPickerDialog {
         val hexInput = EditText(context).apply {
             setSingleLine(true)
             typeface = android.graphics.Typeface.MONOSPACE
-            hint = "#RRGGBB"
+            hint = if (allowAlpha) "#AARRGGBB or #RRGGBB" else "#RRGGBB"
         }
 
         lateinit var svBox: SvBoxView
         lateinit var hueBar: HueBarView
+        var alphaLabel: TextView? = null
+        var alphaSeek: SeekBar? = null
 
-        fun currentColor(): Int = Color.HSVToColor(floatArrayOf(hue, sat, value))
+        fun currentColor(): Int = Color.HSVToColor(if (allowAlpha) alpha else 255, floatArrayOf(hue, sat, value))
 
         fun refresh(updateHex: Boolean = true) {
             val c = currentColor()
@@ -161,9 +201,11 @@ object ColorPickerDialog {
             }
             svBox.setHsv(hue, sat, value)
             hueBar.hue = hue
+            alphaLabel?.text = "Opacity: ${((alpha / 255f) * 100f).roundToInt()}%"
             if (updateHex) {
                 updatingText = true
-                hexInput.setText(String.format("#%06X", c and 0xFFFFFF))
+                val formatted = if (allowAlpha) String.format("#%08X", c) else String.format("#%06X", c and 0xFFFFFF)
+                hexInput.setText(formatted)
                 hexInput.setSelection(hexInput.text.length)
                 updatingText = false
             }
@@ -190,10 +232,15 @@ object ColorPickerDialog {
             override fun afterTextChanged(s: Editable?) {
                 if (updatingText) return
                 val text = s?.toString()?.trim().orEmpty()
-                if (text.removePrefix("#").length == 6) {
+                val rawLen = text.removePrefix("#").length
+                if (rawLen == 6 || (allowAlpha && rawLen == 8)) {
                     runCatching { ColorHex.parse(text) }.onSuccess { parsed ->
                         Color.colorToHSV(parsed, hsv)
                         hue = hsv[0]; sat = hsv[1]; value = hsv[2]
+                        if (allowAlpha) {
+                            alpha = if (rawLen == 8) Color.alpha(parsed) else 255
+                            alphaSeek?.progress = alpha
+                        }
                         refresh(updateHex = false)
                     }
                 }
@@ -207,6 +254,31 @@ object ColorPickerDialog {
             addView(preview)
             addView(svBox)
             addView(hueBar)
+            if (allowAlpha) {
+                alphaLabel = TextView(context).apply {
+                    text = "Opacity: ${((alpha / 255f) * 100f).roundToInt()}%"
+                    textSize = 12.5f
+                }
+                alphaSeek = SeekBar(context).apply {
+                    max = 255
+                    progress = alpha
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = UiUtils.dp(context, 8)
+                    }
+                    setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                        override fun onProgressChanged(sb: SeekBar?, prog: Int, fromUser: Boolean) {
+                            if (fromUser) {
+                                alpha = prog
+                                refresh()
+                            }
+                        }
+                        override fun onStartTrackingTouch(sb: SeekBar?) = Unit
+                        override fun onStopTrackingTouch(sb: SeekBar?) = Unit
+                    })
+                }
+                addView(alphaLabel)
+                addView(alphaSeek)
+            }
             addView(hexInput)
         }
         refresh()
@@ -214,7 +286,10 @@ object ColorPickerDialog {
         MaterialAlertDialogBuilder(context)
             .setTitle(title)
             .setView(body)
-            .setPositiveButton("Select") { _, _ -> onPick(currentColor()) }
+            .setPositiveButton("Select") { _, _ ->
+                val picked = currentColor()
+                onPick(if (allowAlpha && picked == 0) 0x00010101 else picked)
+            }
             .setNegativeButton("Cancel", null)
             .show()
     }

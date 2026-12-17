@@ -142,10 +142,11 @@ object SettingsDialogs {
 
     fun stylusGestureLabel(a: StylusGestureAction): String = when (a) {
         StylusGestureAction.NONE -> "Off"
+        StylusGestureAction.HOLD_ERASER -> "Hold to Erase"
+        StylusGestureAction.SWITCH_ERASER -> "Switch Eraser"
+        StylusGestureAction.SWITCH_LASSO -> "Switch Lasso"
         StylusGestureAction.SWITCH_BRUSH -> "Switch Brush"
         StylusGestureAction.SWITCH_LAST_TOOL -> "Switch to Last Tool"
-        StylusGestureAction.SWITCH_LASSO -> "Switch Lasso"
-        StylusGestureAction.SWITCH_ERASER -> "Switch Eraser"
         StylusGestureAction.UNDO -> "Undo"
         StylusGestureAction.REDO -> "Redo"
     }

@@ -387,7 +387,9 @@ class CanvasViewport {
         val shapePreviewObj: PageObject?,
         val editingObjectId: String?,
         val audioReplayClipId: String? = null,
-        val audioReplayPosMs: Long? = null
+        val audioReplayPosMs: Long? = null,
+        val smartDarkPaper: Boolean = false,
+        val hideBackgroundPattern: Boolean = false
     )
 
     fun draw(canvas: Canvas, p: DrawParams) {
@@ -411,12 +413,14 @@ class CanvasViewport {
         val page = p.model.pages().firstOrNull() ?: return
         val wl = (-panX) / zoom; val wt = (-panY) / zoom
         val wr = (p.viewWidth - panX) / zoom; val wb = (p.viewHeight - panY) / zoom
-        val dark = p.model.doc.smartDarkInversion
+        val dark = p.smartDarkPaper
         patternPaint.style = Paint.Style.FILL
         patternPaint.color = if (dark) SmartDarkColors.invertPaper(page.paperColor) else page.paperColor
         canvas.drawRect(wl, wt, wr, wb, patternPaint)
-        val patColor = if (dark) SmartDarkColors.invertInk(page.patternColor) else page.patternColor
-        PageRenderer.drawPattern(canvas, page.template, page.patternSpacing, patColor, wl, wt, wr, wb, patternPaint, zoom)
+        if (!p.hideBackgroundPattern) {
+            val patColor = if (dark) SmartDarkColors.invertInk(page.patternColor) else page.patternColor
+            PageRenderer.drawPattern(canvas, page.template, page.patternSpacing, patColor, wl, wt, wr, wb, patternPaint, zoom)
+        }
         val visibleLayers = page.layers.filter { it.visible }.map { it.id }.toSet()
         val liveLassoTransform = p.model.lassoPageIdx == 0 && p.lassoOrigBounds != null && p.lassoPreviewRect != null
         val lassoStrokeSet = if (liveLassoTransform) p.model.selectedStrokes.toHashSet() else emptySet()
@@ -494,14 +498,15 @@ class CanvasViewport {
                 canvas, displayPage, bgBmp,
                 { path -> p.model.assetBitmap(path) },
                 strokePaint, patternPaint, bitmapPaint, zoom,
-                smartDarkInversion = p.model.doc.smartDarkInversion,
+                smartDarkInversion = p.smartDarkPaper,
                 allTapeRevealed = p.model.doc.allTapeRevealed,
                 highlighterBlendMode = p.highlighterBlendMode,
                 hiddenObjectId = p.editingObjectId,
                 liveEraseMask = if (p.activePageIdx == i) p.liveEraseMask else null,
                 audioReplayClipId = p.audioReplayClipId,
                 audioReplayPosMs = p.audioReplayPosMs,
-                pdfDetailTile = detailTile
+                pdfDetailTile = detailTile,
+                hideBackgroundPattern = p.hideBackgroundPattern
             )
             if (p.activePageIdx == i) drawPreview(canvas, p)
             if (p.laserPageIdx == i && p.laserStrokes.isNotEmpty() && p.laserLife > 0.01f) {

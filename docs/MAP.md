@@ -51,6 +51,7 @@ app/src/main/java/com/zerokun265/znotes/TagDialogs.kt: colored tag creator with 
 app/src/main/java/com/zerokun265/znotes/TemplatePickerHelper.kt: reusable size, orientation, cover, template, spacing, and color picker
 app/src/main/java/com/zerokun265/znotes/ThemeHelper.kt: applies Light/Dark/OLED, 12 color themes, keep-screen-on, and locale
 app/src/main/java/com/zerokun265/znotes/ThumbnailCache.kt: memory and disk cache for first-page card thumbnails
+app/src/main/java/com/zerokun265/znotes/TimerOverlayWidget.kt: movable floating Pomodoro, custom Countdown Timer, and Stopwatch widget
 app/src/main/java/com/zerokun265/znotes/ToolbarCustomizeDialog.kt: drag-to-reorder and toggle editor toolbar slots
 app/src/main/java/com/zerokun265/znotes/TouchRouter.kt: stylus hover tracking, palm rejection, and stylus button remapping
 app/src/main/java/com/zerokun265/znotes/UiUtils.kt: dp helpers, Material theme colors, contrast-aware tag palette, insets, and palettes
