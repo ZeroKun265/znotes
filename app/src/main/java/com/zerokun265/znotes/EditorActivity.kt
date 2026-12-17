@@ -161,6 +161,9 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     private val insertImageLauncher = registerForActivityResult(OpenDocument()) { uri ->
         if (uri != null) insertImageFromUri(uri)
     }
+    private val importStickerLauncher = registerForActivityResult(OpenDocument()) { uri ->
+        if (uri != null) importCustomStickerFromUri(uri)
+    }
     private val audioPermLauncher = registerForActivityResult(RequestPermission()) { granted ->
         if (granted) {
             if (::audioWidget.isInitialized) audioWidget.onPermissionGranted()
@@ -1422,16 +1425,73 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         }.start()
     }
 
-    private fun insertStickerPrompt() {
-        StickerPickerDialog.show(this) { def ->
-            val dstInk = activeInk()
-            val (pIdx, cx, cy) = dstInk.viewportCenterOnPage()
-            val sz = 160f
-            dstInk.insertObjectOnPage(
-                pIdx,
-                PageObject(UUID.randomUUID().toString(), PageItemKind.STICKER, (cx - sz * 0.5f).coerceAtLeast(0f), (cy - sz * 0.5f).coerceAtLeast(0f), sz, sz, color = def.defaultColor, stickerId = def.id)
-            )
+    private fun insertStickerPrompt(startOnCustom: Boolean = false) {
+        StickerPickerDialog.show(
+            context = this,
+            startOnCustom = startOnCustom,
+            onPickBuiltIn = { def ->
+                val dstInk = activeInk()
+                val (pIdx, cx, cy) = dstInk.viewportCenterOnPage()
+                val sz = 160f
+                dstInk.insertObjectOnPage(
+                    pIdx,
+                    PageObject(UUID.randomUUID().toString(), PageItemKind.STICKER, (cx - sz * 0.5f).coerceAtLeast(0f), (cy - sz * 0.5f).coerceAtLeast(0f), sz, sz, color = def.defaultColor, stickerId = def.id)
+                )
+            },
+            onPickCustom = { sticker ->
+                insertCustomSticker(sticker)
+            },
+            onImportCustom = {
+                importStickerLauncher.launch(arrayOf("image/*", "image/svg+xml"))
+            }
+        )
+    }
+
+    private fun importCustomStickerFromUri(uri: Uri) {
+        Toast.makeText(this, getString(R.string.stickers_importing), Toast.LENGTH_SHORT).show()
+        CustomStickerStore.importFromUri(this, uri) { sticker ->
+            if (isFinishing || isDestroyed) return@importFromUri
+            if (sticker == null) {
+                Toast.makeText(this, getString(R.string.stickers_import_failed), Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, getString(R.string.stickers_import_ok, sticker.label), Toast.LENGTH_SHORT).show()
+                insertStickerPrompt(startOnCustom = true)
+            }
         }
+    }
+
+    private fun insertCustomSticker(sticker: CustomSticker) {
+        val dstInk = activeInk()
+        Thread {
+            val bytes = CustomStickerStore.readPngBytes(sticker) ?: return@Thread
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@Thread
+            val bw = bmp.width.coerceAtLeast(1).toFloat()
+            val bh = bmp.height.coerceAtLeast(1).toFloat()
+            bmp.recycle()
+            val maxSz = 180f
+            val scale = maxSz / maxOf(bw, bh)
+            val w = (bw * scale).coerceAtLeast(48f)
+            val h = (bh * scale).coerceAtLeast(48f)
+            val assetPath = "assets/stk_${UUID.randomUUID().toString().take(8)}.png"
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                dstInk.model.addAsset(assetPath, bytes)
+                val (pIdx, cx, cy) = dstInk.viewportCenterOnPage()
+                dstInk.insertObjectOnPage(
+                    pIdx,
+                    PageObject(
+                        id = UUID.randomUUID().toString(),
+                        kind = PageItemKind.STICKER,
+                        x = (cx - w * 0.5f).coerceAtLeast(0f),
+                        y = (cy - h * 0.5f).coerceAtLeast(0f),
+                        width = w,
+                        height = h,
+                        assetPath = assetPath,
+                        stickerId = "custom:${sticker.id}"
+                    )
+                )
+            }
+        }.start()
     }
 
     private fun applyUpdatedDoc(updated: NotebookDoc, scrollTo: Int?, preserveViewport: Boolean) {

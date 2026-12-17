@@ -78,7 +78,7 @@ Put **all data models, codecs, file importers/exporters, geometry, selection, er
 2. **Rendering Performance & Battery**
    - Avoid allocating `Bitmap`, `Paint`, `Path`, `Shader`, or large collections inside `onDraw` / per-stroke loops.
    - `PageRenderer` caches static page content in Android `RenderNode`s (API 29+). Whenever live interactive mutations occur (e.g., live partial erasing, active stroke, shape/object dragging), ensure the affected page's cache is bypassed or invalidated so feedback stays live.
-   - Pencil strokes use a cached 64×64 tiled procedural graphite `BitmapShader` + capped sparse edge speckles; do not revert to per-step bitmap stamping.
+   - Pencil strokes bake their organic feathered graphite dabs ONCE per committed stroke into a tight-bounded `CachedPencilSprite` (18 MB `LruCache`), so committed strokes draw in a single `drawBitmap` call while active strokes cap live dab count.
    - `EditorActivity` debounces autosave (2.5s) and flushes immediately on `onPause` / tab switch / close.
 
 3. **Non-Destructive Partial Erasure**

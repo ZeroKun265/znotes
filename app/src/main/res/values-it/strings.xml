@@ -260,4 +260,16 @@
     <string name="section_about">Informazioni</string>
     <string name="about_desc">App FOSS per appunti, lavagne infinite e annotazione documenti.</string>
     <string name="about_licenses">Licenze e riconoscimenti saranno aggiunti nelle prossime versioni.</string>
+
+    <string name="stickers_dialog_title">Inserisci adesivo</string>
+    <string name="stickers_builtin_tab">Integrati</string>
+    <string name="stickers_custom_tab">Personalizzati</string>
+    <string name="stickers_import_btn">+ Importa SVG / Immagine</string>
+    <string name="stickers_custom_longpress_hint">Tieni premuto un adesivo per eliminarlo</string>
+    <string name="stickers_custom_empty">Nessun adesivo personalizzato.\nTocca “+ Importa SVG / Immagine” per aggiungerne uno.</string>
+    <string name="stickers_delete_title">Eliminare adesivo personalizzato?</string>
+    <string name="stickers_delete_msg">Rimuovere “%1$s” dalla libreria adesivi? Le note esistenti manterranno la loro copia.</string>
+    <string name="stickers_importing">Importazione adesivo…</string>
+    <string name="stickers_import_ok">Adesivo aggiunto: %1$s</string>
+    <string name="stickers_import_failed">Impossibile importare il file adesivo</string>
 </resources>

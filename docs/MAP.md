@@ -9,6 +9,7 @@ app/src/main/java/com/zerokun265/znotes/CanvasDocumentModel.kt: editor doc state
 app/src/main/java/com/zerokun265/znotes/CanvasViewport.kt: simultaneous 2-finger zoom+pan, rotatable ruler, page/object/laser rendering
 app/src/main/java/com/zerokun265/znotes/ColorPickerDialog.kt: global-palette-first + HSV/RGB custom color picker dialog
 app/src/main/java/com/zerokun265/znotes/CoverPickerDialog.kt: visual 3-column miniature book cover selector dialog
+app/src/main/java/com/zerokun265/znotes/CustomStickerStore.kt: persistent custom SVG & image sticker library (filesDir/stickers/) with transparent WebView/fallback SVG rasterization
 app/src/main/java/com/zerokun265/znotes/DocumentBitmapRenderer.kt: renders extracted PPTX/DOCX/EPUB pages to PNG assets
 app/src/main/java/com/zerokun265/znotes/DocumentExporter.kt: exports notebooks/whiteboards to PDF, PNG, single-page SVG, multi-page notebook SVG, or .onote
 app/src/main/java/com/zerokun265/znotes/DocumentImporter.kt: streaming sidecar PDF, EPUB, image, SVG, and FreeNotes archive importer

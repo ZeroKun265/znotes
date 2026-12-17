@@ -260,4 +260,16 @@
     <string name="section_about">About</string>
     <string name="about_desc">FOSS notebook, whiteboard, and document annotator.</string>
     <string name="about_licenses">Licenses and credits will be added in an upcoming release.</string>
+
+    <string name="stickers_dialog_title">Insert Sticker</string>
+    <string name="stickers_builtin_tab">Built-in</string>
+    <string name="stickers_custom_tab">Custom</string>
+    <string name="stickers_import_btn">+ Import SVG / Image</string>
+    <string name="stickers_custom_longpress_hint">Long-press a sticker to delete</string>
+    <string name="stickers_custom_empty">No custom stickers yet.\nTap “+ Import SVG / Image” to add your own.</string>
+    <string name="stickers_delete_title">Delete custom sticker?</string>
+    <string name="stickers_delete_msg">Remove “%1$s” from your custom sticker library? Existing notes keep their copy.</string>
+    <string name="stickers_importing">Importing sticker…</string>
+    <string name="stickers_import_ok">Added sticker: %1$s</string>
+    <string name="stickers_import_failed">Could not import sticker file</string>
 </resources>

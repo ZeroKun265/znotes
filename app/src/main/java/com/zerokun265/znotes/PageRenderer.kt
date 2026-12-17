@@ -62,7 +62,21 @@ data class LaserStroke(
 object PageRenderer {
 
     private val pencilStampCache = object : LruCache<Long, Array<Bitmap>>(32) {}
-    private val pencilShaderCache = object : LruCache<Long, BitmapShader>(32) {}
+    private data class PencilSpriteKey(
+        val pointsIdentity: Int,
+        val pointCount: Int,
+        val argb: Int,
+        val widthBits: Int,
+        val featherBucket: Int
+    )
+    private data class CachedPencilSprite(
+        val ref: WeakReference<List<Point>>,
+        val bounds: RectF,
+        val bitmap: Bitmap
+    )
+    private val pencilSpriteCache = object : LruCache<PencilSpriteKey, CachedPencilSprite>(18 * 1024 * 1024) {
+        override fun sizeOf(key: PencilSpriteKey, value: CachedPencilSprite): Int = value.bitmap.byteCount
+    }
     private val tapeShaderCache = object : LruCache<Long, BitmapShader>(48) {}
     private val tapeOutlineCache = object : LruCache<Int, Path>(64) {}
     private data class CachedSmoothPath(val ref: WeakReference<List<Point>>, val size: Int, val path: Path)
@@ -566,8 +580,13 @@ object PageRenderer {
                 }
             }
             PageItemKind.STICKER -> {
-                val c = if (smartDarkInversion) SmartDarkColors.invertInk(obj.color) else obj.color
-                StickerRenderer.drawSticker(canvas, obj.stickerId ?: "star", rect, c, paint)
+                val bmp = obj.assetPath?.let(assetLookup)
+                if (bmp != null && !bmp.isRecycled) {
+                    canvas.drawBitmap(bmp, null, rect, bitmapPaint)
+                } else {
+                    val c = if (smartDarkInversion) SmartDarkColors.invertInk(obj.color) else obj.color
+                    StickerRenderer.drawSticker(canvas, obj.stickerId ?: "star", rect, c, paint)
+                }
             }
             PageItemKind.TEXT -> {
                 if (obj.bgColor != 0) {
@@ -1022,11 +1041,11 @@ object PageRenderer {
     }
 
     /**
-     * Fast GPU-friendly graphite pencil rendering:
-     * 1. Draws ONE smooth textured vector path with a procedural seamless paper-grain
-     *    [BitmapShader] (zero overlapping bitmap overdraw, 10-20x faster on large/many strokes!).
-     * 2. Adds a lightweight sparse feathered edge-speckle pass (capped at <=140 dabs)
-     *    when [feather] > 0.12 so edges organically break into papery graphite speckles.
+     * Renders organic noise-feathered graphite pencil strokes (matching the exact
+     * splotchy papery look of v0.3-rc3) while eliminating lag on large or dense
+     * pages by baking each committed stroke ONCE into a tight-bounded sprite in
+     * [pencilSpriteCache] (1 GPU draw call per committed stroke instead of
+     * hundreds of overlapping alpha-blended bitmap dabs!).
      */
     private fun drawFeatheredPencil(
         canvas: Canvas,
@@ -1035,42 +1054,93 @@ object PageRenderer {
         width: Float,
         opacity: Float,
         feather: Float,
-        paint: Paint,
+        @Suppress("UNUSED_PARAMETER") paint: Paint,
         cacheablePoints: Boolean
     ) {
         val alpha = (210f * opacity).toInt().coerceIn(28, 235)
         val argb = Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
+        val fBucket = (feather * 10f).roundToInt().coerceIn(0, 10)
 
-        // Pass 1: single fast textured shader path
-        paint.style = Paint.Style.STROKE
-        paint.strokeCap = Paint.Cap.ROUND
-        paint.strokeJoin = Paint.Join.ROUND
-        paint.color = Color.WHITE
-        paint.shader = getPencilShader(argb, feather)
-        paint.strokeWidth = width * (1.02f + feather * 0.28f)
-        if (points.size == 1) {
-            canvas.drawPoint(points[0].x, points[0].y, paint)
-        } else {
-            canvas.drawPath(buildSmoothPath(points, cacheable = cacheablePoints), paint)
+        if (cacheablePoints && points.size >= 2) {
+            val key = PencilSpriteKey(System.identityHashCode(points), points.size, argb, width.toBits(), fBucket)
+            val hit = pencilSpriteCache.get(key)
+            if (hit != null && hit.ref.get() === points && !hit.bitmap.isRecycled) {
+                canvas.drawBitmap(hit.bitmap, null, hit.bounds, stampPaint)
+                return
+            }
+            val sprite = bakePencilSprite(points, argb, width, feather)
+            if (sprite != null) {
+                pencilSpriteCache.put(key, sprite)
+                canvas.drawBitmap(sprite.bitmap, null, sprite.bounds, stampPaint)
+                return
+            }
         }
-        paint.shader = null
 
-        // Pass 2: sparse organic edge speckles (fast & capped to prevent GPU overdraw lag!)
-        if (feather < 0.12f) return
-        val stamps = getPencilStamps(Color.argb((alpha * 0.62f).toInt().coerceIn(18, 175), Color.red(color), Color.green(color), Color.blue(color)), feather)
+        // Active live stroke (or single dot): draw organic dabs with proportional step cap for smooth 120Hz input
+        stampPencilDabs(canvas, points, argb, width, feather, maxDabs = 320)
+    }
+
+    private fun bakePencilSprite(
+        points: List<Point>,
+        argb: Int,
+        width: Float,
+        feather: Float
+    ): CachedPencilSprite? {
+        val maxDiam = width * 1.35f * (1.15f + feather * 0.95f)
+        val jitterAmp = width * feather * 0.24f
+        val pad = maxDiam * 0.55f + jitterAmp + 4f
+        val bounds = pointsBounds(points, pad) ?: return null
+        val bw = bounds.width().coerceAtLeast(8f)
+        val bh = bounds.height().coerceAtLeast(8f)
+
+        // Render at 1.5x page resolution for crispness, capped to keep memory & bake time tiny
+        var scale = 1.5f
+        val maxEdge = 768f
+        if (maxOf(bw, bh) * scale > maxEdge) {
+            scale = maxEdge / maxOf(bw, bh)
+        }
+        val maxPixels = 400_000f
+        if (bw * bh * scale * scale > maxPixels) {
+            scale = kotlin.math.sqrt(maxPixels / (bw * bh))
+        }
+        scale = scale.coerceAtLeast(0.25f)
+
+        val bmpW = ceil((bw * scale).toDouble()).toInt().coerceIn(8, 768)
+        val bmpH = ceil((bh * scale).toDouble()).toInt().coerceIn(8, 768)
+        val bmp = try {
+            Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+        } catch (_: OutOfMemoryError) {
+            return null
+        }
+        val off = Canvas(bmp)
+        off.scale(bmpW / bw, bmpH / bh)
+        off.translate(-bounds.left, -bounds.top)
+        stampPencilDabs(off, points, argb, width, feather, maxDabs = 600)
+        return CachedPencilSprite(WeakReference(points), bounds, bmp)
+    }
+
+    private fun stampPencilDabs(
+        canvas: Canvas,
+        points: List<Point>,
+        argb: Int,
+        width: Float,
+        feather: Float,
+        maxDabs: Int
+    ) {
+        val stamps = getPencilStamps(argb, feather)
+        val baseStep = (width * (0.34f - feather * 0.08f)).coerceIn(2.0f, maxOf(12f, width * 0.34f))
         var totalLen = 0f
         for (i in 1 until points.size) {
             totalLen += hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y)
         }
-        val baseStep = maxOf(width * 0.78f, 7.5f)
-        val step = maxOf(baseStep, totalLen / 140f)
+        val step = maxOf(baseStep, totalLen / maxDabs.toFloat())
         val dest = RectF()
         var stampIdx = ((points[0].x.toInt() * 31) xor (points[0].y.toInt() * 17)) and 0x7fffffff
 
         fun drawDab(x: Float, y: Float, pressure: Float, seed: Int) {
-            val diam = width * (0.75f + pressure * 0.45f) * (1.10f + feather * 0.85f)
+            val diam = width * (0.78f + pressure * 0.55f) * (1.15f + feather * 0.95f)
             val half = diam * 0.5f
-            val jitterAmp = width * feather * 0.30f
+            val jitterAmp = width * feather * 0.24f
             val jx = (hash1d(seed * 3 + 1) - 0.5f) * 2f * jitterAmp
             val jy = (hash1d(seed * 3 + 2) - 0.5f) * 2f * jitterAmp
             dest.set(x + jx - half, y + jy - half, x + jx + half, y + jy + half)
@@ -1090,7 +1160,7 @@ object PageRenderer {
             val dx = b.x - a.x
             val dy = b.y - a.y
             val dist = hypot(dx, dy)
-            if (dist < 0.5f) continue
+            if (dist < 0.25f) continue
             var pos = step - carry
             while (pos <= dist) {
                 val t = pos / dist
@@ -1098,42 +1168,6 @@ object PageRenderer {
                 pos += step
             }
             carry = dist - (pos - step)
-        }
-    }
-
-    /** Generates a 64x64 seamless tiled paper-grain graphite shader for lag-free pencil strokes. */
-    private fun getPencilShader(argbColor: Int, feather: Float): BitmapShader {
-        val fBucket = (feather * 10f).roundToInt().coerceIn(0, 10)
-        val key = (argbColor.toLong() shl 8) or fBucket.toLong()
-        pencilShaderCache.get(key)?.let { return it }
-
-        val size = 64
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val pixels = IntArray(size * size)
-        val r = Color.red(argbColor)
-        val g = Color.green(argbColor)
-        val b = Color.blue(argbColor)
-        val baseA = Color.alpha(argbColor)
-        val f = fBucket / 10f
-
-        for (y in 0 until size) {
-            for (x in 0 until size) {
-                val fine = hash1d(x * 73 + y * 151 + 19)
-                val coarse = hash1d((x / 2) * 37 + (y / 2) * 89 + 7)
-                val grain = fine * 0.55f + coarse * 0.45f
-                val threshold = 0.16f + f * 0.24f
-                val a = if (grain < threshold) {
-                    0
-                } else {
-                    val norm = ((grain - threshold) / (1f - threshold)).coerceIn(0f, 1f)
-                    (baseA * (0.35f + 0.65f * norm)).toInt().coerceIn(0, 255)
-                }
-                pixels[y * size + x] = Color.argb(a, r, g, b)
-            }
-        }
-        bmp.setPixels(pixels, 0, size, 0, 0, size, size)
-        return BitmapShader(bmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).also {
-            pencilShaderCache.put(key, it)
         }
     }
 
@@ -1286,18 +1320,27 @@ object PageRenderer {
             if (abs(angleDeg) > 0.05f) canvas.rotate(angleDeg)
             if (revealed) {
                 paint.style = Paint.Style.FILL
-                paint.color = Color.argb(46, Color.red(color), Color.green(color), Color.blue(color))
+                paint.color = Color.argb(22, Color.red(color), Color.green(color), Color.blue(color))
                 canvas.drawRoundRect(localRect, cornerR, cornerR, paint)
                 paint.style = Paint.Style.STROKE
-                paint.color = Color.argb(175, Color.red(color), Color.green(color), Color.blue(color))
-                paint.strokeWidth = 2.4f
-                paint.pathEffect = DashPathEffect(floatArrayOf(10f, 8f), 0f)
+                paint.color = Color.argb(185, Color.red(color), Color.green(color), Color.blue(color))
+                paint.strokeWidth = 3.0f
+                paint.pathEffect = DashPathEffect(floatArrayOf(10f, 7f), 0f)
                 canvas.drawRoundRect(localRect, cornerR, cornerR, paint)
             } else {
+                // Soft outer drop shadow underneath opaque tape
+                paint.shader = null
                 paint.style = Paint.Style.FILL
+                paint.color = Color.argb(20, 0, 0, 0)
+                canvas.drawRoundRect(RectF(-0.5f, 2.2f, w + 2.0f, h + 4.4f), cornerR + 1.2f, cornerR + 1.2f, paint)
+                paint.color = Color.argb(38, 0, 0, 0)
+                canvas.drawRoundRect(RectF(0.2f, 1.4f, w + 1.1f, h + 2.8f), cornerR + 0.4f, cornerR + 0.4f, paint)
+
+                // Crisp 4x-supersampled upright tiled pattern
                 paint.color = Color.rgb(Color.red(color), Color.green(color), Color.blue(color))
                 val shader = getTapeShader(color, tapePattern)
                 tapeShaderMatrix.reset()
+                tapeShaderMatrix.setScale(0.25f, 0.25f)
                 shader.setLocalMatrix(tapeShaderMatrix)
                 paint.shader = shader
                 canvas.drawRoundRect(localRect, cornerR, cornerR, paint)
@@ -1316,33 +1359,60 @@ object PageRenderer {
         if (revealed) {
             val clean = buildCleanTapeSilhouette(points, tapeW, roundCap, isRectTape = false, masks = emptyList(), paint = paint)
             paint.style = Paint.Style.FILL
-            paint.color = Color.argb(46, Color.red(color), Color.green(color), Color.blue(color))
+            paint.color = Color.argb(22, Color.red(color), Color.green(color), Color.blue(color))
             canvas.drawPath(clean, paint)
             paint.style = Paint.Style.STROKE
-            paint.color = Color.argb(175, Color.red(color), Color.green(color), Color.blue(color))
-            paint.strokeWidth = 2.4f
-            paint.pathEffect = DashPathEffect(floatArrayOf(10f, 8f), 0f)
+            paint.color = Color.argb(185, Color.red(color), Color.green(color), Color.blue(color))
+            paint.strokeWidth = 3.0f
+            paint.pathEffect = DashPathEffect(floatArrayOf(10f, 7f), 0f)
             canvas.drawPath(clean, paint)
             clearPaintEffects(paint)
             return
         }
 
-        // Anchor and align the tape's pattern directly to the tape strip's own origin & angle!
-        val origin = points.first()
-        val end = points.last()
-        val angleDeg = if (hypot(end.x - origin.x, end.y - origin.y) > 4f) {
-            Math.toDegrees(atan2((end.y - origin.y).toDouble(), (end.x - origin.x).toDouble())).toFloat()
-        } else 0f
+        // Soft outer drop shadow drawn first; the 100% opaque tape covers interior overlaps cleanly
+        paint.shader = null
+        canvas.save()
+        canvas.translate(1.2f, 3.2f)
+        paint.color = Color.argb(20, 0, 0, 0)
+        paint.strokeWidth = tapeW + 2.8f
+        if (points.size == 1) {
+            paint.style = Paint.Style.FILL
+            canvas.drawCircle(points[0].x, points[0].y, (tapeW + 2.8f) * 0.5f, paint)
+            paint.style = Paint.Style.STROKE
+        } else {
+            canvas.drawPath(path, paint)
+        }
+        canvas.restore()
+
+        canvas.save()
+        canvas.translate(0.7f, 1.9f)
+        paint.color = Color.argb(38, 0, 0, 0)
+        paint.strokeWidth = tapeW + 0.8f
+        if (points.size == 1) {
+            paint.style = Paint.Style.FILL
+            canvas.drawCircle(points[0].x, points[0].y, (tapeW + 0.8f) * 0.5f, paint)
+            paint.style = Paint.Style.STROKE
+        } else {
+            canvas.drawPath(path, paint)
+        }
+        canvas.restore()
+
+        // Crisp 4x-supersampled page-aligned pattern (never rotates with stroke direction!)
         val shader = getTapeShader(color, tapePattern)
         tapeShaderMatrix.reset()
-        tapeShaderMatrix.postRotate(angleDeg)
-        tapeShaderMatrix.postTranslate(origin.x, origin.y)
+        tapeShaderMatrix.setScale(0.25f, 0.25f)
         shader.setLocalMatrix(tapeShaderMatrix)
 
         paint.color = Color.rgb(Color.red(color), Color.green(color), Color.blue(color))
         paint.shader = shader
         paint.strokeWidth = tapeW
-        canvas.drawPath(path, paint)
+        if (points.size == 1) {
+            paint.style = Paint.Style.FILL
+            canvas.drawCircle(points[0].x, points[0].y, tapeW * 0.5f, paint)
+        } else {
+            canvas.drawPath(path, paint)
+        }
         clearPaintEffects(paint)
     }
 
@@ -1374,14 +1444,14 @@ object PageRenderer {
         paint.reset()
         paint.isAntiAlias = true
         paint.style = Paint.Style.FILL
-        paint.color = Color.argb(46, Color.red(color), Color.green(color), Color.blue(color))
+        paint.color = Color.argb(22, Color.red(color), Color.green(color), Color.blue(color))
         canvas.drawPath(silhouette, paint)
         paint.style = Paint.Style.STROKE
-        paint.color = Color.argb(175, Color.red(color), Color.green(color), Color.blue(color))
-        paint.strokeWidth = 2.4f
+        paint.color = Color.argb(185, Color.red(color), Color.green(color), Color.blue(color))
+        paint.strokeWidth = 3.0f
         paint.strokeCap = Paint.Cap.ROUND
         paint.strokeJoin = Paint.Join.ROUND
-        paint.pathEffect = DashPathEffect(floatArrayOf(10f, 8f), 0f)
+        paint.pathEffect = DashPathEffect(floatArrayOf(10f, 7f), 0f)
         canvas.drawPath(silhouette, paint)
         clearPaintEffects(paint)
     }
@@ -1531,59 +1601,75 @@ object PageRenderer {
         return clean
     }
 
-    /** Generates a mathematically seamless 100% opaque 64x64 Study Tape tile tinted directly from the chosen palette color. */
+    /**
+     * Generates a razor-sharp 4x-supersampled (256x256, scaled 0.25x -> 64 page-unit tile)
+     * 100% opaque Study Tape shader tinted from the selected palette color.
+     */
     private fun getTapeShader(color: Int, pattern: TapePattern): BitmapShader {
         val key = (color.toLong() shl 8) or pattern.ordinal.toLong()
         tapeShaderCache.get(key)?.let { return it }
 
-        val size = 64
+        val size = 256
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        val base = Color.rgb(Color.red(color), Color.green(color), Color.blue(color))
+        val r = Color.red(color)
+        val g = Color.green(color)
+        val b = Color.blue(color)
+        val base = Color.rgb(r, g, b)
         c.drawColor(base)
 
-        val lum = (Color.red(color) * 299 + Color.green(color) * 587 + Color.blue(color) * 114) / 1000
-        val motifColor = if (lum > 155) {
-            darkenColor(base, 0.78f)
-        } else {
-            Color.rgb((Color.red(color) + 68).coerceAtMost(255), (Color.green(color) + 68).coerceAtMost(255), (Color.blue(color) + 68).coerceAtMost(255))
+        val lum = (r * 299 + g * 587 + b * 114) / 1000
+        // Crisp bright white/pastel motif contrast (like real washi tape); gently darken only if base is nearly white
+        fun blendTowardWhite(t: Float): Int = Color.rgb(
+            (r + (255 - r) * t).roundToInt().coerceIn(0, 255),
+            (g + (255 - g) * t).roundToInt().coerceIn(0, 255),
+            (b + (255 - b) * t).roundToInt().coerceIn(0, 255)
+        )
+        val motifColor = when {
+            lum > 235 -> darkenColor(base, 0.84f)
+            pattern == TapePattern.CHECKER -> blendTowardWhite(0.68f)
+            pattern == TapePattern.STRIPED -> blendTowardWhite(0.86f)
+            else -> blendTowardWhite(0.76f)
         }
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = motifColor }
 
         when (pattern) {
             TapePattern.SOLID -> Unit
             TapePattern.STRIPED -> {
-                // Exact divisor of 64 (16px period) so diagonal stripes tile with zero seams
-                p.style = Paint.Style.STROKE; p.strokeWidth = 7f
-                for (offset in -size..size * 2 step 16) {
-                    c.drawLine(offset.toFloat(), 0f, (offset + size).toFloat(), size.toFloat(), p)
+                // Crisp 45-degree diagonal stripes (period = 64px = 16 page units; exact divisor of 256)
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = 18f
+                for (offset in -size..size * 2 step 64) {
+                    c.drawLine(offset.toFloat(), size.toFloat(), (offset + size).toFloat(), 0f, p)
                 }
             }
             TapePattern.DOTS -> {
-                // Centered staggered polka dots inside 16x16 cells so no dot is ever clipped at tile edges
+                // Crisp staggered polka dots inside 64x64 cells (16 page units)
                 p.style = Paint.Style.FILL
                 for (row in 0 until 4) {
-                    val cy = row * 16f + 8f
+                    val cy = row * 64f + 32f
                     for (col in 0 until 4) {
-                        val cx = col * 16f + if (row % 2 == 1) 12f else 4f
-                        c.drawCircle(cx, cy, 3.6f, p)
+                        val cx = col * 64f + if (row % 2 == 1) 48f else 16f
+                        c.drawCircle(cx, cy, 13.5f, p)
                     }
                 }
             }
             TapePattern.GRID -> {
-                // Centered lines inside 16x16 cells for uniform, seamless stroke thickness
-                p.style = Paint.Style.STROKE; p.strokeWidth = 2.2f
+                // Crisp fine grid lines inside 64x64 cells (16 page units)
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = 8f
                 for (k in 0 until 4) {
-                    val pos = k * 16f + 8f
+                    val pos = k * 64f + 32f
                     c.drawLine(pos, 0f, pos, size.toFloat(), p)
                     c.drawLine(0f, pos, size.toFloat(), pos, p)
                 }
             }
             TapePattern.CHECKER -> {
+                // Crisp bold 2x2 gingham/checker squares (128px = 32 page units each, just like FreeNotes!)
                 p.style = Paint.Style.FILL
-                val cell = 16f
-                for (row in 0 until 4) {
-                    for (col in 0 until 4) {
+                val cell = 128f
+                for (row in 0 until 2) {
+                    for (col in 0 until 2) {
                         if ((row + col) % 2 == 0) {
                             c.drawRect(col * cell, row * cell, (col + 1) * cell, (row + 1) * cell, p)
                         }
@@ -1591,12 +1677,15 @@ object PageRenderer {
                 }
             }
             TapePattern.WAVY -> {
-                // Exact 2 full sine periods per 64px tile (period = 32px) so waves join smoothly
-                p.style = Paint.Style.STROKE; p.strokeWidth = 3.6f
-                for (baseY in listOf(16f, 48f)) {
+                // Smooth 4x-supersampled sine waves (2 full periods across 256px)
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = 14f
+                p.strokeCap = Paint.Cap.ROUND
+                p.strokeJoin = Paint.Join.ROUND
+                for (baseY in listOf(64f, 192f)) {
                     val wave = Path()
-                    for (x in 0..size step 2) {
-                        val y = baseY + sin(x / 32.0 * 2.0 * PI).toFloat() * 5.5f
+                    for (x in 0..size step 4) {
+                        val y = baseY + sin(x / 128.0 * 2.0 * PI).toFloat() * 20f
                         if (x == 0) wave.moveTo(x.toFloat(), y) else wave.lineTo(x.toFloat(), y)
                     }
                     c.drawPath(wave, p)

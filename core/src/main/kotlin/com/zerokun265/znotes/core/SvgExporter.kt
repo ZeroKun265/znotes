@@ -331,7 +331,7 @@ object SvgExporter {
         gradCounterIn: Int
     ): Int {
         var gradCounter = gradCounterIn
-        if (obj.kind == PageItemKind.IMAGE) {
+        if (obj.kind == PageItemKind.IMAGE || (obj.kind == PageItemKind.STICKER && obj.assetPath != null)) {
             val bytes = obj.assetPath?.let { doc.assets[it] } ?: return gradCounter
             val ew = obj.effectiveWidth(); val eh = obj.effectiveHeight()
             val rotated = abs(obj.rotation) > 0.05f
