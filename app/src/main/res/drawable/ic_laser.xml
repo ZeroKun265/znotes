@@ -1,6 +1,26 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
     android:tint="?attr/colorControlNormal">
-    <path android:fillColor="@android:color/white"
-        android:pathData="M7,2v11h3v9l7,-12h-4l4,-8z" />
+    <!-- Outer soft laser bloom -->
+    <path
+        android:fillColor="@android:color/white"
+        android:fillAlpha="0.22"
+        android:pathData="M12,3a9,9 0 1,0 0,18a9,9 0 1,0 0,-18z" />
+    <!-- Mid glow halo -->
+    <path
+        android:fillColor="@android:color/white"
+        android:fillAlpha="0.48"
+        android:pathData="M12,6a6,6 0 1,0 0,12a6,6 0 1,0 0,-12z" />
+    <!-- Subtle radiating laser glint rays -->
+    <path
+        android:fillColor="@android:color/white"
+        android:fillAlpha="0.85"
+        android:pathData="M11.25,1.5h1.5v3.2h-1.5zM11.25,19.3h1.5v3.2h-1.5zM1.5,11.25h3.2v1.5H1.5zM19.3,11.25h3.2v1.5h-3.2z" />
+    <!-- Bright solid laser core dot -->
+    <path
+        android:fillColor="@android:color/white"
+        android:pathData="M12,8.4a3.6,3.6 0 1,0 0,7.2a3.6,3.6 0 1,0 0,-7.2z" />
 </vector>

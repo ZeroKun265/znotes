@@ -11,6 +11,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.TextView
@@ -47,6 +48,7 @@ class EditorTabsHelper(
     private val onRedo: () -> Unit,
     private val onPages: () -> Unit,
     private val onLayers: () -> Unit,
+    private val onToggleHidePattern: () -> Unit,
     private val onAudio: () -> Unit,
     private val onSearch: () -> Unit,
     private val onToggleReadingMode: () -> Unit,
@@ -78,6 +80,7 @@ class EditorTabsHelper(
     private val redoBtn: ImageButton
     private val pagesBtn: ImageButton
     private val layersBtn: ImageButton
+    private val patternBtn: ImageButton
     private val audioBtn: ImageButton
     private val searchBtn: ImageButton
     private val readBtn: ImageButton
@@ -85,6 +88,7 @@ class EditorTabsHelper(
     private val editModePill: TextView
     private var showPagesFlag: Boolean = true
     private var inReadingMode: Boolean = false
+    private var patternHidden: Boolean = settings.hideBackgroundPattern
 
     val view: LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
@@ -99,15 +103,15 @@ class EditorTabsHelper(
         ) {
             override fun getMovementFlags(rv: RecyclerView, vh: RecyclerView.ViewHolder): Int {
                 val pos = vh.bindingAdapterPosition
-                val isTab = pos in entries.indices && entries[pos] is StripEntry.NoteTab
-                return makeMovementFlags(if (isTab) ItemTouchHelper.LEFT or ItemTouchHelper.RIGHT else 0, 0)
+                val canDrag = pos in entries.indices &&
+                    (entries[pos] is StripEntry.NoteTab || entries[pos] is StripEntry.GroupPill)
+                return makeMovementFlags(if (canDrag) ItemTouchHelper.LEFT or ItemTouchHelper.RIGHT else 0, 0)
             }
 
             override fun onMove(rv: RecyclerView, src: RecyclerView.ViewHolder, tgt: RecyclerView.ViewHolder): Boolean {
                 val from = src.bindingAdapterPosition
                 val to = tgt.bindingAdapterPosition
                 if (from !in entries.indices || to !in entries.indices) return false
-                if (entries[from] !is StripEntry.NoteTab || entries[to] !is StripEntry.NoteTab) return false
                 Collections.swap(entries, from, to)
                 tabAdapter.notifyItemMoved(from, to)
                 return true
@@ -117,13 +121,53 @@ class EditorTabsHelper(
 
             override fun clearView(rv: RecyclerView, vh: RecyclerView.ViewHolder) {
                 super.clearView(rv, vh)
-                // Reconstruct ordered openTabNoteIds preserving any collapsed hidden tabs cleanly
-                val visibleOrder = entries.mapNotNull { (it as? StripEntry.NoteTab)?.noteId }
-                val hiddenIds = currentTabIds.filterNot { it in visibleOrder }
-                val finalOrder = (visibleOrder + hiddenIds).distinct()
-                if (finalOrder != currentTabIds) {
-                    currentTabIds = finalOrder
-                    onReorderTabs(finalOrder)
+                // Reconstruct ordered tabs & tab groups cleanly so moving a GroupPill moves its entire group!
+                val visibleMembersByGroup = HashMap<String, MutableList<String>>()
+                entries.forEach { entry ->
+                    if (entry is StripEntry.NoteTab && entry.group != null) {
+                        visibleMembersByGroup.getOrPut(entry.group.id) { mutableListOf() }.add(entry.noteId)
+                    }
+                }
+                val finalOrder = mutableListOf<String>()
+                val emittedNotes = HashSet<String>()
+                val reorderedGroups = mutableListOf<TabGroup>()
+                for (entry in entries) {
+                    when (entry) {
+                        is StripEntry.GroupPill -> {
+                            val g = entry.group
+                            val visMembers = visibleMembersByGroup[g.id].orEmpty()
+                            val hiddenMembers = currentTabIds.filter { it in g.noteIds && it !in visMembers }
+                            val groupMembers = (visMembers + hiddenMembers).distinct()
+                            reorderedGroups.add(g.copy(noteIds = groupMembers))
+                            groupMembers.forEach { id ->
+                                if (emittedNotes.add(id)) finalOrder.add(id)
+                            }
+                        }
+                        is StripEntry.NoteTab -> {
+                            if (entry.group == null && emittedNotes.add(entry.noteId)) {
+                                finalOrder.add(entry.noteId)
+                            }
+                        }
+                    }
+                }
+                // Preserve any remaining tabs safely
+                currentTabIds.forEach { id -> if (emittedNotes.add(id)) finalOrder.add(id) }
+
+                val groupsChanged = reorderedGroups.map { it.id } != currentGroups.map { it.id } ||
+                    reorderedGroups != currentGroups
+                val tabsChanged = finalOrder != currentTabIds
+                rv.post {
+                    if (tabsChanged) {
+                        currentTabIds = finalOrder
+                        onReorderTabs(finalOrder)
+                    }
+                    if (groupsChanged && reorderedGroups.isNotEmpty()) {
+                        currentGroups = reorderedGroups
+                        onUpdateTabGroups(reorderedGroups)
+                    } else {
+                        // Re-sync expanded member pills beside their group pill after any group drag
+                        render(currentTabIds, currentActiveId, currentLibrary, currentGroups)
+                    }
                 }
             }
         }
@@ -134,10 +178,13 @@ class EditorTabsHelper(
             setImageDrawable(ContextCompat.getDrawable(context, res))
             imageTintList = ColorStateList.valueOf(iconTint)
             background = null
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            val pad = UiUtils.dp(context, 4)
+            setPadding(pad, pad, pad, pad)
             contentDescription = desc
             TooltipCompat.setTooltipText(this, desc)
-            val s = UiUtils.dp(context, 34)
-            layoutParams = LinearLayout.LayoutParams(s, s)
+            val s = UiUtils.dp(context, 28)
+            layoutParams = LinearLayout.LayoutParams(s, s).apply { marginStart = UiUtils.dp(context, 1) }
             setOnClickListener { onClick() }
         }
 
@@ -145,15 +192,15 @@ class EditorTabsHelper(
 
         view.addView(
             tabRecycler,
-            LinearLayout.LayoutParams(0, UiUtils.dp(context, 34), 1f)
+            LinearLayout.LayoutParams(0, UiUtils.dp(context, 32), 1f)
         )
 
         val addTabBtn = TextView(context).apply {
             text = "+"
-            textSize = 17f
+            textSize = 16f
             gravity = Gravity.CENTER
             TooltipCompat.setTooltipText(this, context.getString(R.string.open_in_new_tab))
-            setPadding(UiUtils.dp(context, 7), UiUtils.dp(context, 2), UiUtils.dp(context, 7), UiUtils.dp(context, 2))
+            setPadding(UiUtils.dp(context, 6), UiUtils.dp(context, 2), UiUtils.dp(context, 6), UiUtils.dp(context, 2))
             setTextColor(UiUtils.colorPrimary(context))
             setOnClickListener { onAddTab() }
         }
@@ -163,6 +210,11 @@ class EditorTabsHelper(
         redoBtn = navIcon(R.drawable.ic_redo, "Redo", onRedo)
         pagesBtn = navIcon(R.drawable.ic_pages, "Pages", onPages)
         layersBtn = navIcon(R.drawable.ic_layers, "Layers", onLayers)
+        patternBtn = navIcon(
+            if (patternHidden) R.drawable.ic_pattern_off else R.drawable.ic_pattern_on,
+            context.getString(R.string.es_hide_pattern),
+            onToggleHidePattern
+        )
         audioBtn = navIcon(R.drawable.ic_mic, "Audio Notes", onAudio)
         searchBtn = navIcon(android.R.drawable.ic_menu_search, "Search", onSearch)
         readBtn = navIcon(R.drawable.ic_read_mode, "Reading Mode", onToggleReadingMode)
@@ -185,11 +237,13 @@ class EditorTabsHelper(
         view.addView(redoBtn)
         view.addView(pagesBtn)
         view.addView(layersBtn)
+        view.addView(patternBtn)
         view.addView(audioBtn)
         view.addView(searchBtn)
         view.addView(readBtn)
         view.addView(settingsBtn)
         view.addView(editModePill)
+        setPatternHidden(patternHidden)
     }
 
     fun setReadingMode(enabled: Boolean) {
@@ -199,11 +253,19 @@ class EditorTabsHelper(
         redoBtn.visibility = editVis
         pagesBtn.visibility = if (enabled) View.GONE else if (showPagesFlag) View.VISIBLE else View.GONE
         layersBtn.visibility = editVis
+        patternBtn.visibility = editVis
         audioBtn.visibility = editVis
         searchBtn.visibility = editVis
         readBtn.visibility = editVis
         settingsBtn.visibility = editVis
         editModePill.visibility = if (enabled) View.VISIBLE else View.GONE
+    }
+
+    fun setPatternHidden(hidden: Boolean) {
+        patternHidden = hidden
+        patternBtn.setImageDrawable(ContextCompat.getDrawable(context, if (hidden) R.drawable.ic_pattern_off else R.drawable.ic_pattern_on))
+        val tint = if (hidden) UiUtils.colorPrimary(context) else UiUtils.themeColor(context, MaterialR.attr.colorOnSurface, Color.BLACK)
+        patternBtn.imageTintList = ColorStateList.valueOf(tint)
     }
 
     fun setAudioActive(active: Boolean) {
@@ -441,14 +503,17 @@ class EditorTabsHelper(
                     holder.label.text = "${g.name} (${entry.visibleCount}) ${if (g.collapsed) "▸" else "▾"}"
                     holder.label.setTypeface(null, Typeface.BOLD)
                     holder.label.setTextColor(Color.WHITE)
-                    holder.actionBtn.visibility = View.GONE
+                    holder.actionBtn.visibility = View.VISIBLE
+                    holder.actionBtn.text = "⋮"
+                    holder.actionBtn.setTextColor(Color.WHITE)
+                    holder.actionBtn.setOnClickListener { showGroupOptionsMenu(holder.pill, g) }
                     holder.pill.background = GradientDrawable().apply {
                         shape = GradientDrawable.RECTANGLE
                         cornerRadius = UiUtils.dpF(context, 10f)
                         setColor(g.color)
                     }
                     holder.pill.setOnClickListener { toggleGroupCollapsed(g.id) }
-                    holder.pill.setOnLongClickListener { showGroupOptionsMenu(holder.pill, g); true }
+                    holder.pill.setOnLongClickListener(null) // Reserved for ItemTouchHelper horizontal drag-to-reorder!
                 }
                 is StripEntry.NoteTab -> {
                     val active = entry.noteId == currentActiveId

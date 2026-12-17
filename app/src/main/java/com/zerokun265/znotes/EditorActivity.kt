@@ -310,6 +310,9 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             onRedo = { inlineTextOverlay.commitAndClose(); activeInk().redo() },
             onPages = { inlineTextOverlay.commitAndClose(); EditorActions.openPageManager(this, activeInk(), ::applyUpdatedDoc) },
             onLayers = { inlineTextOverlay.commitAndClose(); openLayersSheet() },
+            onToggleHidePattern = {
+                onToggleHideBackgroundPattern(!appSettings.hideBackgroundPattern)
+            },
             onAudio = { inlineTextOverlay.commitAndClose(); audioWidget.toggleVisibility() },
             onSearch = { inlineTextOverlay.commitAndClose(); StudyToolsHelper.showPageSearchDialog(this, activeInk().getDocument()) { activeInk().scrollToPage(it) } },
             onToggleReadingMode = { toggleReadingMode() },
@@ -1464,6 +1467,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         ink.applySettings(next)
         splitInk.applySettings(next)
         if (refreshToolbar) toolbarHelper.updateSettings(next)
+        if (::tabsHelper.isInitialized) tabsHelper.setPatternHidden(next.hideBackgroundPattern)
         toolStripView.visibility = if (!readingMode && next.pinEditorToolbar) View.VISIBLE else View.GONE
         saveHandler.removeCallbacks(settingsSaveRunnable)
         saveHandler.postDelayed(settingsSaveRunnable, 350L)

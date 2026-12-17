@@ -1,9 +1,10 @@
 package com.zerokun265.znotes
 
 import android.content.Context
+import android.view.MotionEvent
 import android.view.View
 import android.widget.LinearLayout
-import android.widget.ScrollView
+import androidx.core.widget.NestedScrollView
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.chip.Chip
@@ -145,7 +146,7 @@ object EditorSettingsSheet {
                     })
                 }
                 EditorSettingsTab.CANVAS -> {
-                    contentCol.addView(ui.switchRow(context.getString(R.string.es_hide_pattern), context.getString(R.string.es_hide_pattern_sub), settings.hideBackgroundPattern, R.drawable.ic_grid_view) {
+                    contentCol.addView(ui.switchRow(context.getString(R.string.es_hide_pattern), context.getString(R.string.es_hide_pattern_sub), settings.hideBackgroundPattern, R.drawable.ic_pattern_on) {
                         cb.onToggleHideBackgroundPattern(it)
                     })
                     contentCol.addView(ui.divider())
@@ -252,15 +253,56 @@ object EditorSettingsSheet {
         // Generous responsive height so landscape mode opens tall and easy to scroll!
         val scrollH = (dm.heightPixels * 0.72f).toInt().coerceIn(UiUtils.dp(context, 280), UiUtils.dp(context, 560))
 
-        root.addView(tabs)
-        root.addView(ScrollView(context).apply {
+        // Top drag handle outside the scrollable settings list (drag here or tap outside to close)
+        val handle = View(context).apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                cornerRadius = UiUtils.dpF(context, 2f)
+                setColor(UiUtils.themeColor(context, com.google.android.material.R.attr.colorOutlineVariant, android.graphics.Color.GRAY))
+            }
+            layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 38), UiUtils.dp(context, 4)).apply {
+                gravity = android.view.Gravity.CENTER_HORIZONTAL
+                bottomMargin = UiUtils.dp(context, 10)
+            }
+        }
+        val headerDragTouch = View.OnTouchListener { _, ev ->
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                dialog.behavior.isDraggable = true
+            }
+            false
+        }
+        handle.setOnTouchListener(headerDragTouch)
+        tabs.setOnTouchListener(headerDragTouch)
+
+        val scroller = object : NestedScrollView(context) {
+            override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                        dialog.behavior.isDraggable = false
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        parent?.requestDisallowInterceptTouchEvent(false)
+                        dialog.behavior.isDraggable = true
+                    }
+                }
+                return super.dispatchTouchEvent(ev)
+            }
+        }.apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, scrollH).apply {
                 topMargin = UiUtils.dp(context, 8)
             }
+            isFillViewport = false
+            isNestedScrollingEnabled = false
             addView(contentCol)
-        })
+        }
+
+        root.addView(handle)
+        root.addView(tabs)
+        root.addView(scroller)
         rebuild()
         dialog.setContentView(root)
+        dialog.setCanceledOnTouchOutside(true)
         dialog.behavior.apply {
             skipCollapsed = true
             peekHeight = dm.heightPixels

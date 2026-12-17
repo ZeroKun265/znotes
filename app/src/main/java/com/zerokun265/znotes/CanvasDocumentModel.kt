@@ -419,37 +419,6 @@ class CanvasDocumentModel {
         selectedObjectId = null
     }
 
-    private fun transformObjectMasks(
-        obj: PageObject,
-        newX: Float,
-        newY: Float,
-        newW: Float,
-        newH: Float,
-        newRot: Float
-    ): List<com.zerokun265.znotes.core.EraserMask> {
-        if (obj.masks.isEmpty()) return emptyList()
-        val oldW = obj.width.coerceAtLeast(1f)
-        val oldH = obj.height.coerceAtLeast(1f)
-        val sx = newW / oldW
-        val sy = newH / oldH
-        val avgScale = kotlin.math.sqrt((sx * sy).toDouble()).toFloat().coerceIn(0.2f, 5f)
-        val oldCx = obj.x + oldW * 0.5f
-        val oldCy = obj.y + oldH * 0.5f
-        val newCx = newX + newW * 0.5f
-        val newCy = newY + newH * 0.5f
-        val dRot = newRot - obj.rotation
-        return obj.masks.map { m ->
-            val pts = m.points.map { p ->
-                val unrot = if (kotlin.math.abs(obj.rotation) > 0.05f) LassoSelector.rotatePoint(p, oldCx, oldCy, -obj.rotation) else p
-                val scaled = Point(newX + (unrot.x - obj.x) * sx, newY + (unrot.y - obj.y) * sy, p.pressure)
-                if (kotlin.math.abs(newRot) > 0.05f || kotlin.math.abs(dRot) > 0.05f) {
-                    LassoSelector.rotatePoint(scaled, newCx, newCy, newRot)
-                } else scaled
-            }
-            m.copy(points = pts, width = (m.width * avgScale).coerceAtLeast(2f))
-        }
-    }
-
     fun transformSelectedObject(
         newX: Float,
         newY: Float,
@@ -470,7 +439,7 @@ class CanvasDocumentModel {
                 width = cw,
                 height = ch,
                 rotation = rot,
-                masks = transformObjectMasks(obj, newX, newY, cw, ch, rot)
+                masks = LassoSelector.transformObjectMasks(obj, newX, newY, cw, ch, rot)
             )
         )
     }
@@ -499,7 +468,7 @@ class CanvasDocumentModel {
             y = newY,
             width = cw,
             height = ch,
-            masks = transformObjectMasks(obj, newX, newY, cw, ch, obj.rotation),
+            masks = LassoSelector.transformObjectMasks(obj, newX, newY, cw, ch, obj.rotation),
             layerId = dstPage.activeLayerId
         )
         val srcAfterPage = srcPage.copy(objects = srcPage.objects.filterNot { it.id == obj.id })
@@ -564,7 +533,7 @@ class CanvasDocumentModel {
     fun duplicateSelectedObject(): Boolean {
         val idx = selectedObjectPageIdx
         val obj = selectedObject() ?: return false
-        val copy = obj.copy(id = UUID.randomUUID().toString(), x = obj.x + 28f, y = obj.y + 28f)
+        val copy = LassoSelector.translateObject(obj, 28f, 28f).copy(id = UUID.randomUUID().toString())
         if (!addObject(idx, copy)) return false
         selectedObjectPageIdx = idx
         selectedObjectId = copy.id
@@ -660,7 +629,7 @@ class CanvasDocumentModel {
         val strokeSet = selectedStrokes.toHashSet()
         val objIds = selectedObjects.map { it.id }.toHashSet()
         val newSelectedStrokes = selectedStrokes.map { LassoSelector.translateStroke(it, dx, dy) }
-        val newSelectedObjects = selectedObjects.map { it.copy(x = it.x + dx, y = it.y + dy) }
+        val newSelectedObjects = selectedObjects.map { LassoSelector.translateObject(it, dx, dy) }
 
         val remStrokes = page.strokes.filterNot { it in strokeSet } + newSelectedStrokes
         val remObjects = page.objects.filterNot { it.id in objIds } + newSelectedObjects
@@ -687,7 +656,7 @@ class CanvasDocumentModel {
         val objIds = selectedObjects.map { it.id }.toHashSet()
         val dstLayer = dstPage.activeLayerId
         val movedStrokes = selectedStrokes.map { LassoSelector.translateStroke(it, dx, dy).copy(layerId = dstLayer) }
-        val movedObjects = selectedObjects.map { it.copy(x = it.x + dx, y = it.y + dy, layerId = dstLayer) }
+        val movedObjects = selectedObjects.map { LassoSelector.translateObject(it, dx, dy).copy(layerId = dstLayer) }
 
         val srcAfter = srcPage.copy(
             strokes = srcPage.strokes.filterNot { it in strokeSet },
@@ -733,14 +702,7 @@ class CanvasDocumentModel {
             LassoSelector.transformStroke(s, origBounds.left, origBounds.top, targetBounds.left, targetBounds.top, sx, sy)
         }
         val nextObjects = selectedObjects.map { o ->
-            val nx = targetBounds.left + (o.x - origBounds.left) * sx
-            val ny = targetBounds.top + (o.y - origBounds.top) * sy
-            o.copy(
-                x = nx,
-                y = ny,
-                width = (o.width * sx).coerceAtLeast(36f),
-                height = (o.height * sy).coerceAtLeast(28f)
-            )
+            LassoSelector.transformObject(o, origBounds.left, origBounds.top, targetBounds.left, targetBounds.top, sx, sy)
         }
         val updated = page.copy(
             strokes = page.strokes.filterNot { it in strokeSet } + nextStrokes,
@@ -765,15 +727,7 @@ class CanvasDocumentModel {
 
         val rotatedStrokes = selectedStrokes.map { LassoSelector.rotateStroke(it, cx, cy, deltaDeg) }
         val rotatedObjects = selectedObjects.map { o ->
-            val ocx = o.x + o.effectiveWidth() * 0.5f
-            val ocy = o.y + o.effectiveHeight() * 0.5f
-            val newCenter = LassoSelector.rotatePoint(Point(ocx, ocy), cx, cy, deltaDeg)
-            val normRot = (((o.rotation + deltaDeg) % 360f) + 360f) % 360f
-            o.copy(
-                x = newCenter.x - o.effectiveWidth() * 0.5f,
-                y = newCenter.y - o.effectiveHeight() * 0.5f,
-                rotation = if (normRot > 180f) normRot - 360f else normRot
-            )
+            LassoSelector.rotateObject(o, cx, cy, deltaDeg)
         }
         val updated = page.copy(
             strokes = page.strokes.filterNot { it in strokeSet } + rotatedStrokes,
@@ -797,9 +751,7 @@ class CanvasDocumentModel {
         val objIds = selectedObjects.map { it.id }.toHashSet()
         val scaledStrokes = selectedStrokes.map { LassoSelector.scaleStroke(it, cx, cy, factor) }
         val scaledObjects = selectedObjects.map { o ->
-            val nx = cx + (o.x - cx) * factor
-            val ny = cy + (o.y - cy) * factor
-            o.copy(x = nx, y = ny, width = (o.width * factor).coerceAtLeast(36f), height = (o.height * factor).coerceAtLeast(28f))
+            LassoSelector.scaleObject(o, cx, cy, factor)
         }
         val updated = page.copy(
             strokes = page.strokes.filterNot { it in strokeSet } + scaledStrokes,
@@ -833,7 +785,7 @@ class CanvasDocumentModel {
         val layerId = page.activeLayerId
         val pastedStrokes = payload.strokes.map { LassoSelector.translateStroke(it, 28f, 28f).copy(layerId = layerId) }
         val pastedObjects = payload.objects.map {
-            it.copy(id = UUID.randomUUID().toString(), x = it.x + 28f, y = it.y + 28f, layerId = layerId)
+            LassoSelector.translateObject(it, 28f, 28f).copy(id = UUID.randomUUID().toString(), layerId = layerId)
         }
         val updated = page.copy(strokes = page.strokes + pastedStrokes, objects = page.objects + pastedObjects)
         currentPages[targetPageIdx] = updated
@@ -862,7 +814,7 @@ class CanvasDocumentModel {
         val layerId = page.activeLayerId
         val pastedStrokes = payload.strokes.map { LassoSelector.translateStroke(it, dx, dy).copy(layerId = layerId) }
         val pastedObjects = payload.objects.map {
-            it.copy(id = UUID.randomUUID().toString(), x = it.x + dx, y = it.y + dy, layerId = layerId)
+            LassoSelector.translateObject(it, dx, dy).copy(id = UUID.randomUUID().toString(), layerId = layerId)
         }
         val updated = page.copy(strokes = page.strokes + pastedStrokes, objects = page.objects + pastedObjects)
         currentPages[targetPageIdx] = updated

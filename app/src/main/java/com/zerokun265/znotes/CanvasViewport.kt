@@ -12,6 +12,7 @@ import android.view.VelocityTracker
 import android.view.ViewConfiguration
 import android.widget.OverScroller
 import com.zerokun265.znotes.core.HighlighterBlendMode
+import com.zerokun265.znotes.core.LassoSelector
 import com.zerokun265.znotes.core.NoteKind
 import com.zerokun265.znotes.core.PageObject
 import com.zerokun265.znotes.core.Point
@@ -536,7 +537,7 @@ class CanvasViewport {
                 val adjusted = applySelectedObjectPreview(obj, origIdx, p)
                 canvas.save()
                 canvas.translate(origRect.left, origRect.top)
-                PageRenderer.drawObject(canvas, adjusted, { k -> p.model.assetBitmap(k) }, strokePaint, bitmapPaint, p.model.doc.smartDarkInversion)
+                PageRenderer.drawObject(canvas, adjusted, { k -> p.model.assetBitmap(k) }, strokePaint, bitmapPaint, p.smartDarkPaper)
                 drawEightHandleFrame(
                     canvas = canvas,
                     rect = RectF(adjusted.x, adjusted.y, adjusted.x + adjusted.effectiveWidth(), adjusted.y + adjusted.effectiveHeight()),
@@ -584,14 +585,14 @@ class CanvasViewport {
         canvas.scale(prev.width() / orig.width().coerceAtLeast(1f), prev.height() / orig.height().coerceAtLeast(1f))
         canvas.translate(-orig.left, -orig.top)
         p.model.selectedObjects.forEach { obj ->
-            PageRenderer.drawObject(canvas, obj, { k -> p.model.assetBitmap(k) }, strokePaint, bitmapPaint, p.model.doc.smartDarkInversion)
+            PageRenderer.drawObject(canvas, obj, { k -> p.model.assetBitmap(k) }, strokePaint, bitmapPaint, p.smartDarkPaper)
         }
         PageRenderer.drawLayerStrokes(
             canvas = canvas,
             strokes = p.model.selectedStrokes,
             liveMask = null,
             strokePaint = strokePaint,
-            smartDarkInversion = p.model.doc.smartDarkInversion,
+            smartDarkInversion = p.smartDarkPaper,
             allTapeRevealed = p.model.doc.allTapeRevealed,
             highlighterBlendMode = p.highlighterBlendMode
         )
@@ -611,15 +612,21 @@ class CanvasViewport {
         val pr = p.objPreviewRect
         val rot = p.objPreviewRotationDeg ?: obj.rotation
         return if (pr != null) {
+            val nw = pr.width().coerceAtLeast(48f)
+            val nh = pr.height().coerceAtLeast(36f)
             obj.copy(
                 x = pr.left,
                 y = pr.top,
-                width = pr.width().coerceAtLeast(48f),
-                height = pr.height().coerceAtLeast(36f),
-                rotation = rot
+                width = nw,
+                height = nh,
+                rotation = rot,
+                masks = LassoSelector.transformObjectMasks(obj, pr.left, pr.top, nw, nh, rot)
             )
         } else {
-            obj.copy(rotation = rot)
+            obj.copy(
+                rotation = rot,
+                masks = LassoSelector.transformObjectMasks(obj, obj.x, obj.y, obj.width, obj.height, rot)
+            )
         }
     }
 

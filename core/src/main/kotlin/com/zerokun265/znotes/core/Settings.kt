@@ -262,7 +262,7 @@ data class AppSettings(
     val holdSpotForEraser: Boolean = true,
     val pinEditorToolbar: Boolean = true,
     val highlighterProminent: Boolean = false,
-    val highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.MULTIPLY,
+    val highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL,
     val smartDarkPaper: Boolean = false,
     val autoAddPage: Boolean = false,
     val turnHorizontal: Boolean = false,

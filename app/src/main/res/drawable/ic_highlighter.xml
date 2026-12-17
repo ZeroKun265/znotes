@@ -3,7 +3,17 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
+    <!-- Highlight swipe bar beneath chisel tip -->
     <path
         android:fillColor="@android:color/white"
-        android:pathData="M6,14l3,3v5h6v-5l3,-3V9H6v5zM11,2h2v3h-2V2zM3.5,5.88l1.41,-1.41 2.12,2.12L5.62,8 3.5,5.88zM16.96,6.59l2.12,-2.12 1.41,1.41L18.38,8l-1.42,-1.41z" />
+        android:fillAlpha="0.42"
+        android:pathData="M3,18.5h15.5c0.83,0 1.5,0.67 1.5,1.5v0.5c0,0.83 -0.67,1.5 -1.5,1.5H3c-0.83,0 -1.5,-0.67 -1.5,-1.5V20c0,-0.83 0.67,-1.5 1.5,-1.5z" />
+    <!-- Angled broad chisel-tip highlighter body -->
+    <path
+        android:fillColor="@android:color/white"
+        android:pathData="M15.6,2.8l5.6,5.6c0.55,0.55 0.55,1.44 0,1.98l-7.5,7.5 -5.6,-5.6 7.5,-7.5c0.54,-0.54 1.44,-0.54 2,0z" />
+    <!-- Chisel nib -->
+    <path
+        android:fillColor="@android:color/white"
+        android:pathData="M7.2,13.2l4.8,4.8 -4.4,1.2 -2.6,-2.6 2.2,-3.4z" />
 </vector>

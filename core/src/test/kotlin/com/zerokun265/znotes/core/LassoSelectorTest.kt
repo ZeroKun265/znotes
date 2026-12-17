@@ -61,4 +61,29 @@ class LassoSelectorTest {
         assertEquals(50f, rotated.masks[0].points[1].x, 0.01f)
         assertEquals(60f, rotated.masks[0].points[1].y, 0.01f)
     }
+
+    @Test
+    fun shapeObjectMasksFollowTranslateScaleAndRotate() {
+        val shape = PageObject(
+            id = "s1",
+            kind = PageItemKind.SHAPE,
+            x = 100f,
+            y = 100f,
+            width = 100f,
+            height = 100f,
+            masks = listOf(EraserMask(listOf(Point(150f, 120f)), width = 20f))
+        )
+        val moved = LassoSelector.translateObject(shape, 40f, -20f)
+        assertEquals(190f, moved.masks[0].points[0].x, 0.01f)
+        assertEquals(100f, moved.masks[0].points[0].y, 0.01f)
+
+        val scaled = LassoSelector.scaleObject(shape, 100f, 100f, 2f)
+        assertEquals(200f, scaled.masks[0].points[0].x, 0.01f)
+        assertEquals(140f, scaled.masks[0].points[0].y, 0.01f)
+        assertEquals(40f, scaled.masks[0].width, 0.01f)
+
+        val rotated = LassoSelector.rotateObject(shape, 150f, 150f, 90f)
+        assertEquals(180f, rotated.masks[0].points[0].x, 0.01f)
+        assertEquals(150f, rotated.masks[0].points[0].y, 0.01f)
+    }
 }

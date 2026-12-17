@@ -159,4 +159,103 @@ object LassoSelector {
                 m.copy(points = m.points.map { rotatePoint(it, cx, cy, angleDeg) })
             }
         )
+
+    /**
+     * Transforms all non-destructive [EraserMask] cutouts attached to [obj]
+     * from its current frame `(x, y, width, height, rotation)` into the new
+     * frame `(newX, newY, newW, newH, newRot)`.
+     */
+    fun transformObjectMasks(
+        obj: PageObject,
+        newX: Float,
+        newY: Float,
+        newW: Float,
+        newH: Float,
+        newRot: Float
+    ): List<EraserMask> {
+        if (obj.masks.isEmpty()) return emptyList()
+        val oldW = obj.width.coerceAtLeast(1f)
+        val oldH = obj.height.coerceAtLeast(1f)
+        val sx = newW / oldW
+        val sy = newH / oldH
+        val avgScale = sqrt((sx * sy).toDouble()).toFloat().coerceIn(0.2f, 5f)
+        val oldCx = obj.x + oldW * 0.5f
+        val oldCy = obj.y + oldH * 0.5f
+        val newCx = newX + newW * 0.5f
+        val newCy = newY + newH * 0.5f
+        val dRot = newRot - obj.rotation
+        return obj.masks.map { m ->
+            val pts = m.points.map { p ->
+                val unrot = if (kotlin.math.abs(obj.rotation) > 0.05f) rotatePoint(p, oldCx, oldCy, -obj.rotation) else p
+                val scaled = Point(newX + (unrot.x - obj.x) * sx, newY + (unrot.y - obj.y) * sy, p.pressure)
+                if (kotlin.math.abs(newRot) > 0.05f || kotlin.math.abs(dRot) > 0.05f) {
+                    rotatePoint(scaled, newCx, newCy, newRot)
+                } else scaled
+            }
+            m.copy(points = pts, width = (m.width * avgScale).coerceAtLeast(2f))
+        }
+    }
+
+    fun translateObject(obj: PageObject, dx: Float, dy: Float): PageObject =
+        obj.copy(
+            x = obj.x + dx,
+            y = obj.y + dy,
+            masks = obj.masks.map { m ->
+                m.copy(points = m.points.map { it.copy(x = it.x + dx, y = it.y + dy) })
+            }
+        )
+
+    fun transformObject(
+        obj: PageObject,
+        origLeft: Float,
+        origTop: Float,
+        targetLeft: Float,
+        targetTop: Float,
+        sx: Float,
+        sy: Float
+    ): PageObject {
+        val nx = targetLeft + (obj.x - origLeft) * sx
+        val ny = targetTop + (obj.y - origTop) * sy
+        val nw = (obj.width * sx).coerceAtLeast(36f)
+        val nh = (obj.height * sy).coerceAtLeast(28f)
+        return obj.copy(
+            x = nx,
+            y = ny,
+            width = nw,
+            height = nh,
+            masks = transformObjectMasks(obj, nx, ny, nw, nh, obj.rotation)
+        )
+    }
+
+    fun rotateObject(obj: PageObject, cx: Float, cy: Float, deltaDeg: Float): PageObject {
+        val ocx = obj.x + obj.effectiveWidth() * 0.5f
+        val ocy = obj.y + obj.effectiveHeight() * 0.5f
+        val newCenter = rotatePoint(Point(ocx, ocy), cx, cy, deltaDeg)
+        val normRot = (((obj.rotation + deltaDeg) % 360f) + 360f) % 360f
+        val finalRot = if (normRot > 180f) normRot - 360f else normRot
+        val nx = newCenter.x - obj.effectiveWidth() * 0.5f
+        val ny = newCenter.y - obj.effectiveHeight() * 0.5f
+        return obj.copy(
+            x = nx,
+            y = ny,
+            rotation = finalRot,
+            masks = obj.masks.map { m ->
+                m.copy(points = m.points.map { rotatePoint(it, cx, cy, deltaDeg) })
+            }
+        )
+    }
+
+    fun scaleObject(obj: PageObject, pivotX: Float, pivotY: Float, factor: Float): PageObject {
+        val nx = pivotX + (obj.x - pivotX) * factor
+        val ny = pivotY + (obj.y - pivotY) * factor
+        val nw = (obj.width * factor).coerceAtLeast(36f)
+        val nh = (obj.height * factor).coerceAtLeast(28f)
+        return obj.copy(
+            x = nx,
+            y = ny,
+            width = nw,
+            height = nh,
+            masks = transformObjectMasks(obj, nx, ny, nw, nh, obj.rotation)
+        )
+    }
 }
