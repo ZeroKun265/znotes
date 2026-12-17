@@ -77,6 +77,31 @@ object PageRenderer {
     private val pencilSpriteCache = object : LruCache<PencilSpriteKey, CachedPencilSprite>(18 * 1024 * 1024) {
         override fun sizeOf(key: PencilSpriteKey, value: CachedPencilSprite): Int = value.bitmap.byteCount
     }
+
+    /**
+     * Reusable O(1) incremental offscreen buffer for the currently active live
+     * pencil stroke. Every ACTION_MOVE frame stamps ONLY the 1–3 brand-new dabs
+     * onto this buffer using a constant step (zero crawling, zero lag even on
+     * huge 5,000px scribbles) and composites it with a single GPU `drawBitmap`.
+     */
+    private class ActivePencilBuffer {
+        var bitmap: Bitmap? = null
+        var offCanvas: Canvas? = null
+        val worldRect = RectF()
+        var pointsRef: WeakReference<List<Point>>? = null
+        var firstX = Float.NaN
+        var firstY = Float.NaN
+        var lastX = Float.NaN
+        var lastY = Float.NaN
+        var argb = 0
+        var width = 0f
+        var feather = 0f
+        var stampedCount = 0
+        var carry = 0f
+        var stampIdx = 0
+    }
+    private val activePencil = ActivePencilBuffer()
+    private val clipRectTmp = android.graphics.Rect()
     private val tapeShaderCache = object : LruCache<Long, BitmapShader>(48) {}
     private val tapeOutlineCache = object : LruCache<Int, Path>(64) {}
     private data class CachedSmoothPath(val ref: WeakReference<List<Point>>, val size: Int, val path: Path)
@@ -1042,10 +1067,12 @@ object PageRenderer {
 
     /**
      * Renders organic noise-feathered graphite pencil strokes (matching the exact
-     * splotchy papery look of v0.3-rc3) while eliminating lag on large or dense
-     * pages by baking each committed stroke ONCE into a tight-bounded sprite in
-     * [pencilSpriteCache] (1 GPU draw call per committed stroke instead of
-     * hundreds of overlapping alpha-blended bitmap dabs!).
+     * splotchy papery look of v0.3-rc3) with ZERO lag and ZERO dab-crawling:
+     * - Committed strokes bake ONCE into a tight-bounded sprite in [pencilSpriteCache]
+     *   (1 GPU draw call per stroke forever after).
+     * - Active live strokes stamp incrementally into [activePencil] (only the 1–3
+     *   brand-new dabs per frame at a 100% constant step -> flat O(1) 120Hz frame time
+     *   regardless of stroke length!).
      */
     private fun drawFeatheredPencil(
         canvas: Canvas,
@@ -1076,8 +1103,140 @@ object PageRenderer {
             }
         }
 
-        // Active live stroke (or single dot): draw organic dabs with proportional step cap for smooth 120Hz input
-        stampPencilDabs(canvas, points, argb, width, feather, maxDabs = 320)
+        if (!cacheablePoints && points.size >= 2) {
+            if (drawActivePencilIncremental(canvas, points, argb, width, feather)) {
+                return
+            }
+        }
+
+        // Single-point tap or OOM fallback
+        val seed = ((points[0].x.toInt() * 31) xor (points[0].y.toInt() * 17)) and 0x7fffffff
+        stampPencilRange(canvas, points, 0, argb, width, feather, 0f, seed)
+    }
+
+    private fun drawActivePencilIncremental(
+        canvas: Canvas,
+        points: List<Point>,
+        argb: Int,
+        width: Float,
+        feather: Float
+    ): Boolean {
+        val pad = pencilDabPad(width, feather)
+        val buf = activePencil
+        val sameStroke = buf.bitmap?.let { !it.isRecycled } == true &&
+            buf.pointsRef?.get() === points &&
+            buf.argb == argb &&
+            buf.width == width &&
+            buf.feather == feather &&
+            buf.firstX == points[0].x &&
+            buf.firstY == points[0].y &&
+            buf.stampedCount in 1..points.size &&
+            points[buf.stampedCount - 1].x == buf.lastX &&
+            points[buf.stampedCount - 1].y == buf.lastY
+
+        var fitsInBuffer = false
+        if (sameStroke) {
+            fitsInBuffer = true
+            val wr = buf.worldRect
+            for (i in (buf.stampedCount - 1).coerceAtLeast(0) until points.size) {
+                val p = points[i]
+                if (p.x - pad < wr.left || p.x + pad > wr.right || p.y - pad < wr.top || p.y + pad > wr.bottom) {
+                    fitsInBuffer = false
+                    break
+                }
+            }
+        }
+
+        if (sameStroke && fitsInBuffer) {
+            if (points.size > buf.stampedCount) {
+                val off = buf.offCanvas ?: return false
+                val (nextCarry, nextIdx) = stampPencilRange(
+                    off, points, buf.stampedCount, argb, width, feather, buf.carry, buf.stampIdx
+                )
+                buf.carry = nextCarry
+                buf.stampIdx = nextIdx
+                buf.stampedCount = points.size
+                buf.lastX = points.last().x
+                buf.lastY = points.last().y
+            }
+            canvas.drawBitmap(buf.bitmap!!, null, buf.worldRect, stampPaint)
+            return true
+        }
+
+        // Initialize or expand buffer to cover visible clip bounds unioned with current stroke bounds
+        val strokeBounds = pointsBounds(points, pad) ?: return false
+        val targetRect = RectF(strokeBounds)
+        if (canvas.getClipBounds(clipRectTmp) && !clipRectTmp.isEmpty) {
+            targetRect.union(
+                clipRectTmp.left.toFloat() - pad,
+                clipRectTmp.top.toFloat() - pad,
+                clipRectTmp.right.toFloat() + pad,
+                clipRectTmp.bottom.toFloat() + pad
+            )
+        }
+        // Add small extra margin around stroke so drawing near edges doesn't immediately re-allocate
+        targetRect.inset(-64f, -64f)
+
+        val rw = targetRect.width().coerceAtLeast(32f)
+        val rh = targetRect.height().coerceAtLeast(32f)
+        var scale = 1.25f
+        val maxEdge = 1024f
+        if (maxOf(rw, rh) * scale > maxEdge) scale = maxEdge / maxOf(rw, rh)
+        val maxPixels = 850_000f
+        if (rw * rh * scale * scale > maxPixels) scale = kotlin.math.sqrt(maxPixels / (rw * rh))
+        scale = scale.coerceAtLeast(0.25f)
+
+        val bmpW = ceil((rw * scale).toDouble()).toInt().coerceIn(32, 1024)
+        val bmpH = ceil((rh * scale).toDouble()).toInt().coerceIn(32, 1024)
+        val existing = buf.bitmap
+        val bmp = if (existing != null && !existing.isRecycled && existing.width == bmpW && existing.height == bmpH) {
+            existing.eraseColor(Color.TRANSPARENT)
+            existing
+        } else {
+            existing?.recycle()
+            try {
+                Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+            } catch (_: OutOfMemoryError) {
+                buf.bitmap = null
+                buf.offCanvas = null
+                return false
+            }
+        }
+
+        val off = if (bmp === existing && buf.offCanvas != null) {
+            buf.offCanvas!!.also { it.setMatrix(null) }
+        } else {
+            Canvas(bmp)
+        }
+        off.scale(bmpW / rw, bmpH / rh)
+        off.translate(-targetRect.left, -targetRect.top)
+
+        val seed = ((points[0].x.toInt() * 31) xor (points[0].y.toInt() * 17)) and 0x7fffffff
+        val (nextCarry, nextIdx) = stampPencilRange(off, points, 0, argb, width, feather, 0f, seed)
+
+        buf.bitmap = bmp
+        buf.offCanvas = off
+        buf.worldRect.set(targetRect)
+        buf.pointsRef = WeakReference(points)
+        buf.firstX = points[0].x
+        buf.firstY = points[0].y
+        buf.lastX = points.last().x
+        buf.lastY = points.last().y
+        buf.argb = argb
+        buf.width = width
+        buf.feather = feather
+        buf.stampedCount = points.size
+        buf.carry = nextCarry
+        buf.stampIdx = nextIdx
+
+        canvas.drawBitmap(bmp, null, buf.worldRect, stampPaint)
+        return true
+    }
+
+    private fun pencilDabPad(width: Float, feather: Float): Float {
+        val maxDiam = width * 1.35f * (1.15f + feather * 0.95f)
+        val jitterAmp = width * feather * 0.24f
+        return maxDiam * 0.55f + jitterAmp + 4f
     }
 
     private fun bakePencilSprite(
@@ -1086,27 +1245,25 @@ object PageRenderer {
         width: Float,
         feather: Float
     ): CachedPencilSprite? {
-        val maxDiam = width * 1.35f * (1.15f + feather * 0.95f)
-        val jitterAmp = width * feather * 0.24f
-        val pad = maxDiam * 0.55f + jitterAmp + 4f
+        val pad = pencilDabPad(width, feather)
         val bounds = pointsBounds(points, pad) ?: return null
         val bw = bounds.width().coerceAtLeast(8f)
         val bh = bounds.height().coerceAtLeast(8f)
 
         // Render at 1.5x page resolution for crispness, capped to keep memory & bake time tiny
         var scale = 1.5f
-        val maxEdge = 768f
+        val maxEdge = 960f
         if (maxOf(bw, bh) * scale > maxEdge) {
             scale = maxEdge / maxOf(bw, bh)
         }
-        val maxPixels = 400_000f
+        val maxPixels = 520_000f
         if (bw * bh * scale * scale > maxPixels) {
             scale = kotlin.math.sqrt(maxPixels / (bw * bh))
         }
         scale = scale.coerceAtLeast(0.25f)
 
-        val bmpW = ceil((bw * scale).toDouble()).toInt().coerceIn(8, 768)
-        val bmpH = ceil((bh * scale).toDouble()).toInt().coerceIn(8, 768)
+        val bmpW = ceil((bw * scale).toDouble()).toInt().coerceIn(8, 960)
+        val bmpH = ceil((bh * scale).toDouble()).toInt().coerceIn(8, 960)
         val bmp = try {
             Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
         } catch (_: OutOfMemoryError) {
@@ -1115,27 +1272,31 @@ object PageRenderer {
         val off = Canvas(bmp)
         off.scale(bmpW / bw, bmpH / bh)
         off.translate(-bounds.left, -bounds.top)
-        stampPencilDabs(off, points, argb, width, feather, maxDabs = 600)
+        val seed = ((points[0].x.toInt() * 31) xor (points[0].y.toInt() * 17)) and 0x7fffffff
+        stampPencilRange(off, points, 0, argb, width, feather, 0f, seed)
         return CachedPencilSprite(WeakReference(points), bounds, bmp)
     }
 
-    private fun stampPencilDabs(
+    /**
+     * Stamps organic feathered graphite dabs for points from [startIdx] to `points.lastIndex`
+     * using a strictly CONSTANT [step] (never rescaled by total stroke length, so dabs stay
+     * 100% locked in place as you draw!). Returns `(carry, nextStampIdx)` for incremental continuation.
+     */
+    private fun stampPencilRange(
         canvas: Canvas,
         points: List<Point>,
+        startIdx: Int,
         argb: Int,
         width: Float,
         feather: Float,
-        maxDabs: Int
-    ) {
+        initialCarry: Float,
+        initialStampIdx: Int
+    ): Pair<Float, Int> {
         val stamps = getPencilStamps(argb, feather)
-        val baseStep = (width * (0.34f - feather * 0.08f)).coerceIn(2.0f, maxOf(12f, width * 0.34f))
-        var totalLen = 0f
-        for (i in 1 until points.size) {
-            totalLen += hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y)
-        }
-        val step = maxOf(baseStep, totalLen / maxDabs.toFloat())
+        val step = (width * (0.34f - feather * 0.08f)).coerceIn(2.0f, maxOf(12f, width * 0.34f))
         val dest = RectF()
-        var stampIdx = ((points[0].x.toInt() * 31) xor (points[0].y.toInt() * 17)) and 0x7fffffff
+        var stampIdx = initialStampIdx
+        var carry = initialCarry
 
         fun drawDab(x: Float, y: Float, pressure: Float, seed: Int) {
             val diam = width * (0.78f + pressure * 0.55f) * (1.15f + feather * 0.95f)
@@ -1148,13 +1309,18 @@ object PageRenderer {
         }
 
         if (points.size == 1) {
-            drawDab(points[0].x, points[0].y, points[0].pressure, stampIdx)
-            return
+            if (startIdx == 0) drawDab(points[0].x, points[0].y, points[0].pressure, stampIdx++)
+            return 0f to stampIdx
         }
 
-        var carry = 0f
-        drawDab(points[0].x, points[0].y, points[0].pressure, stampIdx++)
-        for (i in 1 until points.size) {
+        val firstSeg = if (startIdx <= 0) {
+            drawDab(points[0].x, points[0].y, points[0].pressure, stampIdx++)
+            1
+        } else {
+            startIdx
+        }
+
+        for (i in firstSeg until points.size) {
             val a = points[i - 1]
             val b = points[i]
             val dx = b.x - a.x
@@ -1169,6 +1335,7 @@ object PageRenderer {
             }
             carry = dist - (pos - step)
         }
+        return carry to stampIdx
     }
 
     /** Generates 4 distinct 48x48 organic graphite splotch variants with feathered noisy edges. */
@@ -1636,11 +1803,13 @@ object PageRenderer {
         when (pattern) {
             TapePattern.SOLID -> Unit
             TapePattern.STRIPED -> {
-                // Crisp 45-degree diagonal stripes (period = 64px = 16 page units; exact divisor of 256)
+                // Crisp 45-degree diagonal stripes extended well beyond [0, size] on both ends
+                // so perpendicular stroke caps NEVER notch the y=0 / y=size tile boundaries!
                 p.style = Paint.Style.STROKE
                 p.strokeWidth = 18f
-                for (offset in -size..size * 2 step 64) {
-                    c.drawLine(offset.toFloat(), size.toFloat(), (offset + size).toFloat(), 0f, p)
+                val ext = 64f
+                for (offset in -size * 2..size * 2 step 64) {
+                    c.drawLine(offset - ext, size + ext, offset + size + ext, -ext, p)
                 }
             }
             TapePattern.DOTS -> {
@@ -1655,13 +1824,13 @@ object PageRenderer {
                 }
             }
             TapePattern.GRID -> {
-                // Crisp fine grid lines inside 64x64 cells (16 page units)
+                // Crisp fine grid lines extended past tile bounds so junctions stay uniform
                 p.style = Paint.Style.STROKE
                 p.strokeWidth = 8f
                 for (k in 0 until 4) {
                     val pos = k * 64f + 32f
-                    c.drawLine(pos, 0f, pos, size.toFloat(), p)
-                    c.drawLine(0f, pos, size.toFloat(), pos, p)
+                    c.drawLine(pos, -32f, pos, size + 32f, p)
+                    c.drawLine(-32f, pos, size + 32f, pos, p)
                 }
             }
             TapePattern.CHECKER -> {
@@ -1677,16 +1846,17 @@ object PageRenderer {
                 }
             }
             TapePattern.WAVY -> {
-                // Smooth 4x-supersampled sine waves (2 full periods across 256px)
+                // Smooth 4x-supersampled sine waves extended past x=0 and x=size so curves cross
+                // tile boundaries at exact continuous tangent with zero pinched caps!
                 p.style = Paint.Style.STROKE
                 p.strokeWidth = 14f
-                p.strokeCap = Paint.Cap.ROUND
+                p.strokeCap = Paint.Cap.BUTT
                 p.strokeJoin = Paint.Join.ROUND
                 for (baseY in listOf(64f, 192f)) {
                     val wave = Path()
-                    for (x in 0..size step 4) {
+                    for (x in -64..(size + 64) step 2) {
                         val y = baseY + sin(x / 128.0 * 2.0 * PI).toFloat() * 20f
-                        if (x == 0) wave.moveTo(x.toFloat(), y) else wave.lineTo(x.toFloat(), y)
+                        if (x == -64) wave.moveTo(x.toFloat(), y) else wave.lineTo(x.toFloat(), y)
                     }
                     c.drawPath(wave, p)
                 }

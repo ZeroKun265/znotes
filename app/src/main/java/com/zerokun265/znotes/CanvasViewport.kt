@@ -778,26 +778,26 @@ class CanvasViewport {
         }
         if (p.activeTool == EditorTool.SHAPE) {
             p.shapePreviewObj?.let { obj ->
-                PageRenderer.drawObject(canvas, obj, { k -> p.model.assetBitmap(k) }, strokePaint, bitmapPaint, p.model.doc.smartDarkInversion)
+                PageRenderer.drawObject(canvas, obj, { k -> p.model.assetBitmap(k) }, strokePaint, bitmapPaint, p.smartDarkPaper)
             }
             return
         }
         if (p.current.isEmpty()) return
         when (p.activeTool) {
             EditorTool.FOUNTAIN -> {
-                val c = if (p.model.doc.smartDarkInversion) SmartDarkColors.invertInk(p.penColor) else p.penColor
+                val c = if (p.smartDarkPaper) SmartDarkColors.invertInk(p.penColor) else p.penColor
                 PageRenderer.drawPoints(canvas, p.current, c, p.penWidth, Tool.PEN, strokePaint, p.strokeStyle, p.strokeOpacity)
             }
             EditorTool.BALLPOINT -> {
-                val c = if (p.model.doc.smartDarkInversion) SmartDarkColors.invertInk(p.penColor) else p.penColor
+                val c = if (p.smartDarkPaper) SmartDarkColors.invertInk(p.penColor) else p.penColor
                 PageRenderer.drawPoints(canvas, p.current, c, p.penWidth, Tool.BALLPOINT, strokePaint, p.strokeStyle, p.strokeOpacity)
             }
             EditorTool.PENCIL -> {
-                val c = if (p.model.doc.smartDarkInversion) SmartDarkColors.invertInk(p.penColor) else p.penColor
+                val c = if (p.smartDarkPaper) SmartDarkColors.invertInk(p.penColor) else p.penColor
                 PageRenderer.drawPoints(canvas, p.current, c, p.penWidth, Tool.PENCIL, strokePaint, p.strokeStyle, p.strokeOpacity, feather = p.pencilFeather)
             }
             EditorTool.HIGHLIGHTER -> {
-                val c = if (p.model.doc.smartDarkInversion) SmartDarkColors.invertHighlighter(p.penColor) else p.penColor
+                val c = if (p.smartDarkPaper) SmartDarkColors.invertHighlighter(p.penColor) else p.penColor
                 PageRenderer.drawPoints(
                     canvas, p.current, c, p.penWidth, Tool.HIGHLIGHTER, strokePaint,
                     p.strokeStyle, p.strokeOpacity, roundCap = p.roundCap, highlighterBlendMode = p.highlighterBlendMode
