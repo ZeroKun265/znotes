@@ -16,6 +16,8 @@ import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.zerokun265.znotes.core.ColorPalette
+import com.zerokun265.znotes.core.DefaultPalettes
 import com.zerokun265.znotes.core.PageItemKind
 import com.zerokun265.znotes.core.PageObject
 import kotlin.math.roundToInt
@@ -29,6 +31,7 @@ import kotlin.math.roundToInt
 class InlineTextEditorOverlay(
     private val context: Context,
     private val inkProvider: () -> InkView,
+    private val palettesProvider: () -> List<ColorPalette> = { DefaultPalettes.ALL_BUILT_IN },
     private val onCommit: (pageIdx: Int, obj: PageObject, isNew: Boolean) -> Unit,
     private val onDelete: (pageIdx: Int, objId: String, isNew: Boolean) -> Unit
 ) {
@@ -290,7 +293,12 @@ class InlineTextEditorOverlay(
             layoutParams = LinearLayout.LayoutParams(sz, sz).apply { marginStart = UiUtils.dp(context, 4); marginEnd = UiUtils.dp(context, 8) }
             setOnClickListener {
                 val cur = workingObj ?: return@setOnClickListener
-                ColorPickerDialog.show(context, "Text Color", cur.color) { picked ->
+                ColorPickerDialog.showWithPalettes(
+                    context = context,
+                    title = context.getString(R.string.text_color_title),
+                    initialColor = cur.color,
+                    palettes = palettesProvider()
+                ) { picked ->
                     workingObj = workingObj?.copy(color = picked)
                     applyVisualStyle()
                 }
@@ -298,13 +306,14 @@ class InlineTextEditorOverlay(
         }
         formatBarRow.addView(colorDot)
 
-        // Pastel Sticky Note background colors (visible only when editing a Sticky Note)
+        // Pastel Sticky Note background colors + custom color picker (visible only when editing a Sticky Note)
         listOf(
             Color.parseColor("#FFFFF59D"),
             Color.parseColor("#FFF8BBD0"),
             Color.parseColor("#FFBBDEFB"),
             Color.parseColor("#FFC8E6C9"),
-            Color.parseColor("#FFE1BEE7")
+            Color.parseColor("#FFE1BEE7"),
+            Color.parseColor("#FFFFE0B2")
         ).forEach { bg ->
             stickyBgRow.addView(View(context).apply {
                 val sz = UiUtils.dp(context, 20)
@@ -313,6 +322,32 @@ class InlineTextEditorOverlay(
                 setOnClickListener { workingObj = workingObj?.copy(bgColor = bg); applyVisualStyle() }
             })
         }
+        stickyBgRow.addView(TextView(context).apply {
+            text = "+"
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            val sz = UiUtils.dp(context, 20)
+            layoutParams = LinearLayout.LayoutParams(sz, sz).apply { marginEnd = UiUtils.dp(context, 6) }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.argb(90, 255, 255, 255))
+                setStroke(UiUtils.dp(context, 1), Color.WHITE)
+            }
+            setOnClickListener {
+                val cur = workingObj ?: return@setOnClickListener
+                val initBg = if (cur.bgColor != 0) cur.bgColor else Color.parseColor("#FFFFF59D")
+                ColorPickerDialog.showWithPalettes(
+                    context = context,
+                    title = context.getString(R.string.sticky_bg_color_title),
+                    initialColor = initBg,
+                    palettes = palettesProvider()
+                ) { picked ->
+                    workingObj = workingObj?.copy(bgColor = picked)
+                    applyVisualStyle()
+                }
+            }
+        })
         formatBarRow.addView(stickyBgRow)
         bookmarkBtn = barBtn("Bookmark") {
             workingObj?.let { cur ->

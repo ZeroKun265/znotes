@@ -3,6 +3,7 @@ package com.zerokun265.znotes
 import android.content.Context
 import android.widget.Toast
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.zerokun265.znotes.core.AppSettings
 import com.zerokun265.znotes.core.ColorHex
 import com.zerokun265.znotes.core.Folder
 import com.zerokun265.znotes.core.Library
@@ -159,14 +160,22 @@ object BatchActionHelper {
         context: Context,
         library: Library,
         store: LibraryStore,
+        settings: AppSettings,
+        currentFolderId: String?,
         selectedFolders: List<Folder>,
         selectedNotes: List<Note>,
         onDone: () -> Unit
     ) {
         val excluded = selectedFolders.map { it.id }.toSet()
-        val targets = library.validMoveTargets(excluded)
         val total = selectedFolders.size + selectedNotes.size
-        NotebookDialogs.showMoveDialog(context, "Move $total item(s)", targets) { targetId ->
+        NoteBrowserPickerDialog.showFolderPicker(
+            context = context,
+            library = library,
+            settings = settings,
+            title = context.getString(R.string.move_items_title, total),
+            initialFolderId = currentFolderId,
+            excludedFolderIds = excluded
+        ) { targetId ->
             selectedNotes.forEach { library.moveNote(it.id, targetId) }
             selectedFolders.forEach { runCatching { library.moveFolder(it.id, targetId) } }
             onDone()
@@ -216,6 +225,7 @@ object BatchActionHelper {
         activity: HomeActivity,
         library: Library,
         store: LibraryStore,
+        settings: AppSettings,
         selectedNotes: List<Note>,
         currentFolderId: String?,
         onDone: () -> Unit
@@ -228,7 +238,7 @@ object BatchActionHelper {
             Toast.makeText(activity, activity.getString(R.string.whiteboards_cannot_merge), Toast.LENGTH_SHORT).show()
             return
         }
-        MergeNotesDialog.show(activity, selectedNotes, library.folders, currentFolderId) { ordered, title, targetFolderId ->
+        MergeNotesDialog.show(activity, selectedNotes, library, settings, currentFolderId) { ordered, title, targetFolderId ->
             Thread {
                 val docs = ordered.map { n ->
                     val spec = TemplateSpec(

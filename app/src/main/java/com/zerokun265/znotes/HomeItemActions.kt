@@ -5,6 +5,7 @@ import android.view.View
 import android.widget.PopupMenu
 import androidx.appcompat.app.AlertDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.zerokun265.znotes.core.AppSettings
 import com.zerokun265.znotes.core.CoverStyle
 import com.zerokun265.znotes.core.Folder
 import com.zerokun265.znotes.core.Library
@@ -54,6 +55,7 @@ object HomeItemActions {
         activity: HomeActivity,
         library: Library,
         store: LibraryStore,
+        settings: AppSettings,
         folder: Folder,
         anchor: View,
         retention: TrashRetention,
@@ -91,10 +93,13 @@ object HomeItemActions {
                     onChanged()
                     Thread { store.save(library) }.start()
                 }
-                2 -> NotebookDialogs.showMoveDialog(
-                    activity,
-                    activity.getString(R.string.move_folder),
-                    library.validMoveTargets(setOf(folder.id))
+                2 -> NoteBrowserPickerDialog.showFolderPicker(
+                    context = activity,
+                    library = library,
+                    settings = settings,
+                    title = activity.getString(R.string.move_folder),
+                    initialFolderId = folder.parentId,
+                    excludedFolderIds = setOf(folder.id)
                 ) { target ->
                     runCatching { library.moveFolder(folder.id, target) }
                     onChanged()
@@ -120,6 +125,7 @@ object HomeItemActions {
         activity: HomeActivity,
         library: Library,
         store: LibraryStore,
+        settings: AppSettings,
         note: Note,
         anchor: View,
         retention: TrashRetention,
@@ -169,7 +175,13 @@ object HomeItemActions {
                     onChanged()
                     Thread { store.save(library) }.start()
                 }
-                2 -> NotebookDialogs.showMoveDialog(activity, activity.getString(R.string.move_to_folder), library.validMoveTargets(emptySet())) { target ->
+                2 -> NoteBrowserPickerDialog.showFolderPicker(
+                    context = activity,
+                    library = library,
+                    settings = settings,
+                    title = activity.getString(R.string.move_to_folder),
+                    initialFolderId = note.folderId
+                ) { target ->
                     library.moveNote(note.id, target)
                     onChanged()
                     Thread { store.save(library) }.start()

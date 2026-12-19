@@ -285,6 +285,21 @@ class Library(
             f.deletedAt == null && f.id !in excludedFolderIds && excludedFolderIds.none { ex -> isDescendant(ex, f.id) }
         }.sortedBy { it.name.lowercase() }
 
+    /** Returns [excludedFolderIds] union all of their active or nested descendant folder IDs. */
+    fun excludedMoveFolderIds(excludedFolderIds: Set<String>): Set<String> {
+        if (excludedFolderIds.isEmpty()) return emptySet()
+        val result = linkedSetOf<String>()
+        for (id in excludedFolderIds) {
+            result.add(id)
+        }
+        for (f in folders) {
+            if (f.id in excludedFolderIds || excludedFolderIds.any { ex -> isDescendant(ex, f.id) }) {
+                result.add(f.id)
+            }
+        }
+        return result
+    }
+
     /** Persists custom drag-and-drop sort positions. */
     fun updateCustomOrder(orderedItems: List<Pair<Boolean, String>>) {
         val folderOrder = HashMap<String, Int>()

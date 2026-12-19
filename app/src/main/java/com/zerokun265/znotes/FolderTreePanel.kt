@@ -4,8 +4,12 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
 import android.text.TextUtils
+import android.view.DragEvent
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
@@ -28,9 +32,18 @@ data class TreeNodeRow(
     val itemCount: Int
 )
 
+/** Optional drag-and-drop hooks for dropping or hovering items onto folders in [FolderTreePanel]. */
+interface FolderTreeDragHandler {
+    fun canAcceptDrop(localState: Any?, targetFolderId: String?): Boolean
+    fun onTrackDragLocation(view: View, localState: Any?, x: Float, y: Float)
+    fun onHoverOpenFolder(localState: Any?, targetFolderId: String?)
+    fun onDropIntoFolder(localState: Any?, targetFolderId: String?): Boolean
+}
+
 /**
  * Collapsible left-side folder tree panel for browsing and jumping across
- * nested folders in one tap.
+ * nested folders in one tap. Supports optional hiding of special sections
+ * (for picker dialogs), excluded folder subtrees, and drag-and-drop hover/drop.
  */
 class FolderTreePanel(
     private val context: Context,
@@ -38,9 +51,17 @@ class FolderTreePanel(
     private val onSelectFolder: (String?) -> Unit,
     private val onSelectFavorites: () -> Unit = {},
     private val onSelectUnfiled: () -> Unit = {},
-    private val onSelectTrash: () -> Unit = {}
+    private val onSelectTrash: () -> Unit = {},
+    private val showSpecialSections: Boolean = true,
+    private val showTrash: Boolean = true
 ) {
     private val expandedIds = HashSet<String>()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var hoverRunnable: Runnable? = null
+    private var hoveredFolderKey: String? = null
+    var excludedFolderIds: Set<String> = emptySet()
+    var dragHandler: FolderTreeDragHandler? = null
+
     private val recycler = RecyclerView(context).apply {
         layoutManager = LinearLayoutManager(context)
         setPadding(UiUtils.dp(context, 6), UiUtils.dp(context, 4), UiUtils.dp(context, 6), UiUtils.dp(context, 16))
@@ -69,8 +90,10 @@ class FolderTreePanel(
         val inner = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
-            addView(buildFavoritesHeader())
-            addView(buildUnfiledHeader())
+            if (showSpecialSections) {
+                addView(buildFavoritesHeader())
+                addView(buildUnfiledHeader())
+            }
             addView(TextView(context).apply {
                 text = context.getString(R.string.folders)
                 textSize = 12f
@@ -83,7 +106,9 @@ class FolderTreePanel(
                     LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
                 )
             })
-            addView(buildTrashFooter())
+            if (showTrash) {
+                addView(buildTrashFooter())
+            }
         }
         addView(inner)
         addView(View(context).apply {
@@ -95,6 +120,21 @@ class FolderTreePanel(
 
     init {
         recycler.adapter = treeAdapter
+    }
+
+    fun clearDragHover() {
+        hoverRunnable?.let { mainHandler.removeCallbacks(it) }
+        hoverRunnable = null
+        if (hoveredFolderKey != null) {
+            hoveredFolderKey = null
+            treeAdapter.notifyDataSetChanged()
+        }
+    }
+
+    fun expandFolder(folderId: String) {
+        if (expandedIds.add(folderId)) {
+            rebuildRows()
+        }
     }
 
     fun update(library: Library, currentFolderId: String?, inTrash: Boolean = false, inUnfiled: Boolean = false, inFavorites: Boolean = false) {
@@ -211,7 +251,8 @@ class FolderTreePanel(
 
         fun walk(parentId: String?, depth: Int) {
             for (folder in currentLibrary.subFolders(parentId)) {
-                val children = currentLibrary.subFolders(folder.id)
+                if (folder.id in excludedFolderIds) continue
+                val children = currentLibrary.subFolders(folder.id).filterNot { it.id in excludedFolderIds }
                 val isExpanded = folder.id in expandedIds
                 rows.add(
                     TreeNodeRow(
@@ -281,6 +322,8 @@ class FolderTreePanel(
         override fun onBindViewHolder(holder: Holder, position: Int) {
             val item = rows[position]
             val isSelected = !inTrashMode && !inUnfiledMode && !inFavoritesMode && item.folder?.id == activeFolderId
+            val rowKey = item.folder?.id ?: "__ROOT__"
+            val isHovered = hoveredFolderKey == rowKey
             val indent = UiUtils.dp(context, 6 + item.depth * 14)
             holder.row.setPadding(indent, UiUtils.dp(context, 7), UiUtils.dp(context, 8), UiUtils.dp(context, 7))
 
@@ -288,7 +331,8 @@ class FolderTreePanel(
             holder.row.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = UiUtils.dpF(context, 10f)
-                setColor(if (isSelected) activeBg else Color.TRANSPARENT)
+                setColor(if (isHovered || isSelected) activeBg else Color.TRANSPARENT)
+                if (isHovered) setStroke(UiUtils.dp(context, 2), UiUtils.colorPrimary(context))
             }
 
             if (item.hasChildren) {
@@ -318,11 +362,70 @@ class FolderTreePanel(
             }
 
             holder.label.setTextColor(
-                if (isSelected) UiUtils.themeColor(context, MaterialR.attr.colorOnPrimaryContainer, Color.BLACK)
+                if (isHovered || isSelected) UiUtils.themeColor(context, MaterialR.attr.colorOnPrimaryContainer, Color.BLACK)
                 else UiUtils.themeColor(context, MaterialR.attr.colorOnSurface, Color.BLACK)
             )
-            holder.label.setTypeface(null, if (isSelected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+            holder.label.setTypeface(null, if (isHovered || isSelected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
             holder.row.setOnClickListener { onSelectFolder(folder?.id) }
+
+            val dh = dragHandler
+            if (dh != null) {
+                holder.row.setOnDragListener { v, event ->
+                    val targetId = folder?.id
+                    when (event.action) {
+                        DragEvent.ACTION_DRAG_STARTED -> dh.canAcceptDrop(event.localState, targetId)
+                        DragEvent.ACTION_DRAG_ENTERED -> {
+                            if (!dh.canAcceptDrop(event.localState, targetId)) return@setOnDragListener false
+                            hoveredFolderKey = rowKey
+                            v.background = GradientDrawable().apply {
+                                shape = GradientDrawable.RECTANGLE
+                                cornerRadius = UiUtils.dpF(context, 10f)
+                                setColor(activeBg)
+                                setStroke(UiUtils.dp(context, 2), UiUtils.colorPrimary(context))
+                            }
+                            hoverRunnable?.let { mainHandler.removeCallbacks(it) }
+                            val r = Runnable {
+                                v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                if (targetId != null && item.hasChildren) expandedIds.add(targetId)
+                                dh.onHoverOpenFolder(event.localState, targetId)
+                            }
+                            hoverRunnable = r
+                            mainHandler.postDelayed(r, 700L)
+                            true
+                        }
+                        DragEvent.ACTION_DRAG_LOCATION -> {
+                            dh.onTrackDragLocation(v, event.localState, event.x, event.y)
+                            true
+                        }
+                        DragEvent.ACTION_DRAG_EXITED -> {
+                            if (hoveredFolderKey == rowKey) {
+                                hoveredFolderKey = null
+                                hoverRunnable?.let { mainHandler.removeCallbacks(it) }
+                                hoverRunnable = null
+                            }
+                            v.background = GradientDrawable().apply {
+                                shape = GradientDrawable.RECTANGLE
+                                cornerRadius = UiUtils.dpF(context, 10f)
+                                setColor(if (isSelected) activeBg else Color.TRANSPARENT)
+                            }
+                            true
+                        }
+                        DragEvent.ACTION_DROP -> {
+                            hoverRunnable?.let { mainHandler.removeCallbacks(it) }
+                            hoverRunnable = null
+                            hoveredFolderKey = null
+                            dh.onDropIntoFolder(event.localState, targetId)
+                        }
+                        DragEvent.ACTION_DRAG_ENDED -> {
+                            clearDragHover()
+                            true
+                        }
+                        else -> false
+                    }
+                }
+            } else {
+                holder.row.setOnDragListener(null)
+            }
         }
     }
 }

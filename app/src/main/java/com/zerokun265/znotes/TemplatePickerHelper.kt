@@ -72,6 +72,7 @@ class TemplatePickerHelper(
 
     init {
         if (showSizeAndCover) {
+            coverPreview.setOnClickListener { openCoverPicker() }
             previewRow.addView(coverPreview, LinearLayout.LayoutParams(UiUtils.dp(context, 76), UiUtils.dp(context, 108)).apply {
                 marginEnd = UiUtils.dp(context, 12)
             })
@@ -104,7 +105,19 @@ class TemplatePickerHelper(
             sizeRow.addView(orientBtn)
             view.addView(sizeRow)
 
-            view.addView(coverLabel)
+            val coverHeader = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            coverLabel.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            coverHeader.addView(coverLabel)
+            coverHeader.addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
+                text = context.getString(R.string.choose_cover)
+                textSize = 11.5f
+                setPadding(UiUtils.dp(context, 10), 0, UiUtils.dp(context, 10), 0)
+                setOnClickListener { openCoverPicker() }
+            })
+            view.addView(coverHeader)
             view.addView(buildCoverRow())
         }
 
@@ -155,7 +168,7 @@ class TemplatePickerHelper(
             spec = spec.copy(patternColor = color); refreshState()
         }) {
             if (spec.template != PageTemplate.PLAIN) {
-                ColorPickerDialog.show(context, "Pattern color", spec.patternColor) { spec = spec.copy(patternColor = it); refreshState() }
+                ColorPickerDialog.showWithPalettes(context, "Pattern color", spec.patternColor) { spec = spec.copy(patternColor = it); refreshState() }
             }
         })
 
@@ -163,10 +176,22 @@ class TemplatePickerHelper(
         view.addView(buildSwatchRow(UiUtils.PAPER_COLORS, paperSwatchViews, { color ->
             spec = spec.copy(paperColor = color); refreshState()
         }) {
-            ColorPickerDialog.show(context, "Paper color", spec.paperColor) { spec = spec.copy(paperColor = it); refreshState() }
+            ColorPickerDialog.showWithPalettes(context, "Paper color", spec.paperColor) { spec = spec.copy(paperColor = it); refreshState() }
         })
 
         refreshState()
+    }
+
+    private fun openCoverPicker() {
+        CoverPickerDialog.show(
+            context = context,
+            title = context.getString(R.string.notebook_cover_title),
+            current = cover,
+            includeNone = true
+        ) { chosen ->
+            cover = chosen
+            refreshState()
+        }
     }
 
     private fun pickPageSize() {

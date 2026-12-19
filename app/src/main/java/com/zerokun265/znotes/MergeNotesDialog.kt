@@ -18,20 +18,23 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.R as MaterialR
-import com.zerokun265.znotes.core.Folder
+import com.zerokun265.znotes.core.AppSettings
+import com.zerokun265.znotes.core.Library
 import com.zerokun265.znotes.core.Note
 import java.util.Collections
 
 /**
  * Dialog that lets the user reorder selected notes by dragging, pick a merged
- * notebook name, and choose the destination folder before merging into a single note.
+ * notebook name, and choose the destination folder via the folder-tree picker
+ * before merging into a single note.
  */
 object MergeNotesDialog {
 
     fun show(
         context: Context,
         notes: List<Note>,
-        folders: List<Folder>,
+        library: Library,
+        settings: AppSettings,
         initialFolderId: String?,
         onMerge: (ordered: List<Note>, title: String, targetFolderId: String?) -> Unit
     ) {
@@ -47,12 +50,20 @@ object MergeNotesDialog {
 
         val folderBtn = MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
             fun updateText() {
-                val fname = targetFolderId?.let { id -> folders.firstOrNull { it.id == id }?.name } ?: "All Notes (Root)"
-                text = "Save to: $fname"
+                val path = library.folderPath(targetFolderId).joinToString(" / ") { it.name }
+                val fname = path.ifEmpty { context.getString(R.string.all_notes) }
+                text = context.getString(R.string.save_to_folder_label, fname)
             }
             updateText()
             setOnClickListener {
-                NotebookDialogs.showMoveDialog(context, "Save merged notebook in", folders) { picked ->
+                NoteBrowserPickerDialog.showFolderPicker(
+                    context = context,
+                    library = library,
+                    settings = settings,
+                    title = context.getString(R.string.save_merged_in_title),
+                    initialFolderId = targetFolderId,
+                    confirmLabel = context.getString(R.string.select_folder)
+                ) { picked ->
                     targetFolderId = picked
                     updateText()
                 }
@@ -84,7 +95,7 @@ object MergeNotesDialog {
             layoutManager = LinearLayoutManager(context)
             this.adapter = adapter
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, UiUtils.dp(context, 240)
+                LinearLayout.LayoutParams.MATCH_PARENT, UiUtils.responsiveHeightPx(context, 0.36f, 150, 260)
             )
         }
         touchHelper.attachToRecyclerView(recycler)

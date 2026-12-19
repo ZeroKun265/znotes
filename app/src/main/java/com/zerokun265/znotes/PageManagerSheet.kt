@@ -67,15 +67,18 @@ object PageManagerSheet {
         var tab = BrowserTab.THUMBNAILS
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            val p = UiUtils.dp(context, 16)
-            setPadding(p, p, p, UiUtils.dp(context, 24))
+            val p = UiUtils.dp(context, 14)
+            setPadding(p, UiUtils.dp(context, 12), p, UiUtils.dp(context, 18))
         }
+
+        val handle = UiUtils.sheetDragHandle(context)
+        root.addView(handle)
 
         val header = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = UiUtils.dp(context, 10)
+                bottomMargin = UiUtils.dp(context, 8)
             }
         }
         header.addView(TextView(context).apply {
@@ -103,8 +106,9 @@ object PageManagerSheet {
             isSelectionRequired = true
             chipSpacingHorizontal = UiUtils.dp(context, 6)
         }
+        val listH = UiUtils.responsiveHeightPx(context, 0.64f, 200, 480)
         val recycler = RecyclerView(context).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiUtils.dp(context, 340)).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, listH).apply {
                 topMargin = UiUtils.dp(context, 8)
             }
         }
@@ -112,7 +116,7 @@ object PageManagerSheet {
             textSize = 14f; gravity = Gravity.CENTER; visibility = View.GONE
             setPadding(UiUtils.dp(context, 20), 0, UiUtils.dp(context, 20), 0)
             setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurfaceVariant, Color.GRAY))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiUtils.dp(context, 220))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, listH)
         }
 
         fun refreshList() {
@@ -162,7 +166,9 @@ object PageManagerSheet {
                         emptyMsg.text = if (tab == BrowserTab.NOTES) "No pages with annotations yet." else "No pages."
                     } else {
                         recycler.visibility = View.VISIBLE; emptyMsg.visibility = View.GONE
-                        recycler.layoutManager = GridLayoutManager(context, 3)
+                        val widthDp = context.resources.displayMetrics.widthPixels / context.resources.displayMetrics.density
+                        val cols = (widthDp / 135f).toInt().coerceIn(3, 6)
+                        recycler.layoutManager = GridLayoutManager(context, cols)
                         recycler.adapter = PageThumbAdapter(
                             doc = doc,
                             pages = indexed,
@@ -193,8 +199,10 @@ object PageManagerSheet {
         root.addView(tabs)
         root.addView(recycler)
         root.addView(emptyMsg)
+        UiUtils.attachSheetScrollGuard(dialog, recycler, handle, header, tabs)
         refreshList()
         dialog.setContentView(root)
+        UiUtils.configureBottomSheet(dialog, context)
         dialog.show()
     }
 

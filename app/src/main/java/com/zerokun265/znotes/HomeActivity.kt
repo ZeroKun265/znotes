@@ -1,12 +1,25 @@
 package com.zerokun265.znotes
 
+import android.content.ClipData
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Point
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.text.TextUtils
+import android.view.DragEvent
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
+import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.PopupMenu
+import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
@@ -21,6 +34,7 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.R as MaterialR
 import com.zerokun265.znotes.core.AppSettings
 import com.zerokun265.znotes.core.ColorHex
 import com.zerokun265.znotes.core.Folder
@@ -32,6 +46,7 @@ import com.zerokun265.znotes.core.NotebookDoc
 import com.zerokun265.znotes.core.Page
 import com.zerokun265.znotes.core.SortMode
 import java.util.ArrayDeque
+import kotlin.math.hypot
 
 /**
  * Landing library screen: collapsible folder tree, Grid/List styles, sorting
@@ -58,8 +73,68 @@ class HomeActivity : AppCompatActivity() {
     private var inFavoritesMode: Boolean = false
     private var selectionMode: Boolean = false
     private val selectedKeys = linkedSetOf<String>()
+    private var activeDragMove: Boolean = false
     private var pendingExportNotes: List<Note> = emptyList()
     private var pendingExportAsPdf: Boolean = true
+
+    private data class HomeDragPayload(
+        val folderIds: Set<String>,
+        val noteIds: Set<String>,
+        val excludedTargetFolderIds: Set<String>,
+        val originNavStack: List<String>,
+        val originFolderId: String?,
+        val originInFavorites: Boolean,
+        val originInUnfiled: Boolean,
+        val startedFromSelectionMode: Boolean,
+        val singleTriggerItem: HomeItem?,
+        val singleDisplayName: String?,
+        val totalCount: Int,
+        val startScreenX: Float,
+        val startScreenY: Float,
+        var movedSignificantly: Boolean = false,
+        var navigatedDuringDrag: Boolean = false,
+        var dropHandled: Boolean = false
+    )
+
+    private val folderDragHandler = object : FolderTreeDragHandler {
+        override fun canAcceptDrop(localState: Any?, targetFolderId: String?): Boolean {
+            val payload = localState as? HomeDragPayload ?: return false
+            if (inTrashMode) return false
+            return targetFolderId == null || targetFolderId !in payload.excludedTargetFolderIds
+        }
+
+        override fun onTrackDragLocation(view: View, localState: Any?, x: Float, y: Float) {
+            val payload = localState as? HomeDragPayload ?: return
+            if (payload.movedSignificantly) return
+            val loc = IntArray(2)
+            view.getLocationOnScreen(loc)
+            val dist = hypot((loc[0] + x - payload.startScreenX).toDouble(), (loc[1] + y - payload.startScreenY).toDouble())
+            if (dist > UiUtils.dpF(this@HomeActivity, 24f)) {
+                payload.movedSignificantly = true
+            }
+        }
+
+        override fun onHoverOpenFolder(localState: Any?, targetFolderId: String?) {
+            val payload = localState as? HomeDragPayload ?: return
+            if (!canAcceptDrop(payload, targetFolderId)) return
+            if (!inFavoritesMode && !inUnfiledMode && navStack.lastOrNull() == targetFolderId) return
+            inTrashMode = false
+            inFavoritesMode = false
+            inUnfiledMode = false
+            navStack.clear()
+            if (targetFolderId != null) {
+                library.folderPath(targetFolderId).forEach { navStack.addLast(it.id) }
+            }
+            payload.navigatedDuringDrag = true
+            payload.movedSignificantly = true
+            render()
+        }
+
+        override fun onDropIntoFolder(localState: Any?, targetFolderId: String?): Boolean {
+            val payload = localState as? HomeDragPayload ?: return false
+            return performDragMoveDrop(payload, targetFolderId)
+        }
+    }
 
     private val upArrow by lazy { ContextCompat.getDrawable(this, R.drawable.ic_arrow_back) }
     private val openNoteLauncher = registerForActivityResult(StartActivityForResult()) { reload() }
@@ -138,13 +213,17 @@ class HomeActivity : AppCompatActivity() {
             settings = appSettings,
             onFolderClick = { f -> if (!inTrashMode) openFolder(f) },
             onNoteClick = { n -> if (!inTrashMode) openNote(n) },
-            onFolderMore = { f, a -> HomeItemActions.showFolderMenu(this, library, store, f, a, appSettings.trashRetention) { render() } },
-            onNoteMore = { n, a -> HomeItemActions.showNoteMenu(this, library, store, n, a, appSettings.trashRetention) { render() } },
+            onFolderMore = { f, a -> HomeItemActions.showFolderMenu(this, library, store, appSettings, f, a, appSettings.trashRetention) { render() } },
+            onNoteMore = { n, a -> HomeItemActions.showNoteMenu(this, library, store, appSettings, n, a, appSettings.trashRetention) { render() } },
             onToggleSelect = ::toggleSelection,
-            onStartSelectionWith = { item -> if (!selectionMode) enterSelectionMode(item) else toggleSelection(item) },
-            onStartDrag = { vh -> if (appSettings.sortMode == SortMode.CUSTOM && !selectionMode && !inTrashMode) dragHelper.startDrag(vh) }
+            onCardLongPress = ::onCardLongPress,
+            onStartDrag = { vh -> if (appSettings.sortMode == SortMode.CUSTOM && !selectionMode && !inTrashMode) dragHelper.startDrag(vh) },
+            onStartBatchMoveDrag = { item, view -> startMoveDrag(item, view, fromHandle = true) }
         )
+        adapter.folderDragHandler = folderDragHandler
+        ui.folderTree.dragHandler = folderDragHandler
         setupRecyclerAndDrag()
+        setupMoveDropZones()
         ui.fab.setOnClickListener { showCreateMenu() }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -198,8 +277,9 @@ class HomeActivity : AppCompatActivity() {
         dragHelper = ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(
             ItemTouchHelper.UP or ItemTouchHelper.DOWN or ItemTouchHelper.LEFT or ItemTouchHelper.RIGHT, 0
         ) {
-            override fun isLongPressDragEnabled(): Boolean =
-                appSettings.sortMode == SortMode.CUSTOM && !selectionMode && !inTrashMode
+            // Reordering in Custom sort uses the explicit drag handle (≡) so card long-press
+            // is always free for drag-to-move into folders & batch selection.
+            override fun isLongPressDragEnabled(): Boolean = false
 
             override fun onMove(rv: RecyclerView, src: RecyclerView.ViewHolder, tgt: RecyclerView.ViewHolder): Boolean {
                 val from = src.bindingAdapterPosition
@@ -221,6 +301,273 @@ class HomeActivity : AppCompatActivity() {
             }
         })
         dragHelper.attachToRecyclerView(ui.recycler)
+    }
+
+    private fun onCardLongPress(item: HomeItem, cardView: View) {
+        if (inTrashMode) {
+            if (!selectionMode) enterSelectionMode(item) else toggleSelection(item)
+            return
+        }
+        startMoveDrag(item, cardView, fromHandle = false)
+    }
+
+    private fun startMoveDrag(triggerItem: HomeItem, anchorView: View, fromHandle: Boolean) {
+        if (inTrashMode) return
+        val wasSelectionMode = selectionMode
+        if (selectionMode && triggerItem.key !in selectedKeys) {
+            selectedKeys.add(triggerItem.key)
+            render()
+        }
+
+        val folderIds = linkedSetOf<String>()
+        val noteIds = linkedSetOf<String>()
+        var singleName: String? = null
+        var singleIsFolder = false
+
+        if (selectionMode && selectedKeys.isNotEmpty()) {
+            val (folders, notes) = selectedEntities()
+            folders.forEach { folderIds.add(it.id) }
+            notes.forEach { noteIds.add(it.id) }
+            if (folders.size + notes.size == 1) {
+                singleName = folders.firstOrNull()?.name ?: notes.firstOrNull()?.title
+                singleIsFolder = folders.isNotEmpty()
+            }
+        } else {
+            when (triggerItem) {
+                is HomeItem.FolderItem -> {
+                    folderIds.add(triggerItem.folder.id)
+                    singleName = triggerItem.folder.name
+                    singleIsFolder = true
+                }
+                is HomeItem.NoteItem -> {
+                    noteIds.add(triggerItem.note.id)
+                    singleName = triggerItem.note.title
+                    singleIsFolder = false
+                }
+            }
+        }
+
+        val totalCount = folderIds.size + noteIds.size
+        if (totalCount == 0) return
+
+        val loc = IntArray(2)
+        anchorView.getLocationOnScreen(loc)
+        val payload = HomeDragPayload(
+            folderIds = folderIds,
+            noteIds = noteIds,
+            excludedTargetFolderIds = library.excludedMoveFolderIds(folderIds),
+            originNavStack = navStack.toList(),
+            originFolderId = navStack.lastOrNull(),
+            originInFavorites = inFavoritesMode,
+            originInUnfiled = inUnfiledMode,
+            startedFromSelectionMode = wasSelectionMode || fromHandle,
+            singleTriggerItem = if (!wasSelectionMode && !fromHandle) triggerItem else null,
+            singleDisplayName = singleName,
+            totalCount = totalCount,
+            startScreenX = loc[0] + anchorView.width * 0.5f,
+            startScreenY = loc[1] + anchorView.height * 0.5f,
+            movedSignificantly = fromHandle
+        )
+
+        val shadow = buildMoveDragShadow(totalCount, singleName, singleIsFolder)
+        anchorView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        activeDragMove = true
+        ui.dragBanner.text = if (totalCount == 1 && !singleName.isNullOrBlank()) {
+            getString(R.string.drag_moving_single, singleName)
+        } else {
+            getString(R.string.drag_moving_multi, totalCount)
+        }
+        ui.dragBanner.visibility = View.VISIBLE
+        // Keep breadcrumbs visible during drag even when dragging from batch selection mode
+        ui.controlStrip.visibility = View.VISIBLE
+
+        val clip = ClipData.newPlainText("znotes_move", "$totalCount")
+        val started = anchorView.startDragAndDrop(clip, shadow, payload, 0)
+        if (!started) {
+            activeDragMove = false
+            ui.dragBanner.visibility = View.GONE
+            render()
+        }
+    }
+
+    private fun buildMoveDragShadow(count: Int, singleName: String?, singleIsFolder: Boolean): View.DragShadowBuilder {
+        val pill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(UiUtils.dp(this@HomeActivity, 14), UiUtils.dp(this@HomeActivity, 10), UiUtils.dp(this@HomeActivity, 14), UiUtils.dp(this@HomeActivity, 10))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = UiUtils.dpF(this@HomeActivity, 16f)
+                setColor(UiUtils.themeColor(this@HomeActivity, MaterialR.attr.colorSurfaceContainerHigh, Color.WHITE))
+                setStroke(UiUtils.dp(this@HomeActivity, 2), UiUtils.colorPrimary(this@HomeActivity))
+            }
+            addView(ImageView(this@HomeActivity).apply {
+                val iconRes = when {
+                    count > 1 -> R.drawable.ic_move
+                    singleIsFolder -> R.drawable.ic_folder
+                    else -> R.drawable.ic_notebook
+                }
+                setImageDrawable(ContextCompat.getDrawable(this@HomeActivity, iconRes))
+                imageTintList = ColorStateList.valueOf(UiUtils.colorPrimary(this@HomeActivity))
+                val sz = UiUtils.dp(this@HomeActivity, 20)
+                layoutParams = LinearLayout.LayoutParams(sz, sz).apply { marginEnd = UiUtils.dp(this@HomeActivity, 8) }
+            })
+            addView(TextView(this@HomeActivity).apply {
+                text = if (count == 1 && !singleName.isNullOrBlank()) {
+                    singleName
+                } else {
+                    getString(R.string.folder_item_count_many, count)
+                }
+                textSize = 13.5f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                maxWidth = UiUtils.dp(this@HomeActivity, 180)
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(UiUtils.themeColor(this@HomeActivity, MaterialR.attr.colorOnSurface, Color.BLACK))
+            })
+            if (count > 1) {
+                addView(TextView(this@HomeActivity).apply {
+                    text = count.toString()
+                    textSize = 11.5f
+                    gravity = Gravity.CENTER
+                    setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(Color.WHITE)
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(UiUtils.colorPrimary(this@HomeActivity))
+                    }
+                    val bsz = UiUtils.dp(this@HomeActivity, 22)
+                    layoutParams = LinearLayout.LayoutParams(bsz, bsz).apply { marginStart = UiUtils.dp(this@HomeActivity, 8) }
+                })
+            }
+        }
+        val wSpec = View.MeasureSpec.makeMeasureSpec(UiUtils.dp(this, 260), View.MeasureSpec.AT_MOST)
+        val hSpec = View.MeasureSpec.makeMeasureSpec(UiUtils.dp(this, 64), View.MeasureSpec.AT_MOST)
+        pill.measure(wSpec, hSpec)
+        pill.layout(0, 0, pill.measuredWidth, pill.measuredHeight)
+        return object : View.DragShadowBuilder(pill) {
+            override fun onProvideShadowMetrics(outShadowSize: Point, outShadowTouchPoint: Point) {
+                outShadowSize.set(pill.measuredWidth, pill.measuredHeight)
+                // Offset touch slightly below center so the finger doesn't hide target folders
+                outShadowTouchPoint.set(pill.measuredWidth / 2, (pill.measuredHeight * 0.72f).toInt())
+            }
+        }
+    }
+
+    private fun setupMoveDropZones() {
+        // Content box accepts dropping into the currently open folder once navigated inside it
+        ui.contentBox.setOnDragListener { v, event ->
+            val payload = event.localState as? HomeDragPayload ?: return@setOnDragListener false
+            val curFolderId = if (inFavoritesMode || inUnfiledMode || inTrashMode) null else navStack.lastOrNull()
+            val canDropInCurrent = !inFavoritesMode && !inUnfiledMode && !inTrashMode &&
+                (payload.navigatedDuringDrag || curFolderId != payload.originFolderId) &&
+                folderDragHandler.canAcceptDrop(payload, curFolderId)
+
+            when (event.action) {
+                DragEvent.ACTION_DRAG_STARTED -> true
+                DragEvent.ACTION_DRAG_ENTERED -> {
+                    ui.setContentDropHighlight(canDropInCurrent)
+                    true
+                }
+                DragEvent.ACTION_DRAG_LOCATION -> {
+                    folderDragHandler.onTrackDragLocation(v, payload, event.x, event.y)
+                    ui.setContentDropHighlight(canDropInCurrent)
+                    true
+                }
+                DragEvent.ACTION_DRAG_EXITED -> {
+                    ui.setContentDropHighlight(false)
+                    true
+                }
+                DragEvent.ACTION_DROP -> {
+                    ui.setContentDropHighlight(false)
+                    if (canDropInCurrent) performDragMoveDrop(payload, curFolderId) else false
+                }
+                DragEvent.ACTION_DRAG_ENDED -> {
+                    ui.setContentDropHighlight(false)
+                    true
+                }
+                else -> false
+            }
+        }
+
+        // Top-level lifecycle listener guarantees cleanup even if source item detached during hover-open
+        ui.rootView.setOnDragListener { v, event ->
+            val payload = event.localState as? HomeDragPayload ?: return@setOnDragListener false
+            when (event.action) {
+                DragEvent.ACTION_DRAG_STARTED -> true
+                DragEvent.ACTION_DRAG_LOCATION -> {
+                    folderDragHandler.onTrackDragLocation(v, payload, event.x, event.y)
+                    true
+                }
+                DragEvent.ACTION_DRAG_ENDED -> {
+                    finishMoveDrag(payload)
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun performDragMoveDrop(payload: HomeDragPayload, targetFolderId: String?): Boolean {
+        if (payload.dropHandled) return true
+        if (!folderDragHandler.canAcceptDrop(payload, targetFolderId)) return false
+
+        val notesToMove = payload.noteIds.mapNotNull { library.note(it) }.filter { it.folderId != targetFolderId }
+        val foldersToMove = payload.folderIds.mapNotNull { library.folder(it) }.filter { it.parentId != targetFolderId }
+        if (notesToMove.isEmpty() && foldersToMove.isEmpty()) {
+            // Dropped back into the same parent folder — if user didn't drag far, let drag-end enter selection
+            return payload.navigatedDuringDrag
+        }
+
+        notesToMove.forEach { library.moveNote(it.id, targetFolderId) }
+        foldersToMove.forEach { runCatching { library.moveFolder(it.id, targetFolderId) } }
+        payload.dropHandled = true
+
+        val destName = targetFolderId?.let { library.folder(it)?.name } ?: getString(R.string.all_notes)
+        val movedCount = notesToMove.size + foldersToMove.size
+        val toastMsg = if (movedCount == 1 && !payload.singleDisplayName.isNullOrBlank()) {
+            getString(R.string.moved_single_to_toast, payload.singleDisplayName, destName)
+        } else {
+            getString(R.string.moved_items_to_toast, movedCount, destName)
+        }
+        Toast.makeText(this, toastMsg, Toast.LENGTH_SHORT).show()
+        Thread { store.save(library) }.start()
+        return true
+    }
+
+    private fun finishMoveDrag(payload: HomeDragPayload) {
+        activeDragMove = false
+        ui.dragBanner.visibility = View.GONE
+        ui.setContentDropHighlight(false)
+        adapter.clearDragHover()
+        ui.folderTree.clearDragHover()
+        ui.clearBreadcrumbHover()
+
+        if (payload.dropHandled) {
+            if (selectionMode) {
+                exitSelectionMode()
+            } else {
+                render()
+            }
+            return
+        }
+
+        // Drag cancelled without dropping: restore starting folder if user hover-drilled away
+        if (payload.navigatedDuringDrag) {
+            navStack.clear()
+            payload.originNavStack.forEach { navStack.addLast(it) }
+            inFavoritesMode = payload.originInFavorites
+            inUnfiledMode = payload.originInUnfiled
+            render()
+            return
+        }
+
+        // Long-press and release in place without dragging enters batch selection cleanly
+        if (!payload.movedSignificantly && !payload.startedFromSelectionMode && payload.singleTriggerItem != null) {
+            enterSelectionMode(payload.singleTriggerItem)
+        } else {
+            render()
+        }
     }
 
     private fun applyLayoutManager() {
@@ -262,6 +609,7 @@ class HomeActivity : AppCompatActivity() {
         adapter.selectionMode = selectionMode
         adapter.selectedKeys = selectedKeys
         adapter.showDragHandles = appSettings.sortMode == SortMode.CUSTOM && !inTrashMode
+        adapter.allowDragMove = !inTrashMode
         adapter.tagsById = library.tags.associateBy { it.id }
         adapter.submit(all)
         ui.emptyView.text = when {
@@ -279,7 +627,7 @@ class HomeActivity : AppCompatActivity() {
             ui.toolbar.navigationIcon = upArrow
             supportActionBar?.setDisplayHomeAsUpEnabled(true)
             ui.fab.visibility = View.GONE
-            ui.controlStrip.visibility = View.GONE
+            ui.controlStrip.visibility = if (activeDragMove) View.VISIBLE else View.GONE
             ui.batchBar.visibility = View.VISIBLE
             val (folders, notes) = selectedEntities()
             ui.restoreBtn.visibility = if (inTrashMode) View.VISIBLE else View.GONE
@@ -306,7 +654,14 @@ class HomeActivity : AppCompatActivity() {
         }
 
         val path = library.folderPath(current)
-        ui.renderBreadcrumbs(inTrashMode, inUnfiledMode, inFavoritesMode, path, { inFavoritesMode = false; inUnfiledMode = false; navStack.clear(); render() }) { idx ->
+        ui.renderBreadcrumbs(
+            inTrash = inTrashMode,
+            inUnfiled = inUnfiledMode,
+            inFavorites = inFavoritesMode,
+            path = path,
+            onJumpRoot = { inFavoritesMode = false; inUnfiledMode = false; navStack.clear(); render() },
+            dragHandler = if (!inTrashMode) folderDragHandler else null
+        ) { idx ->
             inFavoritesMode = false; inUnfiledMode = false; navStack.clear(); path.take(idx + 1).forEach { navStack.addLast(it.id) }; render()
         }
     }
@@ -442,7 +797,7 @@ class HomeActivity : AppCompatActivity() {
 
     private fun batchMove() {
         val (folders, notes) = selectedEntities()
-        BatchActionHelper.moveSelected(this, library, store, folders, notes) { exitSelectionMode() }
+        BatchActionHelper.moveSelected(this, library, store, appSettings, navStack.lastOrNull(), folders, notes) { exitSelectionMode() }
     }
 
     private fun batchTag() {
@@ -485,7 +840,7 @@ class HomeActivity : AppCompatActivity() {
     private fun batchMerge() {
         val (folders, notes) = selectedEntities()
         if (folders.isNotEmpty() || notes.any { it.kind == NoteKind.WHITEBOARD }) return
-        BatchActionHelper.mergeSelected(this, library, store, notes, navStack.lastOrNull()) { exitSelectionMode() }
+        BatchActionHelper.mergeSelected(this, library, store, appSettings, notes, navStack.lastOrNull()) { exitSelectionMode() }
     }
 
     private fun openFolder(folder: Folder) { navStack.addLast(folder.id); render() }

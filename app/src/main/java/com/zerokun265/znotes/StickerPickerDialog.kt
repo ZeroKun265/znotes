@@ -101,9 +101,14 @@ object StickerPickerDialog {
         }
         root.addView(emptyLabel)
 
+        val widthDp = context.resources.displayMetrics.widthPixels / context.resources.displayMetrics.density
+        val cols = (widthDp / 95f).toInt().coerceIn(4, 6)
         val recycler = RecyclerView(context).apply {
-            layoutManager = GridLayoutManager(context, 4)
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiUtils.dp(context, 280))
+            layoutManager = GridLayoutManager(context, cols)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                UiUtils.responsiveHeightPx(context, 0.48f, 180, 340)
+            )
             setPadding(0, UiUtils.dp(context, 4), 0, UiUtils.dp(context, 4))
         }
         root.addView(recycler)

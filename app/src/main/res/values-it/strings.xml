@@ -558,4 +558,31 @@
     <string name="video_minimize">Riduci / Espandi</string>
     <string name="video_close">Chiudi pannello</string>
     <string name="video_longpress_remove_hint">Tieni premuto un preferito per rimuoverlo</string>
+    <string name="video_site_controls">Controlli sito</string>
+    <string name="video_site_controls_for">Controlli sito — %1$s</string>
+    <string name="video_site_detected_host">Sito rilevato: %1$s</string>
+    <string name="video_site_none_detected">Nessun controllo personalizzato disponibile per questa pagina.</string>
+    <string name="video_site_supported_hint">Siti supportati: %1$s</string>
+    <string name="video_playback_speed">Velocità di riproduzione</string>
+    <string name="video_speed_applied">Velocità impostata a %1$s</string>
+    <string name="video_no_video_found">Nessun video rilevato — avvia la riproduzione e tocca Riapplica.</string>
+    <string name="video_apply_speed">Riapplica</string>
+
+    <!-- Drag-and-Drop & Folder Picker -->
+    <string name="move_here">Sposta qui</string>
+    <string name="select_folder">Seleziona cartella</string>
+    <string name="search_folders_hint">Cerca cartelle…</string>
+    <string name="no_subfolders_here">Nessuna sottocartella qui</string>
+    <string name="folder_item_count_one">1 elemento</string>
+    <string name="folder_item_count_many">%1$d elementi</string>
+    <string name="drag_moving_single">Spostamento di “%1$s” — rilascia su una cartella o attendi per aprirla</string>
+    <string name="drag_moving_multi">Spostamento di %1$d elementi — rilascia su una cartella o attendi per aprirla</string>
+    <string name="moved_items_to_toast">Spostati %1$d elementi in %2$s</string>
+    <string name="moved_single_to_toast">Spostato “%1$s” in %2$s</string>
+    <string name="move_items_title">Sposta %1$d elementi</string>
+    <string name="save_merged_in_title">Salva quaderno unito in</string>
+    <string name="save_to_folder_label">Salva in: %1$s</string>
+    <string name="choose_cover">Scegli copertina…</string>
+    <string name="sticky_bg_color_title">Colore nota adesiva</string>
+    <string name="text_color_title">Colore testo</string>
 </resources>

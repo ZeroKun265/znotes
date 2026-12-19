@@ -459,6 +459,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         inlineTextOverlay = InlineTextEditorOverlay(
             context = this,
             inkProvider = { activeInk() },
+            palettesProvider = { appSettings.allGlobalPalettes() },
             onCommit = { pIdx, obj, isNew ->
                 val cur = activeInk()
                 if (isNew) {

@@ -112,14 +112,15 @@ object LayerSheet {
 
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            val p = UiUtils.dp(context, 16)
-            setPadding(p, p, p, UiUtils.dp(context, 24))
+            val p = UiUtils.dp(context, 14)
+            setPadding(p, UiUtils.dp(context, 12), p, UiUtils.dp(context, 18))
         }
+        val handle = UiUtils.sheetDragHandle(context)
         val header = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = UiUtils.dp(context, 12)
+                bottomMargin = UiUtils.dp(context, 10)
             }
         }
         header.addView(TextView(context).apply {
@@ -138,12 +139,19 @@ object LayerSheet {
                 rebuild()
             }
         })
-        root.addView(header)
-        root.addView(ScrollView(context).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiUtils.dp(context, 280))
+        val scroller = ScrollView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                UiUtils.responsiveHeightPx(context, 0.56f, 180, 420)
+            )
             addView(listCol)
-        })
+        }
+        UiUtils.attachSheetScrollGuard(dialog, scroller, handle, header)
+        root.addView(handle)
+        root.addView(header)
+        root.addView(scroller)
         dialog.setContentView(root)
+        UiUtils.configureBottomSheet(dialog, context)
         dialog.show()
     }
 

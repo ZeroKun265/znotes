@@ -1,5 +1,9 @@
 package com.zerokun265.znotes
 
+import android.os.Handler
+import android.os.Looper
+import android.view.DragEvent
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
@@ -23,7 +27,8 @@ sealed interface HomeItem {
 
 /**
  * RecyclerView adapter for folders and notes supporting Grid/List display styles,
- * batch selection, and custom drag-and-drop reordering.
+ * batch selection, custom drag-and-drop reordering, and drag-to-move into folders
+ * with hover-to-open support.
  */
 class HomeAdapter(
     private val store: LibraryStore,
@@ -33,20 +38,34 @@ class HomeAdapter(
     private val onFolderMore: (Folder, View) -> Unit,
     private val onNoteMore: (Note, View) -> Unit,
     private val onToggleSelect: (HomeItem) -> Unit,
-    private val onStartSelectionWith: (HomeItem) -> Unit,
-    private val onStartDrag: (RecyclerView.ViewHolder) -> Unit
+    private val onCardLongPress: (HomeItem, View) -> Unit,
+    private val onStartDrag: (RecyclerView.ViewHolder) -> Unit,
+    private val onStartBatchMoveDrag: (HomeItem, View) -> Unit
 ) : RecyclerView.Adapter<HomeAdapter.Holder>() {
 
     private val items = mutableListOf<HomeItem>()
+    private val hoverHandler = Handler(Looper.getMainLooper())
+    private var hoverRunnable: Runnable? = null
+    private var hoveredFolderId: String? = null
+
     var viewStyle: LibraryViewStyle = LibraryViewStyle.GRID
     var selectionMode: Boolean = false
     var selectedKeys: Set<String> = emptySet()
     var showDragHandles: Boolean = false
+    var allowDragMove: Boolean = true
     var tagsById: Map<String, Tag> = emptyMap()
+    var folderDragHandler: FolderTreeDragHandler? = null
 
     class Holder(val card: HomeItemView) : RecyclerView.ViewHolder(card)
 
+    fun clearDragHover() {
+        hoverRunnable?.let { hoverHandler.removeCallbacks(it) }
+        hoverRunnable = null
+        hoveredFolderId = null
+    }
+
     fun submit(newItems: List<HomeItem>) {
+        clearDragHover()
         items.clear()
         items.addAll(newItems)
         notifyDataSetChanged()
@@ -76,25 +95,81 @@ class HomeAdapter(
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val item = items[position]
         holder.card.applyLayoutStyle(viewStyle)
-        holder.card.applyState(selectionMode, item.key in selectedKeys, showDragHandles)
+        holder.card.applyState(selectionMode, item.key in selectedKeys, showDragHandles, showBatchDrag = allowDragMove)
         when (item) {
             is HomeItem.FolderItem -> {
                 holder.card.bindFolder(item.folder, item.itemCount)
                 holder.card.onCardClick = {
                     if (selectionMode) onToggleSelect(item) else onFolderClick(item.folder)
                 }
-                holder.card.onCardLongClick = { onStartSelectionWith(item) }
+                holder.card.onCardLongClick = { v -> onCardLongPress(item, v) }
                 holder.card.onMoreClick = { anchor -> onFolderMore(item.folder, anchor) }
+                attachFolderDropListener(holder.card, item.folder)
             }
             is HomeItem.NoteItem -> {
                 holder.card.bindNote(item.note, store, tagsById)
                 holder.card.onCardClick = {
                     if (selectionMode) onToggleSelect(item) else onNoteClick(item.note)
                 }
-                holder.card.onCardLongClick = { onStartSelectionWith(item) }
+                holder.card.onCardLongClick = { v -> onCardLongPress(item, v) }
                 holder.card.onMoreClick = { anchor -> onNoteMore(item.note, anchor) }
+                holder.card.setOnDragListener(null)
             }
         }
         holder.card.onStartDrag = { onStartDrag(holder) }
+        holder.card.onStartBatchMoveDrag = { v -> onStartBatchMoveDrag(item, v) }
+    }
+
+    private fun attachFolderDropListener(card: HomeItemView, folder: Folder) {
+        val dh = folderDragHandler
+        if (dh == null || !allowDragMove) {
+            card.setOnDragListener(null)
+            return
+        }
+        card.setOnDragListener { v, event ->
+            when (event.action) {
+                DragEvent.ACTION_DRAG_STARTED -> dh.canAcceptDrop(event.localState, folder.id)
+                DragEvent.ACTION_DRAG_ENTERED -> {
+                    if (!dh.canAcceptDrop(event.localState, folder.id)) return@setOnDragListener false
+                    hoveredFolderId = folder.id
+                    card.setDropTargetHighlight(true)
+                    hoverRunnable?.let { hoverHandler.removeCallbacks(it) }
+                    val r = Runnable {
+                        v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        card.setDropTargetHighlight(false)
+                        dh.onHoverOpenFolder(event.localState, folder.id)
+                    }
+                    hoverRunnable = r
+                    hoverHandler.postDelayed(r, 700L)
+                    true
+                }
+                DragEvent.ACTION_DRAG_LOCATION -> {
+                    dh.onTrackDragLocation(v, event.localState, event.x, event.y)
+                    true
+                }
+                DragEvent.ACTION_DRAG_EXITED -> {
+                    if (hoveredFolderId == folder.id) {
+                        hoveredFolderId = null
+                        hoverRunnable?.let { hoverHandler.removeCallbacks(it) }
+                        hoverRunnable = null
+                    }
+                    card.setDropTargetHighlight(false)
+                    true
+                }
+                DragEvent.ACTION_DROP -> {
+                    hoverRunnable?.let { hoverHandler.removeCallbacks(it) }
+                    hoverRunnable = null
+                    hoveredFolderId = null
+                    card.setDropTargetHighlight(false)
+                    dh.onDropIntoFolder(event.localState, folder.id)
+                }
+                DragEvent.ACTION_DRAG_ENDED -> {
+                    clearDragHover()
+                    card.setDropTargetHighlight(false)
+                    true
+                }
+                else -> false
+            }
+        }
     }
 }

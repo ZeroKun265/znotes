@@ -111,7 +111,7 @@ object BrushConfigPopover {
         col.addView(headerRow)
 
         col.addView(sectionLabel(context, context.getString(R.string.brush_icon_color_label)))
-        col.addView(iconColorSwatchRow(context, preset.iconColor) { chosen ->
+        col.addView(iconColorSwatchRow(context, preset.iconColor, globalPalettes) { chosen ->
             emit(preset.copy(iconColor = chosen))
         })
 
@@ -430,7 +430,23 @@ object BrushConfigPopover {
             else -> Unit
         }
 
-        sheet.setContentView(ScrollView(context).apply { addView(col) })
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, UiUtils.dp(context, 12), 0, 0)
+        }
+        val handle = UiUtils.sheetDragHandle(context)
+        val scroller = ScrollView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            addView(col)
+        }
+        UiUtils.attachSheetScrollGuard(sheet, scroller, handle)
+        root.addView(handle)
+        root.addView(scroller)
+        sheet.setContentView(root)
+        UiUtils.configureBottomSheet(sheet, context)
         sheet.show()
     }
 
@@ -477,7 +493,12 @@ object BrushConfigPopover {
         return HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(row) }
     }
 
-    private fun iconColorSwatchRow(context: Context, selected: Int, onPick: (Int) -> Unit): HorizontalScrollView {
+    private fun iconColorSwatchRow(
+        context: Context,
+        selected: Int,
+        globalPalettes: List<ColorPalette>,
+        onPick: (Int) -> Unit
+    ): HorizontalScrollView {
         var cur = selected
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -518,7 +539,12 @@ object BrushConfigPopover {
             }
             layoutParams = LinearLayout.LayoutParams(sz, sz)
             setOnClickListener {
-                ColorPickerDialog.show(context, context.getString(R.string.brush_tool_icon_color_title), if (cur == 0) primary else cur) { picked ->
+                ColorPickerDialog.showWithPalettes(
+                    context = context,
+                    title = context.getString(R.string.brush_tool_icon_color_title),
+                    initialColor = if (cur == 0) primary else cur,
+                    palettes = globalPalettes
+                ) { picked ->
                     cur = picked; refresh(); onPick(picked)
                 }
             }
@@ -628,7 +654,23 @@ object BrushConfigPopover {
                 onObjChanged(cur)
             }
         )
-        sheet.setContentView(ScrollView(context).apply { addView(col) })
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, UiUtils.dp(context, 12), 0, 0)
+        }
+        val handle = UiUtils.sheetDragHandle(context)
+        val scroller = ScrollView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            addView(col)
+        }
+        UiUtils.attachSheetScrollGuard(sheet, scroller, handle)
+        root.addView(handle)
+        root.addView(scroller)
+        sheet.setContentView(root)
+        UiUtils.configureBottomSheet(sheet, context)
         sheet.show()
     }
 

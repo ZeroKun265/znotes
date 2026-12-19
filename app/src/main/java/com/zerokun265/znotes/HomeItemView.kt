@@ -37,9 +37,13 @@ import com.zerokun265.znotes.core.TemplateSpec
 class HomeItemView(context: Context, private val settings: AppSettings = AppSettings()) : MaterialCardView(context) {
 
     var onCardClick: (() -> Unit)? = null
-    var onCardLongClick: (() -> Unit)? = null
+    var onCardLongClick: ((View) -> Unit)? = null
     var onMoreClick: ((View) -> Unit)? = null
     var onStartDrag: (() -> Unit)? = null
+    var onStartBatchMoveDrag: ((View) -> Unit)? = null
+
+    private var lastIsSelected: Boolean = false
+    private var lastInSelectionMode: Boolean = false
 
     private val rootContainer = LinearLayout(context)
     private val previewBox = FrameLayout(context)
@@ -118,7 +122,17 @@ class HomeItemView(context: Context, private val settings: AppSettings = AppSett
             visibility = View.GONE
             setPadding(UiUtils.dp(context, 4), UiUtils.dp(context, 4), UiUtils.dp(context, 4), UiUtils.dp(context, 4))
             @SuppressLint("ClickableViewAccessibility")
-            setOnTouchListener { _, e -> if (e.actionMasked == MotionEvent.ACTION_DOWN) onStartDrag?.invoke(); false }
+            setOnTouchListener { _, e ->
+                if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+                    if (lastInSelectionMode) {
+                        onStartBatchMoveDrag?.invoke(this@HomeItemView)
+                        return@setOnTouchListener true
+                    } else {
+                        onStartDrag?.invoke()
+                    }
+                }
+                false
+            }
         }
         moreBtn.apply {
             setImageDrawable(ContextCompat.getDrawable(context, R.drawable.ic_more_vert))
@@ -141,7 +155,7 @@ class HomeItemView(context: Context, private val settings: AppSettings = AppSett
 
         applyLayoutStyle(LibraryViewStyle.GRID)
         setOnClickListener { onCardClick?.invoke() }
-        setOnLongClickListener { onCardLongClick?.invoke(); true }
+        setOnLongClickListener { onCardLongClick?.invoke(this); true }
     }
 
     fun applyLayoutStyle(style: LibraryViewStyle) {
@@ -170,25 +184,53 @@ class HomeItemView(context: Context, private val settings: AppSettings = AppSett
         }
     }
 
-    fun applyState(selectionMode: Boolean, isSelected: Boolean, showDrag: Boolean) {
-        dragHandle.visibility = if (showDrag && !selectionMode) View.VISIBLE else View.GONE
+    fun applyState(selectionMode: Boolean, isSelected: Boolean, showDrag: Boolean, showBatchDrag: Boolean = false) {
+        lastInSelectionMode = selectionMode
+        lastIsSelected = isSelected
+        val showHandle = if (selectionMode) (isSelected && showBatchDrag) else showDrag
+        dragHandle.visibility = if (showHandle) View.VISIBLE else View.GONE
+        dragHandle.imageTintList = ColorStateList.valueOf(
+            if (selectionMode && isSelected) UiUtils.colorPrimary(context)
+            else UiUtils.themeColor(this, MaterialR.attr.colorOnSurfaceVariant, Color.GRAY)
+        )
         moreBtn.visibility = if (selectionMode) View.GONE else View.VISIBLE
 
-        val primary = UiUtils.colorPrimary(context)
-        strokeWidth = UiUtils.dp(context, if (isSelected) 2 else 1)
-        setStrokeColor(if (isSelected) primary else UiUtils.themeColor(this, MaterialR.attr.colorOutlineVariant, Color.LTGRAY))
-        setCardBackgroundColor(
-            if (isSelected) UiUtils.themeColor(this, MaterialR.attr.colorPrimaryContainer, Color.LTGRAY)
-            else ThemeHelper.cardColor(context, settings)
-        )
+        applyCardHighlight(isHighlighted = isSelected, thickBorder = false)
+        scaleX = 1f
+        scaleY = 1f
 
         checkBadge.visibility = if (selectionMode) View.VISIBLE else View.GONE
         checkBadge.text = if (isSelected) "✓" else ""
         checkBadge.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(if (isSelected) primary else Color.argb(110, 0, 0, 0))
+            setColor(if (isSelected) UiUtils.colorPrimary(context) else Color.argb(110, 0, 0, 0))
             setStroke(UiUtils.dp(context, 1), Color.WHITE)
         }
+    }
+
+    /** Highlights a folder card while dragged items hover over it. */
+    fun setDropTargetHighlight(active: Boolean) {
+        if (active) {
+            applyCardHighlight(isHighlighted = true, thickBorder = true)
+            animate().scaleX(1.04f).scaleY(1.04f).setDuration(110L).start()
+        } else {
+            applyCardHighlight(isHighlighted = lastIsSelected, thickBorder = false)
+            animate().scaleX(1f).scaleY(1f).setDuration(110L).start()
+        }
+    }
+
+    private fun applyCardHighlight(isHighlighted: Boolean, thickBorder: Boolean) {
+        val primary = UiUtils.colorPrimary(context)
+        strokeWidth = UiUtils.dp(context, when {
+            thickBorder -> 3
+            isHighlighted -> 2
+            else -> 1
+        })
+        setStrokeColor(if (isHighlighted) primary else UiUtils.themeColor(this, MaterialR.attr.colorOutlineVariant, Color.LTGRAY))
+        setCardBackgroundColor(
+            if (isHighlighted) UiUtils.themeColor(this, MaterialR.attr.colorPrimaryContainer, Color.LTGRAY)
+            else ThemeHelper.cardColor(context, settings)
+        )
     }
 
     fun bindFolder(folder: Folder, itemCount: Int) {

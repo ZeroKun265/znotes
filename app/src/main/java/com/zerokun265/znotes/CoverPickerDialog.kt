@@ -36,12 +36,17 @@ object CoverPickerDialog {
         val items = if (includeNone) CoverStyle.entries else CoverStyle.entries.filter { it != CoverStyle.NONE }
         lateinit var dialog: androidx.appcompat.app.AlertDialog
 
+        val widthDp = context.resources.displayMetrics.widthPixels / context.resources.displayMetrics.density
+        val cols = (widthDp / 120f).toInt().coerceIn(3, 5)
         val recycler = RecyclerView(context).apply {
-            layoutManager = GridLayoutManager(context, 3)
+            layoutManager = GridLayoutManager(context, cols)
             val p = UiUtils.dp(context, 12)
             setPadding(p, UiUtils.dp(context, 8), p, UiUtils.dp(context, 4))
             clipToPadding = false
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiUtils.dp(context, 360))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                UiUtils.responsiveHeightPx(context, 0.56f, 200, 380)
+            )
             adapter = CoverGridAdapter(items, current) { chosen ->
                 dialog.dismiss()
                 onSelected(chosen)

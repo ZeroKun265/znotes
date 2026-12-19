@@ -165,7 +165,10 @@ object PaletteDialog {
                 setPadding(0, 0, 0, UiUtils.dp(context, 8))
             })
             addView(ScrollView(context).apply {
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiUtils.dp(context, 300))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    UiUtils.responsiveHeightPx(context, 0.48f, 180, 340)
+                )
                 addView(listCol)
             })
             addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {

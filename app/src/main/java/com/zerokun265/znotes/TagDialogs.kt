@@ -100,7 +100,10 @@ object TagDialogs {
             val p = UiUtils.dp(context, 20)
             setPadding(p, UiUtils.dp(context, 10), p, UiUtils.dp(context, 4))
             addView(ScrollView(context).apply {
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiUtils.dp(context, 220))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    UiUtils.responsiveHeightPx(context, 0.36f, 150, 260)
+                )
                 addView(listCol)
             })
             addView(newTagBtn.apply {

@@ -60,7 +60,10 @@ object ToolbarCustomizeDialog {
         val recycler = RecyclerView(context).apply {
             layoutManager = LinearLayoutManager(context)
             this.adapter = adapter
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiUtils.dp(context, 340))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                UiUtils.responsiveHeightPx(context, 0.54f, 180, 380)
+            )
         }
         touchHelper.attachToRecyclerView(recycler)
 

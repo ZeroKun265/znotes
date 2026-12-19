@@ -30,9 +30,16 @@ import android.widget.Toast
 import androidx.appcompat.widget.TooltipCompat
 import androidx.core.content.ContextCompat
 import com.google.android.material.R as MaterialR
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.chip.Chip
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.slider.Slider
 import com.zerokun265.znotes.core.AppSettings
+import com.zerokun265.znotes.core.VideoSiteControls
+import com.zerokun265.znotes.core.VideoSiteId
+import com.zerokun265.znotes.core.VideoSiteProfile
+import kotlin.math.abs
 
 /**
  * Floating, movable, resizable study-video / course browser panel allowing users
@@ -66,6 +73,7 @@ object VideoStudyDialog {
 
         val favorites = appSettings.videoFavorites.toMutableList()
         var currentUrl = "https://m.youtube.com"
+        var lastPlaybackSpeed = 1.0f
         var minimized = false
         var expandedHeightPx = 0
 
@@ -124,6 +132,7 @@ object VideoStudyDialog {
             }
 
         lateinit var backBtn: ImageButton
+        lateinit var siteControlsBtn: ImageButton
         lateinit var starBtn: ImageButton
         lateinit var minBtn: TextView
         lateinit var bodyCol: LinearLayout
@@ -156,6 +165,29 @@ object VideoStudyDialog {
             backBtn.alpha = if (canBack) 1f else 0.35f
         }
 
+        fun updateSiteControlsState() {
+            val activeUrl = web.url?.takeIf { it.isNotBlank() } ?: currentUrl
+            val detected = VideoSiteControls.detectSite(activeUrl)
+            if (detected != null) {
+                siteControlsBtn.imageTintList = ColorStateList.valueOf(primary)
+                siteControlsBtn.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(UiUtils.themeColor(context, MaterialR.attr.colorPrimaryContainer, Color.LTGRAY))
+                }
+                val label = context.getString(R.string.video_site_controls_for, detected.displayName)
+                siteControlsBtn.contentDescription = label
+                TooltipCompat.setTooltipText(siteControlsBtn, label)
+            } else {
+                siteControlsBtn.imageTintList = ColorStateList.valueOf(muted)
+                val out = android.util.TypedValue()
+                context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, out, true)
+                siteControlsBtn.setBackgroundResource(out.resourceId)
+                val label = context.getString(R.string.video_site_controls)
+                siteControlsBtn.contentDescription = label
+                TooltipCompat.setTooltipText(siteControlsBtn, label)
+            }
+        }
+
         fun loadAddress(url: String) {
             val clean = normalizeUrl(url)
             if (clean.isEmpty()) return
@@ -163,6 +195,212 @@ object VideoStudyDialog {
             urlInput.setText(clean)
             web.loadUrl(clean)
             updateStarState()
+            updateSiteControlsState()
+        }
+
+        fun showSiteControlsSheet() {
+            val activeUrl = web.url?.takeIf { it.isNotBlank() } ?: currentUrl
+            val host = VideoSiteControls.extractHost(activeUrl)
+            val site: VideoSiteProfile? = VideoSiteControls.detectSite(activeUrl)
+
+            val sheet = BottomSheetDialog(context)
+            val root = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                val p = UiUtils.dp(context, 16)
+                setPadding(p, UiUtils.dp(context, 12), p, UiUtils.dp(context, 20))
+            }
+            val handle = UiUtils.sheetDragHandle(context)
+            root.addView(handle)
+
+            val titleBar = TextView(context).apply {
+                text = if (site != null) {
+                    context.getString(R.string.video_site_controls_for, site.displayName)
+                } else {
+                    context.getString(R.string.video_site_controls)
+                }
+                textSize = 18f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(onSurface)
+                setPadding(0, 0, 0, UiUtils.dp(context, 4))
+            }
+            root.addView(titleBar)
+
+            if (!host.isNullOrBlank()) {
+                root.addView(TextView(context).apply {
+                    text = context.getString(R.string.video_site_detected_host, host)
+                    textSize = 12.5f
+                    setTextColor(muted)
+                    setPadding(0, 0, 0, UiUtils.dp(context, 12))
+                })
+            }
+
+            val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+
+            if (site == null) {
+                body.addView(TextView(context).apply {
+                    text = context.getString(R.string.video_site_none_detected)
+                    textSize = 14f
+                    setTextColor(onSurface)
+                    setPadding(0, UiUtils.dp(context, 4), 0, UiUtils.dp(context, 8))
+                })
+                val supported = VideoSiteControls.SUPPORTED_SITES.joinToString(", ") { "${it.displayName} (${it.hostPattern})" }
+                body.addView(TextView(context).apply {
+                    text = context.getString(R.string.video_site_supported_hint, supported)
+                    textSize = 12.5f
+                    setTextColor(muted)
+                })
+            } else {
+                when (site.id) {
+                    VideoSiteId.WEBEX -> {
+                        var currentSpeed = VideoSiteControls.clampSpeed(lastPlaybackSpeed)
+                        val speedValueView = TextView(context).apply {
+                            text = VideoSiteControls.formatSpeed(currentSpeed)
+                            textSize = 16f
+                            setTypeface(typeface, Typeface.BOLD)
+                            setTextColor(primary)
+                        }
+                        val statusView = TextView(context).apply {
+                            textSize = 12f
+                            setTextColor(muted)
+                            setPadding(0, UiUtils.dp(context, 8), 0, 0)
+                        }
+                        val presetChips = mutableListOf<Pair<Float, Chip>>()
+                        var suppressSlider = false
+                        val slider = Slider(context).apply {
+                            valueFrom = VideoSiteControls.MIN_SPEED
+                            valueTo = VideoSiteControls.MAX_SPEED
+                            stepSize = 0.05f
+                            value = currentSpeed
+                        }
+
+                        fun syncUi(rate: Float) {
+                            currentSpeed = VideoSiteControls.clampSpeed(rate)
+                            speedValueView.text = VideoSiteControls.formatSpeed(currentSpeed)
+                            suppressSlider = true
+                            val snapped = ((currentSpeed / 0.05f).toInt() * 0.05f)
+                                .coerceIn(VideoSiteControls.MIN_SPEED, VideoSiteControls.MAX_SPEED)
+                            slider.value = snapped
+                            suppressSlider = false
+                            presetChips.forEach { (presetVal, chip) ->
+                                chip.isChecked = abs(presetVal - currentSpeed) < 0.02f
+                            }
+                        }
+
+                        fun applySpeedToWebEx(rate: Float) {
+                            val clean = VideoSiteControls.clampSpeed(rate)
+                            lastPlaybackSpeed = clean
+                            syncUi(clean)
+                            val js = VideoSiteControls.buildSetPlaybackRateJs(clean)
+                            web.evaluateJavascript(js) { raw ->
+                                val count = raw?.trim()?.trim('"')?.toIntOrNull() ?: 0
+                                if (count > 0) {
+                                    statusView.setTextColor(primary)
+                                    statusView.text = context.getString(R.string.video_speed_applied, VideoSiteControls.formatSpeed(clean))
+                                } else {
+                                    statusView.setTextColor(muted)
+                                    statusView.text = context.getString(R.string.video_no_video_found)
+                                }
+                            }
+                        }
+
+                        val speedHeader = LinearLayout(context).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            setPadding(0, UiUtils.dp(context, 4), 0, UiUtils.dp(context, 6))
+                            addView(TextView(context).apply {
+                                text = context.getString(R.string.video_playback_speed)
+                                textSize = 14.5f
+                                setTypeface(typeface, Typeface.BOLD)
+                                setTextColor(onSurface)
+                                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                            })
+                            addView(speedValueView)
+                        }
+                        body.addView(speedHeader)
+
+                        val presetsRow = LinearLayout(context).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            setPadding(0, UiUtils.dp(context, 2), 0, UiUtils.dp(context, 8))
+                        }
+                        site.speedPresets.forEach { preset ->
+                            val chip = Chip(context).apply {
+                                text = VideoSiteControls.formatSpeed(preset)
+                                isCheckable = true
+                                isChecked = abs(preset - currentSpeed) < 0.02f
+                                setEnsureMinTouchTargetSize(false)
+                                layoutParams = LinearLayout.LayoutParams(
+                                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                                    LinearLayout.LayoutParams.WRAP_CONTENT
+                                ).apply { marginEnd = UiUtils.dp(context, 6) }
+                                setOnClickListener { applySpeedToWebEx(preset) }
+                            }
+                            presetChips.add(preset to chip)
+                            presetsRow.addView(chip)
+                        }
+                        body.addView(HorizontalScrollView(context).apply {
+                            isHorizontalScrollBarEnabled = false
+                            addView(presetsRow)
+                        })
+
+                        slider.addOnChangeListener { _, value, fromUser ->
+                            if (fromUser && !suppressSlider) {
+                                applySpeedToWebEx(value)
+                            }
+                        }
+                        body.addView(slider)
+
+                        val nudgeRow = LinearLayout(context).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            setPadding(0, UiUtils.dp(context, 4), 0, 0)
+                        }
+                        fun nudgeBtn(label: String, onClick: () -> Unit) =
+                            MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
+                                text = label
+                                textSize = 12f
+                                setPadding(UiUtils.dp(context, 10), 0, UiUtils.dp(context, 10), 0)
+                                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                                    marginEnd = UiUtils.dp(context, 6)
+                                }
+                                setOnClickListener { onClick() }
+                            }
+                        nudgeRow.addView(nudgeBtn("-0.25×") { applySpeedToWebEx(currentSpeed - 0.25f) })
+                        nudgeRow.addView(nudgeBtn("1×") { applySpeedToWebEx(1.0f) })
+                        nudgeRow.addView(nudgeBtn("+0.25×") { applySpeedToWebEx(currentSpeed + 0.25f) })
+                        nudgeRow.addView(MaterialButton(context).apply {
+                            text = context.getString(R.string.video_apply_speed)
+                            textSize = 12f
+                            setPadding(UiUtils.dp(context, 10), 0, UiUtils.dp(context, 10), 0)
+                            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                            setOnClickListener { applySpeedToWebEx(currentSpeed) }
+                        })
+                        body.addView(nudgeRow)
+                        body.addView(statusView)
+
+                        // Query live playbackRate from the active WebEx video when sheet opens
+                        web.evaluateJavascript(VideoSiteControls.buildGetPlaybackRateJs()) { raw ->
+                            val parsed = raw?.trim()?.trim('"')?.toFloatOrNull()
+                            if (parsed != null && parsed.isFinite()) {
+                                lastPlaybackSpeed = VideoSiteControls.clampSpeed(parsed)
+                                syncUi(lastPlaybackSpeed)
+                            }
+                        }
+                    }
+                }
+            }
+
+            val scroller = ScrollView(context).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                addView(body)
+            }
+            UiUtils.attachSheetScrollGuard(sheet, scroller, handle, titleBar)
+            root.addView(scroller)
+            sheet.setContentView(root)
+            UiUtils.configureBottomSheet(sheet, context)
+            sheet.show()
         }
 
         fun rebuildChips() {
@@ -299,6 +537,18 @@ object VideoStudyDialog {
                     }
                     updateStarState()
                     updateBackState()
+                    updateSiteControlsState()
+                }
+
+                override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                    super.doUpdateVisitedHistory(view, url, isReload)
+                    if (!url.isNullOrBlank()) {
+                        currentUrl = url
+                        urlInput.setText(url)
+                    }
+                    updateStarState()
+                    updateBackState()
+                    updateSiteControlsState()
                 }
             }
             webChromeClient = object : WebChromeClient() {
@@ -320,6 +570,10 @@ object VideoStudyDialog {
 
         backBtn = iconBtn(R.drawable.ic_arrow_back, context.getString(R.string.video_back)) {
             if (web.canGoBack()) web.goBack()
+        }
+
+        siteControlsBtn = iconBtn(R.drawable.ic_site_controls, context.getString(R.string.video_site_controls), muted) {
+            showSiteControlsSheet()
         }
 
         starBtn = iconBtn(R.drawable.ic_star_outline, context.getString(R.string.video_toggle_favorite)) {
@@ -382,6 +636,7 @@ object VideoStudyDialog {
             addView(dragGrip)
             addView(titleView)
             addView(backBtn)
+            addView(siteControlsBtn)
             addView(starBtn)
             addView(favListBtn)
             addView(minBtn)
@@ -389,32 +644,7 @@ object VideoStudyDialog {
         }
 
         // Dragging on the header bar moves the floating panel anywhere inside its parent workArea
-        var moveDownRawX = 0f
-        var moveDownRawY = 0f
-        var moveStartTx = 0f
-        var moveStartTy = 0f
-        headerBar.setOnTouchListener { _, ev ->
-            val parent = hostContainer.parent as? View ?: return@setOnTouchListener false
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    moveDownRawX = ev.rawX
-                    moveDownRawY = ev.rawY
-                    moveStartTx = hostContainer.translationX
-                    moveStartTy = hostContainer.translationY
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = ev.rawX - moveDownRawX
-                    val dy = ev.rawY - moveDownRawY
-                    val maxX = (parent.width - hostContainer.width).coerceAtLeast(0).toFloat()
-                    val maxY = (parent.height - hostContainer.height).coerceAtLeast(0).toFloat()
-                    hostContainer.translationX = (moveStartTx + dx).coerceIn(0f, maxX)
-                    hostContainer.translationY = (moveStartTy + dy).coerceIn(0f, maxY)
-                    true
-                }
-                else -> false
-            }
-        }
+        UiUtils.attachDragToMove(headerBar, hostContainer)
 
         // ---- URL Bar ----
         val goBtn = TextView(context).apply {
@@ -544,6 +774,7 @@ object VideoStudyDialog {
         rebuildChips()
         updateStarState()
         updateBackState()
+        updateSiteControlsState()
 
         return LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL

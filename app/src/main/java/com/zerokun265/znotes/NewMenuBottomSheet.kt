@@ -32,24 +32,18 @@ object NewMenuBottomSheet {
 
     fun show(context: Context, onSelect: (NewAction) -> Unit) {
         val dialog = BottomSheetDialog(context)
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, UiUtils.dp(context, 12), 0, 0)
+        }
+        val handle = UiUtils.sheetDragHandle(context)
+        root.addView(handle)
+
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             val p = UiUtils.dp(context, 16)
-            setPadding(p, UiUtils.dp(context, 12), p, UiUtils.dp(context, 24))
+            setPadding(p, UiUtils.dp(context, 4), p, UiUtils.dp(context, 20))
         }
-
-        val handle = android.view.View(context).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = UiUtils.dpF(context, 2f)
-                setColor(UiUtils.themeColor(context, MaterialR.attr.colorOutlineVariant, Color.LTGRAY))
-            }
-            layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 36), UiUtils.dp(context, 4)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                bottomMargin = UiUtils.dp(context, 14)
-            }
-        }
-        container.addView(handle)
 
         container.addView(sectionLabel(context, context.getString(R.string.section_create)))
         container.addView(row(context, dialog, R.drawable.ic_add, 0xFF10B981.toInt(),
@@ -73,8 +67,17 @@ object NewMenuBottomSheet {
         container.addView(row(context, dialog, R.drawable.ic_notebook, 0xFF0D9488.toInt(),
             context.getString(R.string.import_freenotes), context.getString(R.string.import_freenotes_sub), NewAction.IMPORT_FREENOTES, onSelect))
 
-        val scroll = ScrollView(context).apply { addView(container) }
-        dialog.setContentView(scroll)
+        val scroll = ScrollView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            addView(container)
+        }
+        UiUtils.attachSheetScrollGuard(dialog, scroll, handle)
+        root.addView(scroll)
+        dialog.setContentView(root)
+        UiUtils.configureBottomSheet(dialog, context)
         dialog.show()
     }
 

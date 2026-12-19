@@ -147,6 +147,26 @@ object NotebookDialogs {
             swatches.add(hex to v)
             row.addView(v)
         }
+        val customBtn = TextView(context).apply {
+            text = "+"
+            textSize = 16f
+            gravity = android.view.Gravity.CENTER
+            setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurface, Color.BLACK))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(UiUtils.themeColor(context, MaterialR.attr.colorSurfaceContainerHigh, Color.LTGRAY))
+                setStroke(UiUtils.dp(context, 1), Color.argb(80, 128, 128, 128))
+            }
+            layoutParams = LinearLayout.LayoutParams(size, size)
+            setOnClickListener {
+                val initInt = runCatching { ColorHex.parse(selectedColor) }.getOrDefault(Color.BLUE)
+                ColorPickerDialog.show(context, context.getString(R.string.folder_color_label), initInt) { picked ->
+                    selectedColor = ColorHex.format(picked)
+                    refreshSwatches()
+                }
+            }
+        }
+        row.addView(customBtn)
         refreshSwatches()
 
         val body = paddedColumn(context).apply {
@@ -187,23 +207,6 @@ object NotebookDialogs {
             .setPositiveButton(context.getString(R.string.rename)) { _, _ ->
                 val v = input.text.toString().trim()
                 if (v.isNotEmpty()) onRename(v)
-            }
-            .setNegativeButton(context.getString(R.string.cancel), null)
-            .show()
-    }
-
-    fun showMoveDialog(
-        context: Context,
-        title: String,
-        folders: List<Folder>,
-        onPickFolder: (String?) -> Unit
-    ) {
-        val names = arrayOf(context.getString(R.string.all_notes)) + folders.map { it.name }.toTypedArray()
-        MaterialAlertDialogBuilder(context)
-            .setTitle(title)
-            .setItems(names) { _, idx ->
-                val targetId = if (idx == 0) null else folders[idx - 1].id
-                onPickFolder(targetId)
             }
             .setNegativeButton(context.getString(R.string.cancel), null)
             .show()

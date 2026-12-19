@@ -110,7 +110,10 @@ object StudyToolsHelper {
             addView(input)
             addView(searchBtn)
             addView(android.widget.ScrollView(context).apply {
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiUtils.dp(context, 200))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    UiUtils.responsiveHeightPx(context, 0.36f, 140, 260)
+                )
                 addView(resultsCol)
             })
         }

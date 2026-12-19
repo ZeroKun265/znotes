@@ -81,6 +81,7 @@ core/src/main/kotlin/com/zerokun265/znotes/core/SvgExporter.kt: pure-Kotlin SVG 
 core/src/main/kotlin/com/zerokun265/znotes/core/SvgImporter.kt: pure-Kotlin SVG importer supporting vector strokes, <mask> eraser cutouts, text, and embedded images
 core/src/main/kotlin/com/zerokun265/znotes/core/TapeContourTracer.kt: O(W*H) Marching Squares + RDP contour extractor for clean Study Tape outer & erased perimeters
 core/src/main/kotlin/com/zerokun265/znotes/core/ToolPresetSwitcher.kt: per-slot latest-used tool history and stylus gesture switch resolver
+core/src/main/kotlin/com/zerokun265/znotes/core/VideoSiteControls.kt: website detector (*.webex.com) and playback speed JavaScript generator for the study video panel
 core/src/test/kotlin/com/zerokun265/znotes/core/DocumentExtractorTest.kt: unit tests for PPTX, DOCX, and EPUB extraction
 core/src/test/kotlin/com/zerokun265/znotes/core/EraserTest.kt: distance-to-segment erasing
 core/src/test/kotlin/com/zerokun265/znotes/core/LassoSelectorTest.kt: point-in-polygon lasso selection and translation tests
@@ -96,3 +97,4 @@ core/src/test/kotlin/com/zerokun265/znotes/core/StrokeSmootherTest.kt: stroke sm
 core/src/test/kotlin/com/zerokun265/znotes/core/SvgAndFreenotesImporterTest.kt: SVG mask round-trip and FreeNotes ZIP/JSON/PDF importer tests
 core/src/test/kotlin/com/zerokun265/znotes/core/SvgExporterTest.kt: SVG background group unification and Smart Dark export tests
 core/src/test/kotlin/com/zerokun265/znotes/core/ToolPresetSwitcherTest.kt: latest-used preset switching and toggle-back tests for stylus gestures
+core/src/test/kotlin/com/zerokun265/znotes/core/VideoSiteControlsTest.kt: WebEx site detection, speed clamping/JS generation, and folder move exclusion tests

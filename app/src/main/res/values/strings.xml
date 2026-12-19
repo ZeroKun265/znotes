@@ -558,4 +558,31 @@
     <string name="video_minimize">Collapse / Expand</string>
     <string name="video_close">Close panel</string>
     <string name="video_longpress_remove_hint">Long-press a favorite chip to remove</string>
+    <string name="video_site_controls">Site Controls</string>
+    <string name="video_site_controls_for">Site Controls — %1$s</string>
+    <string name="video_site_detected_host">Detected site: %1$s</string>
+    <string name="video_site_none_detected">No custom site controls are available for this page yet.</string>
+    <string name="video_site_supported_hint">Supported sites: %1$s</string>
+    <string name="video_playback_speed">Playback Speed</string>
+    <string name="video_speed_applied">Playback speed set to %1$s</string>
+    <string name="video_no_video_found">No video element found yet — start the video and tap Re-apply.</string>
+    <string name="video_apply_speed">Re-apply</string>
+
+    <!-- Drag-and-Drop & Folder Picker -->
+    <string name="move_here">Move here</string>
+    <string name="select_folder">Select folder</string>
+    <string name="search_folders_hint">Search folders…</string>
+    <string name="no_subfolders_here">No subfolders here</string>
+    <string name="folder_item_count_one">1 item</string>
+    <string name="folder_item_count_many">%1$d items</string>
+    <string name="drag_moving_single">Moving “%1$s” — drop on a folder or hover to open</string>
+    <string name="drag_moving_multi">Moving %1$d items — drop on a folder or hover to open</string>
+    <string name="moved_items_to_toast">Moved %1$d item(s) to %2$s</string>
+    <string name="moved_single_to_toast">Moved “%1$s” to %2$s</string>
+    <string name="move_items_title">Move %1$d item(s)</string>
+    <string name="save_merged_in_title">Save merged notebook in</string>
+    <string name="save_to_folder_label">Save to: %1$s</string>
+    <string name="choose_cover">Choose Cover…</string>
+    <string name="sticky_bg_color_title">Sticky Note Color</string>
+    <string name="text_color_title">Text Color</string>
 </resources>
