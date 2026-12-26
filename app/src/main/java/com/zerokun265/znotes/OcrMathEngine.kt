@@ -6,11 +6,14 @@ import ai.onnxruntime.OrtSession
 import ai.onnxruntime.TensorInfo
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.os.SystemClock
 import com.zerokun265.znotes.core.OcrModelCatalog
 import com.zerokun265.znotes.core.OcrTokenizers
 import java.nio.FloatBuffer
 import java.nio.LongBuffer
+import kotlin.math.roundToInt
 
 data class MathOcrResult(
     val latex: String,
@@ -102,10 +105,10 @@ object OcrMathEngine {
     ): MathOcrResult {
         val t0 = SystemClock.elapsedRealtime()
         val (enc, dec) = ensureLoaded(context, modelId)
-        val (latex, count) = if (modelId == OcrModelCatalog.ID_TEXLET_INT8) {
-            runTexlet(enc, dec, sourceBitmap, maxTokens)
-        } else {
-            runPix2Text(enc, dec, sourceBitmap, maxTokens)
+        val (latex, count) = when (modelId) {
+            OcrModelCatalog.ID_TEXLET_INT8 -> runTexlet(enc, dec, sourceBitmap, maxTokens)
+            OcrModelCatalog.ID_UNIMERNET_SMALL -> runUniMerNet(enc, dec, sourceBitmap, maxTokens)
+            else -> runPix2Text(enc, dec, sourceBitmap, maxTokens)
         }
         val elapsed = (SystemClock.elapsedRealtime() - t0).coerceAtLeast(1L)
         return MathOcrResult(
@@ -196,6 +199,124 @@ object OcrMathEngine {
         }
 
         val latex = OcrTokenizers.decodeByteLevelBpe(generated, hfVocab)
+        return latex to (generated.size - 1).coerceAtLeast(0)
+    }
+
+    /**
+     * UniMERNet Small INT8 (192×672 wide-aspect Donut/Swin encoder + MBart ByteLevel-BPE decoder).
+     * Excels at wide equations, multi-line expressions, integrals, and dense matrices/determinants.
+     */
+    private fun runUniMerNet(
+        enc: OrtSession,
+        dec: OrtSession,
+        src: Bitmap,
+        maxTokens: Int
+    ): Pair<String, Int> {
+        val env = OrtEnvironment.getEnvironment()
+        val targetH = 192
+        val targetW = 672
+
+        // Aspect-preserving fit inside 672×192 centered on crisp white canvas
+        val scale = minOf(targetW.toFloat() / src.width.coerceAtLeast(1), targetH.toFloat() / src.height.coerceAtLeast(1))
+        val drawW = (src.width * scale).roundToInt().coerceIn(1, targetW)
+        val drawH = (src.height * scale).roundToInt().coerceIn(1, targetH)
+        val canvasBmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+        val c = Canvas(canvasBmp)
+        c.drawColor(Color.WHITE)
+        val scaled = Bitmap.createScaledBitmap(src, drawW, drawH, true)
+        c.drawBitmap(scaled, (targetW - drawW) * 0.5f, (targetH - drawH) * 0.5f, null)
+        if (scaled !== src) scaled.recycle()
+
+        val pixels = IntArray(targetW * targetH)
+        canvasBmp.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
+        canvasBmp.recycle()
+
+        // ImageNet mean/std RGB normalization
+        val meanR = 0.485f; val meanG = 0.456f; val meanB = 0.406f
+        val stdR = 0.229f; val stdG = 0.224f; val stdB = 0.225f
+        val plane = targetW * targetH
+        val inputData = FloatArray(3 * plane)
+        for (i in 0 until plane) {
+            val px = pixels[i]
+            val r = ((px ushr 16) and 0xFF) / 255f
+            val g = ((px ushr 8) and 0xFF) / 255f
+            val b = (px and 0xFF) / 255f
+            inputData[i] = (r - meanR) / stdR
+            inputData[plane + i] = (g - meanG) / stdG
+            inputData[2 * plane + i] = (b - meanB) / stdB
+        }
+
+        val encInName = enc.inputNames.first()
+        val encHiddenData: FloatArray
+        val encHiddenShape: LongArray
+        OnnxTensor.createTensor(
+            env,
+            FloatBuffer.wrap(inputData),
+            longArrayOf(1, 3, targetH.toLong(), targetW.toLong())
+        ).use { pixTensor ->
+            enc.run(mapOf(encInName to pixTensor)).use { encOut ->
+                val hiddenTensor = encOut[0] as OnnxTensor
+                encHiddenShape = hiddenTensor.info.shape
+                val fb = hiddenTensor.floatBuffer
+                encHiddenData = FloatArray(fb.remaining())
+                fb.get(encHiddenData)
+            }
+        }
+
+        val decInNames = dec.inputNames
+        val idsKey = decInNames.firstOrNull { it.contains("input_ids", ignoreCase = true) } ?: decInNames.first()
+        val encKey = decInNames.firstOrNull { it.contains("encoder_hidden", ignoreCase = true) }
+            ?: decInNames.first { it != idsKey }
+        val maskKey = decInNames.firstOrNull { it.contains("encoder_attention_mask", ignoreCase = true) }
+
+        val generated = ArrayList<Int>(64)
+        generated.add(0) // UniMERNet bos = 0
+        val eosId = 2
+
+        val encSeqLen = encHiddenShape.getOrNull(1)?.toInt()?.coerceAtLeast(1) ?: 126
+        val maskTensor = maskKey?.let {
+            OnnxTensor.createTensor(env, LongBuffer.wrap(LongArray(encSeqLen) { 1L }), longArrayOf(1, encSeqLen.toLong()))
+        }
+        try {
+            OnnxTensor.createTensor(env, FloatBuffer.wrap(encHiddenData), encHiddenShape).use { encHiddenTensor ->
+                for (step in 0 until maxTokens) {
+                    val idArr = LongArray(generated.size) { generated[it].toLong() }
+                    val nextToken: Int = OnnxTensor.createTensor(
+                        env, LongBuffer.wrap(idArr), longArrayOf(1, idArr.size.toLong())
+                    ).use { idsTensor ->
+                        val feeds = HashMap<String, OnnxTensor>(3)
+                        feeds[idsKey] = idsTensor
+                        feeds[encKey] = encHiddenTensor
+                        if (maskKey != null && maskTensor != null) feeds[maskKey] = maskTensor
+                        dec.run(feeds).use { decOut ->
+                            val logitsTensor = decOut[0] as OnnxTensor
+                            val shape = logitsTensor.info.shape
+                            val seqLen = shape[1].toInt()
+                            val vocabSize = shape[2].toInt()
+                            val fb = logitsTensor.floatBuffer
+                            val lastOffset = (seqLen - 1) * vocabSize
+                            var bestId = eosId
+                            var bestScore = -Float.MAX_VALUE
+                            for (v in 0 until vocabSize) {
+                                val s = fb.get(lastOffset + v)
+                                if (s > bestScore) {
+                                    bestScore = s
+                                    bestId = v
+                                }
+                            }
+                            bestId
+                        }
+                    }
+                    if (nextToken == eosId) break
+                    generated.add(nextToken)
+                    if (OcrTokenizers.isRepetitionLoop(generated)) break
+                }
+            }
+        } finally {
+            maskTensor?.close()
+        }
+
+        val latex = OcrTokenizers.decodeByteLevelBpe(generated, hfVocab, skipSpecialIds = setOf(0, 1, 2, 3))
         return latex to (generated.size - 1).coerceAtLeast(0)
     }
 

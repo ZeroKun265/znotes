@@ -111,6 +111,7 @@ object LatexSvgRenderer {
                 html, body { margin:0; padding:0; background:transparent; overflow:hidden; }
                 #out { display:inline-block; padding:12px; color:#111827; font-size:44px; line-height:1.15; }
                 #out svg { display:block; }
+                mjx-assistive-mml { display:none !important; }
               </style>
               <script>
                 window.MathJax = {
@@ -120,6 +121,7 @@ object LatexSvgRenderer {
                     packages: {'[+]': ['ams', 'boldsymbol', 'color']}
                   },
                   svg: { fontCache: 'none' },
+                  options: { enableMenu: false, menuOptions: { settings: { assistiveMml: false } } },
                   startup: {
                     pageReady: function() {
                       if (window.ZNotesMathBridge) ZNotesMathBridge.onMathJaxReady();
@@ -138,13 +140,13 @@ object LatexSvgRenderer {
                     out.innerHTML = '';
                     out.style.color = cssColor;
                     var node = MathJax.tex2svg(latex, { display: true });
-                    out.appendChild(node);
-                    var svg = out.querySelector('svg');
+                    var svg = node.querySelector('svg');
                     if (!svg) {
                       ZNotesMathBridge.onRenderError('no svg');
                       return;
                     }
                     svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+                    out.appendChild(svg);
                     var rect = out.getBoundingClientRect();
                     var w = Math.max(24, Math.ceil(rect.width));
                     var h = Math.max(24, Math.ceil(rect.height));

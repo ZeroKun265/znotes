@@ -353,13 +353,14 @@ class HomeLayoutHelper(
                 when (event.action) {
                     DragEvent.ACTION_DRAG_STARTED -> dragHandler.canAcceptDrop(event.localState, targetFolderId)
                     DragEvent.ACTION_DRAG_ENTERED -> {
-                        if (!dragHandler.canAcceptDrop(event.localState, targetFolderId)) return@setOnDragListener false
+                        val draggedState = event.localState
+                        if (!dragHandler.canAcceptDrop(draggedState, targetFolderId)) return@setOnDragListener false
                         chipStrokeWidth = UiUtils.dpF(context, 2f)
                         chipStrokeColor = ColorStateList.valueOf(UiUtils.colorPrimary(context))
                         clearBreadcrumbHover()
                         val r = Runnable {
                             v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            dragHandler.onHoverOpenFolder(event.localState, targetFolderId)
+                            dragHandler.onHoverOpenFolder(draggedState, targetFolderId)
                         }
                         breadcrumbHoverRunnable = r
                         breadcrumbHandler.postDelayed(r, 700L)

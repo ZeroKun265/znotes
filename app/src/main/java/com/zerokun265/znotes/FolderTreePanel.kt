@@ -375,7 +375,8 @@ class FolderTreePanel(
                     when (event.action) {
                         DragEvent.ACTION_DRAG_STARTED -> dh.canAcceptDrop(event.localState, targetId)
                         DragEvent.ACTION_DRAG_ENTERED -> {
-                            if (!dh.canAcceptDrop(event.localState, targetId)) return@setOnDragListener false
+                            val draggedState = event.localState
+                            if (!dh.canAcceptDrop(draggedState, targetId)) return@setOnDragListener false
                             hoveredFolderKey = rowKey
                             v.background = GradientDrawable().apply {
                                 shape = GradientDrawable.RECTANGLE
@@ -387,7 +388,7 @@ class FolderTreePanel(
                             val r = Runnable {
                                 v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                 if (targetId != null && item.hasChildren) expandedIds.add(targetId)
-                                dh.onHoverOpenFolder(event.localState, targetId)
+                                dh.onHoverOpenFolder(draggedState, targetId)
                             }
                             hoverRunnable = r
                             mainHandler.postDelayed(r, 700L)

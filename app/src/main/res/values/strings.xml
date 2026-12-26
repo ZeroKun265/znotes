@@ -610,6 +610,9 @@
 
     <string name="action_ocr_text">OCR Text</string>
     <string name="action_ocr_latex">→ LaTeX</string>
+    <string name="action_more_ocr">More OCR</string>
+    <string name="ocr_choose_model_title">Run OCR with Model…</string>
+    <string name="ocr_model_default_badge">Default</string>
     <string name="action_copy_latex">Copy LaTeX</string>
     <string name="action_copy_obsidian">Copy $$…$$</string>
     <string name="insert_latex">Insert LaTeX Formula</string>
@@ -645,4 +648,20 @@
     <string name="ocr_math_models_header">Math → LaTeX Models</string>
     <string name="ocr_perf_badge">%1$s · %2$d ms</string>
     <string name="ocr_perf_conf_badge">%1$s · %2$d ms · %3$d%% conf</string>
+
+    <!-- Model Pros & Cons Descriptions -->
+    <string name="ocr_desc_ppocr_latin_pros">Fast &amp; tiny (~12.7 MB); handles Italian accents (à è é ì ò ù) and 32 Latin languages cleanly.</string>
+    <string name="ocr_desc_ppocr_latin_cons">Light mobile line detector can miss cramped, crooked, or tiny handwritten lines.</string>
+    <string name="ocr_desc_ppocr_server_latin_pros">Heavy PP-OCRv5 Server detector catches messy, angled &amp; dense handwriting far better while keeping strict Latin/Italian letters.</string>
+    <string name="ocr_desc_ppocr_server_latin_cons">Larger download (~96 MB) and slightly slower line detection on low-end CPUs.</string>
+    <string name="ocr_desc_ppocr_server_full_pros">Strongest PaddleOCR v5 detector + recognizer; supports Italian accents AND Unicode math symbols (∀ ∃ ∈ → ⇒ ∂ ∇ α β π).</string>
+    <string name="ocr_desc_ppocr_server_full_cons">Heaviest text model (~173 MB); huge 18k vocab can occasionally emit non-Latin chars on very messy strokes.</string>
+    <string name="ocr_desc_ppocr_en_pros">Tiny &amp; fastest English-only model (avoids accented-character false positives on pure English notes).</string>
+    <string name="ocr_desc_ppocr_en_cons">Does not support Italian accented characters (à è é ì ò ù).</string>
+    <string name="ocr_desc_pix2text_pros">Fast &amp; balanced on phones/tablets; strong on handwritten calculus (∂, ∀, ∇, vectors, fractions, arrows).</string>
+    <string name="ocr_desc_pix2text_cons">Square 384×384 input can squeeze very wide equations or dense 3×3 matrices.</string>
+    <string name="ocr_desc_unimernet_pros">Wide 192×672 SOTA encoder excels at long equations, multi-line expressions, integrals, and matrices/determinants.</string>
+    <string name="ocr_desc_unimernet_cons">Larger download (~212 MB), higher RAM usage, and slower decoding than Pix2Text.</string>
+    <string name="ocr_desc_texlet_pros">Ultra-light (~21.6 MB) with fast KV-cached decoding for older devices or clean printed screenshots.</string>
+    <string name="ocr_desc_texlet_cons">Much lower accuracy on messy handwriting (often misreads ∂ or complex symbols).</string>
 </resources>

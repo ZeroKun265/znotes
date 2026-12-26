@@ -610,6 +610,9 @@
 
     <string name="action_ocr_text">OCR Testo</string>
     <string name="action_ocr_latex">→ LaTeX</string>
+    <string name="action_more_ocr">Altro OCR</string>
+    <string name="ocr_choose_model_title">Esegui OCR con modello…</string>
+    <string name="ocr_model_default_badge">Predefinito</string>
     <string name="action_copy_latex">Copia LaTeX</string>
     <string name="action_copy_obsidian">Copia $$…$$</string>
     <string name="insert_latex">Inserisci formula LaTeX</string>
@@ -645,4 +648,20 @@
     <string name="ocr_math_models_header">Modelli Matematica → LaTeX</string>
     <string name="ocr_perf_badge">%1$s · %2$d ms</string>
     <string name="ocr_perf_conf_badge">%1$s · %2$d ms · %3$d%% conf</string>
+
+    <!-- Model Pros & Cons Descriptions -->
+    <string name="ocr_desc_ppocr_latin_pros">Veloce e leggerissimo (~12,7 MB); supporta accenti italiani (à è é ì ò ù) e 32 lingue latine.</string>
+    <string name="ocr_desc_ppocr_latin_cons">Il rilevatore mobile leggero può perdere righe scritte molto fitte, inclinate o piccole.</string>
+    <string name="ocr_desc_ppocr_server_latin_pros">Usa il potente rilevatore Server PP-OCRv5 per righe storte o fitte, mantenendo l\'alfabeto latino/italiano pulito.</string>
+    <string name="ocr_desc_ppocr_server_latin_cons">Download più grande (~96 MB) e rilevamento leggermente più lento su CPU datate.</string>
+    <string name="ocr_desc_ppocr_server_full_pros">Il modello testo più potente; riconosce accenti italiani E simboli matematici Unicode (∀ ∃ ∈ → ⇒ ∂ ∇ α β π).</string>
+    <string name="ocr_desc_ppocr_server_full_cons">Più pesante (~173 MB); il vocabolario enorme (18k) può talvolta produrre caratteri non latini su tratti molto confusi.</string>
+    <string name="ocr_desc_ppocr_en_pros">Leggerissimo e rapido per solo inglese (evita falsi positivi con caratteri accentati).</string>
+    <string name="ocr_desc_ppocr_en_cons">Non supporta le vocali accentate italiane (à è é ì ò ù).</string>
+    <string name="ocr_desc_pix2text_pros">Veloce e bilanciato su telefoni/tablet; ottimo sull\'analisi matematica scritta a mano (∂, ∀, ∇, vettori, frazioni, frecce).</string>
+    <string name="ocr_desc_pix2text_cons">L\'input quadrato 384×384 può comprimere equazioni molto larghe o matrici 3×3 fitte.</string>
+    <string name="ocr_desc_unimernet_pros">Encoder largo 192×672 allo stato dell\'arte: eccelle su equazioni lunghe, multiriga, integrali e matrici/determinanti.</string>
+    <string name="ocr_desc_unimernet_cons">Download più grande (~212 MB), più RAM e decodifica più lenta rispetto a Pix2Text.</string>
+    <string name="ocr_desc_texlet_pros">Ultra-leggero (~21,6 MB) e rapidissimo su dispositivi datati o screenshot stampati puliti.</string>
+    <string name="ocr_desc_texlet_cons">Precisione molto più bassa sulla scrittura a mano disordinata (spesso confonde ∂ o simboli complessi).</string>
 </resources>

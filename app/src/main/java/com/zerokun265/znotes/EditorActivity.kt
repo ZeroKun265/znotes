@@ -42,6 +42,7 @@ import com.zerokun265.znotes.core.Library
 import com.zerokun265.znotes.core.NoteKind
 import com.zerokun265.znotes.core.NotebookDoc
 import com.zerokun265.znotes.core.OcrModelCatalog
+import com.zerokun265.znotes.core.OcrModelKind
 import com.zerokun265.znotes.core.PageItemKind
 import com.zerokun265.znotes.core.PageObject
 import com.zerokun265.znotes.core.PalmRejectionMode
@@ -102,6 +103,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     private lateinit var objBookmarkBtn: MaterialButton
     private lateinit var objOcrTextBtn: MaterialButton
     private lateinit var objOcrLatexBtn: MaterialButton
+    private lateinit var objOcrMoreBtn: MaterialButton
     private lateinit var objCopyLatexBtn: MaterialButton
 
     private val presetSwitcher = ToolPresetSwitcher()
@@ -914,6 +916,11 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         }
         lassoRow.addView(pillBtn(getString(R.string.action_ocr_text)) { runOcrOnLassoSelection(forMath = false) })
         lassoRow.addView(pillBtn(getString(R.string.action_ocr_latex)) { runOcrOnLassoSelection(forMath = true) })
+        lassoRow.addView(pillBtn(getString(R.string.action_more_ocr)) {
+            OcrUiHelper.showModelRunPickerDialog(this, appSettings) { spec ->
+                runOcrOnLassoSelection(forMath = spec.kind == OcrModelKind.MATH, overrideModelId = spec.id)
+            }
+        })
         lassoRow.addView(pillBtn(getString(R.string.action_copy)) {
             if (activeInk().copyLassoSelection()) {
                 recordInternalClipboardCopy()
@@ -952,6 +959,11 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         objBookmarkBtn = pillBtn(getString(R.string.action_bookmark)) { activeInk().toggleSelectedObjectBookmark() }
         objOcrTextBtn = pillBtn(getString(R.string.action_ocr_text)) { runOcrOnSelectedImage(forMath = false) }
         objOcrLatexBtn = pillBtn(getString(R.string.action_ocr_latex)) { runOcrOnSelectedImage(forMath = true) }
+        objOcrMoreBtn = pillBtn(getString(R.string.action_more_ocr)) {
+            OcrUiHelper.showModelRunPickerDialog(this, appSettings) { spec ->
+                runOcrOnSelectedImage(forMath = spec.kind == OcrModelKind.MATH, overrideModelId = spec.id)
+            }
+        }
         objCopyLatexBtn = pillBtn(getString(R.string.action_copy_latex)) {
             activeInk().selectedObject()?.takeIf { it.kind == PageItemKind.LATEX }?.let { lx ->
                 OcrUiHelper.copyToClipboard(this, "LaTeX", lx.text, R.string.ocr_latex_copied)
@@ -962,6 +974,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         objRow.addView(objCopyLatexBtn)
         objRow.addView(objOcrTextBtn)
         objRow.addView(objOcrLatexBtn)
+        objRow.addView(objOcrMoreBtn)
         objRow.addView(objCollapseBtn)
         objRow.addView(objBookmarkBtn)
         objRow.addView(pillBtn(getString(R.string.action_copy)) {
@@ -1000,6 +1013,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         objCopyLatexBtn.visibility = if (obj.kind == PageItemKind.LATEX) View.VISIBLE else View.GONE
         objOcrTextBtn.visibility = if (obj.kind == PageItemKind.IMAGE) View.VISIBLE else View.GONE
         objOcrLatexBtn.visibility = if (obj.kind == PageItemKind.IMAGE) View.VISIBLE else View.GONE
+        objOcrMoreBtn.visibility = if (obj.kind == PageItemKind.IMAGE) View.VISIBLE else View.GONE
         val isSticky = obj.kind == PageItemKind.STICKY_NOTE
         objCollapseBtn.visibility = if (isSticky) View.VISIBLE else View.GONE
         objBookmarkBtn.visibility = if (isSticky) View.VISIBLE else View.GONE
@@ -1028,7 +1042,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         }
     }
 
-    private fun runOcrOnLassoSelection(forMath: Boolean) {
+    private fun runOcrOnLassoSelection(forMath: Boolean, overrideModelId: String? = null) {
         val cur = activeInk()
         val snap = cur.lassoSelectionSnapshot()
         if (snap == null) {
@@ -1048,11 +1062,12 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             anchorX = bounds.left,
             anchorY = bounds.bottom + 18f,
             replaceRect = bounds,
-            allowReplaceHandwriting = true
+            allowReplaceHandwriting = true,
+            overrideModelId = overrideModelId
         )
     }
 
-    private fun runOcrOnSelectedImage(forMath: Boolean) {
+    private fun runOcrOnSelectedImage(forMath: Boolean, overrideModelId: String? = null) {
         val cur = activeInk()
         val obj = cur.selectedObject()?.takeIf { it.kind == PageItemKind.IMAGE } ?: return
         val pageIdx = cur.selectedObjectPageIndex()
@@ -1067,7 +1082,8 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             anchorX = obj.x,
             anchorY = obj.y + obj.height + 18f,
             replaceRect = android.graphics.RectF(obj.x, obj.y, obj.x + obj.width, obj.y + obj.height),
-            allowReplaceHandwriting = false
+            allowReplaceHandwriting = false,
+            overrideModelId = overrideModelId
         )
     }
 
@@ -1078,9 +1094,10 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         anchorX: Float,
         anchorY: Float,
         replaceRect: android.graphics.RectF,
-        allowReplaceHandwriting: Boolean
+        allowReplaceHandwriting: Boolean,
+        overrideModelId: String? = null
     ) {
-        val modelId = if (forMath) appSettings.ocrMathModelId else appSettings.ocrTextModelId
+        val modelId = overrideModelId ?: if (forMath) appSettings.ocrMathModelId else appSettings.ocrTextModelId
         val spec = OcrModelCatalog.byId(modelId)
             ?: (if (forMath) OcrModelCatalog.mathModels().first() else OcrModelCatalog.textModels().first())
 

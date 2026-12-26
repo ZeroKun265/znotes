@@ -216,8 +216,27 @@ object OcrUiHelper {
                     text = statusStr
                     textSize = 12f
                     setTextColor(muted)
-                    setPadding(0, UiUtils.dp(context, 2), 0, UiUtils.dp(context, 8))
+                    setPadding(0, UiUtils.dp(context, 2), 0, UiUtils.dp(context, 4))
                 })
+
+                val (prosRes, consRes) = modelProsConsRes(spec.id)
+                val prosColor = if (UiUtils.isDarkTheme(context)) Color.parseColor("#FF4ADE80") else Color.parseColor("#FF15803D")
+                if (prosRes != 0) {
+                    card.addView(TextView(context).apply {
+                        text = "+ ${context.getString(prosRes)}"
+                        textSize = 12f
+                        setTextColor(prosColor)
+                        setPadding(0, UiUtils.dp(context, 2), 0, UiUtils.dp(context, 2))
+                    })
+                }
+                if (consRes != 0) {
+                    card.addView(TextView(context).apply {
+                        text = "− ${context.getString(consRes)}"
+                        textSize = 12f
+                        setTextColor(muted)
+                        setPadding(0, 0, 0, UiUtils.dp(context, 8))
+                    })
+                }
 
                 val btnRow = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -282,10 +301,144 @@ object OcrUiHelper {
         }
 
         populate()
-        val dlg = MaterialAlertDialogBuilder(context)
+        MaterialAlertDialogBuilder(context)
             .setTitle(context.getString(R.string.ocr_manage_models))
             .setView(ScrollView(context).apply { addView(container) })
             .setPositiveButton(context.getString(R.string.close), null)
+            .show()
+    }
+
+    /**
+     * Quick one-off model picker ("More OCR") so the user can run text or math OCR with any
+     * model (including comparing models or picking a heavier model for one equation) without
+     * changing their global default in Settings.
+     */
+    fun showModelRunPickerDialog(
+        context: Context,
+        settings: AppSettings,
+        onPickModel: (OcrModelSpec) -> Unit
+    ) {
+        val onSurface = UiUtils.themeColor(context, MaterialR.attr.colorOnSurface, Color.BLACK)
+        val muted = UiUtils.themeColor(context, MaterialR.attr.colorOnSurfaceVariant, Color.GRAY)
+        val primary = UiUtils.colorPrimary(context)
+        val surfaceVar = UiUtils.themeColor(context, MaterialR.attr.colorSurfaceContainer, Color.LTGRAY)
+        val prosColor = if (UiUtils.isDarkTheme(context)) Color.parseColor("#FF4ADE80") else Color.parseColor("#FF15803D")
+
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val p = UiUtils.dp(context, 16)
+            setPadding(p, UiUtils.dp(context, 6), p, UiUtils.dp(context, 10))
+        }
+        lateinit var dlg: androidx.appcompat.app.AlertDialog
+
+        fun addHeader(title: String) {
+            container.addView(TextView(context).apply {
+                text = title
+                textSize = 13f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(primary)
+                setPadding(0, UiUtils.dp(context, 10), 0, UiUtils.dp(context, 6))
+            })
+        }
+
+        fun addPickCard(spec: OcrModelSpec) {
+            val installed = OcrModelManager.isInstalled(context, spec.id)
+            val isDefault = if (spec.kind == OcrModelKind.TEXT) {
+                settings.ocrTextModelId == spec.id
+            } else {
+                settings.ocrMathModelId == spec.id
+            }
+            val card = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                val p = UiUtils.dp(context, 12)
+                setPadding(p, p, p, p)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = UiUtils.dpF(context, 12f)
+                    setColor(surfaceVar)
+                    setStroke(
+                        UiUtils.dp(context, if (isDefault) 2 else 1),
+                        if (isDefault) primary else Color.argb(60, 128, 128, 128)
+                    )
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = UiUtils.dp(context, 8) }
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    dlg.dismiss()
+                    onPickModel(spec)
+                }
+            }
+            val titleRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            titleRow.addView(TextView(context).apply {
+                text = spec.displayName
+                textSize = 14f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(onSurface)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            if (isDefault) {
+                titleRow.addView(TextView(context).apply {
+                    text = context.getString(R.string.ocr_model_default_badge)
+                    textSize = 11f
+                    setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(primary)
+                    setPadding(UiUtils.dp(context, 8), UiUtils.dp(context, 2), UiUtils.dp(context, 8), UiUtils.dp(context, 2))
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = UiUtils.dpF(context, 8f)
+                        setColor(Color.argb(30, Color.red(primary), Color.green(primary), Color.blue(primary)))
+                    }
+                })
+            }
+            card.addView(titleRow)
+
+            val statusStr = if (installed) {
+                val mb = OcrModelManager.installedBytes(context, spec.id) / (1024f * 1024f)
+                context.getString(R.string.ocr_model_installed, mb)
+            } else {
+                context.getString(R.string.ocr_model_not_installed, spec.approxSizeMb)
+            }
+            card.addView(TextView(context).apply {
+                text = "$statusStr · ${spec.license}"
+                textSize = 11.5f
+                setTextColor(muted)
+                setPadding(0, UiUtils.dp(context, 2), 0, UiUtils.dp(context, 3))
+            })
+
+            val (prosRes, consRes) = modelProsConsRes(spec.id)
+            if (prosRes != 0) {
+                card.addView(TextView(context).apply {
+                    text = "+ ${context.getString(prosRes)}"
+                    textSize = 11.5f
+                    setTextColor(prosColor)
+                })
+            }
+            if (consRes != 0) {
+                card.addView(TextView(context).apply {
+                    text = "− ${context.getString(consRes)}"
+                    textSize = 11.5f
+                    setTextColor(muted)
+                })
+            }
+            container.addView(card)
+        }
+
+        addHeader(context.getString(R.string.ocr_text_models_header))
+        OcrModelCatalog.textModels().forEach(::addPickCard)
+        addHeader(context.getString(R.string.ocr_math_models_header))
+        OcrModelCatalog.mathModels().forEach(::addPickCard)
+
+        dlg = MaterialAlertDialogBuilder(context)
+            .setTitle(context.getString(R.string.ocr_choose_model_title))
+            .setView(ScrollView(context).apply { addView(container) })
+            .setNegativeButton(context.getString(R.string.cancel), null)
             .show()
     }
 
@@ -688,5 +841,16 @@ object OcrUiHelper {
         dlg.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
             finalizeAndCommit(replaceHandwriting = false)
         }
+    }
+
+    private fun modelProsConsRes(modelId: String): Pair<Int, Int> = when (modelId) {
+        OcrModelCatalog.ID_PPOCR_LATIN -> R.string.ocr_desc_ppocr_latin_pros to R.string.ocr_desc_ppocr_latin_cons
+        OcrModelCatalog.ID_PPOCR_SERVER_LATIN -> R.string.ocr_desc_ppocr_server_latin_pros to R.string.ocr_desc_ppocr_server_latin_cons
+        OcrModelCatalog.ID_PPOCR_SERVER_FULL -> R.string.ocr_desc_ppocr_server_full_pros to R.string.ocr_desc_ppocr_server_full_cons
+        OcrModelCatalog.ID_PPOCR_EN -> R.string.ocr_desc_ppocr_en_pros to R.string.ocr_desc_ppocr_en_cons
+        OcrModelCatalog.ID_PIX2TEXT_MFR -> R.string.ocr_desc_pix2text_pros to R.string.ocr_desc_pix2text_cons
+        OcrModelCatalog.ID_UNIMERNET_SMALL -> R.string.ocr_desc_unimernet_pros to R.string.ocr_desc_unimernet_cons
+        OcrModelCatalog.ID_TEXLET_INT8 -> R.string.ocr_desc_texlet_pros to R.string.ocr_desc_texlet_cons
+        else -> 0 to 0
     }
 }

@@ -130,14 +130,15 @@ class HomeAdapter(
             when (event.action) {
                 DragEvent.ACTION_DRAG_STARTED -> dh.canAcceptDrop(event.localState, folder.id)
                 DragEvent.ACTION_DRAG_ENTERED -> {
-                    if (!dh.canAcceptDrop(event.localState, folder.id)) return@setOnDragListener false
+                    val draggedState = event.localState
+                    if (!dh.canAcceptDrop(draggedState, folder.id)) return@setOnDragListener false
                     hoveredFolderId = folder.id
                     card.setDropTargetHighlight(true)
                     hoverRunnable?.let { hoverHandler.removeCallbacks(it) }
                     val r = Runnable {
                         v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         card.setDropTargetHighlight(false)
-                        dh.onHoverOpenFolder(event.localState, folder.id)
+                        dh.onHoverOpenFolder(draggedState, folder.id)
                     }
                     hoverRunnable = r
                     hoverHandler.postDelayed(r, 700L)
