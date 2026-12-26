@@ -189,7 +189,11 @@ object PageRenderer {
     ) {
         val visibleLayers = page.layers.filter { it.visible }.map { it.id }.toSet()
 
-        if (page.isCover && page.coverStyle != CoverStyle.NONE) {
+        if (page.isCover && bgBitmap != null && !bgBitmap.isRecycled) {
+            val bgRect = scratch().bgRectTmp
+            bgRect.set(0f, 0f, page.width, page.height)
+            canvas.drawBitmap(bgBitmap, null, bgRect, bitmapPaint)
+        } else if (page.isCover && page.coverStyle != CoverStyle.NONE) {
             drawCoverBackdrop(canvas, page, patternPaint)
         } else {
             patternPaint.style = Paint.Style.FILL
@@ -369,6 +373,45 @@ object PageRenderer {
         )
     }
 
+    private fun drawPageObjectWithMasks(
+        canvas: Canvas,
+        obj: PageObject,
+        assetLookup: (String) -> Bitmap?,
+        strokePaint: Paint,
+        bitmapPaint: Paint,
+        smartDarkInversion: Boolean,
+        liveEraseMask: Stroke?
+    ) {
+        val liveShapeMask = if (
+            obj.kind == PageItemKind.SHAPE &&
+            liveEraseMask != null &&
+            liveEraseMask.layerId == obj.layerId &&
+            (liveEraseMask.eraserTarget == EraserTarget.ALL || liveEraseMask.eraserTarget == EraserTarget.SHAPES)
+        ) EraserMask(liveEraseMask.points, liveEraseMask.width) else null
+
+        if (obj.kind == PageItemKind.SHAPE && (obj.masks.isNotEmpty() || liveShapeMask != null)) {
+            val pad = obj.strokeWidth + 24f
+            val diag = hypot(obj.width, obj.height) * 0.5f + pad
+            val cx = obj.x + obj.width * 0.5f
+            val cy = obj.y + obj.height * 0.5f
+            val bounds = RectF(cx - diag, cy - diag, cx + diag, cy + diag)
+            @Suppress("DEPRECATION")
+            if (!canvas.quickReject(bounds.left, bounds.top, bounds.right, bounds.bottom, Canvas.EdgeType.AA)) {
+                val saveId = canvas.saveLayer(bounds, null)
+                drawObject(canvas, obj, assetLookup, strokePaint, bitmapPaint, smartDarkInversion)
+                for (m in obj.masks) {
+                    drawEraserMaskCutout(canvas, m, cacheable = true)
+                }
+                if (liveShapeMask != null) {
+                    drawEraserMaskCutout(canvas, liveShapeMask, cacheable = false)
+                }
+                canvas.restoreToCount(saveId)
+            }
+        } else {
+            drawObject(canvas, obj, assetLookup, strokePaint, bitmapPaint, smartDarkInversion)
+        }
+    }
+
     private fun drawPageContentDirect(
         canvas: Canvas,
         page: Page,
@@ -384,40 +427,14 @@ object PageRenderer {
         audioReplayClipId: String?,
         audioReplayPosMs: Long?
     ) {
-        page.objects.forEach { obj ->
-            if (obj.layerId in visibleLayers && obj.id != hiddenObjectId) {
-                val liveShapeMask = if (
-                    obj.kind == PageItemKind.SHAPE &&
-                    liveEraseMask != null &&
-                    liveEraseMask.layerId == obj.layerId &&
-                    (liveEraseMask.eraserTarget == EraserTarget.ALL || liveEraseMask.eraserTarget == EraserTarget.SHAPES)
-                ) EraserMask(liveEraseMask.points, liveEraseMask.width) else null
-
-                if (obj.kind == PageItemKind.SHAPE && (obj.masks.isNotEmpty() || liveShapeMask != null)) {
-                    val pad = obj.strokeWidth + 24f
-                    val diag = hypot(obj.width, obj.height) * 0.5f + pad
-                    val cx = obj.x + obj.width * 0.5f
-                    val cy = obj.y + obj.height * 0.5f
-                    val bounds = RectF(cx - diag, cy - diag, cx + diag, cy + diag)
-                    if (!canvas.quickReject(bounds.left, bounds.top, bounds.right, bounds.bottom, Canvas.EdgeType.AA)) {
-                        val saveId = canvas.saveLayer(bounds, null)
-                        drawObject(canvas, obj, assetLookup, strokePaint, bitmapPaint, smartDarkInversion)
-                        for (m in obj.masks) {
-                            drawEraserMaskCutout(canvas, m, cacheable = true)
-                        }
-                        if (liveShapeMask != null) {
-                            drawEraserMaskCutout(canvas, liveShapeMask, cacheable = false)
-                        }
-                        canvas.restoreToCount(saveId)
-                    }
-                } else {
-                    drawObject(canvas, obj, assetLookup, strokePaint, bitmapPaint, smartDarkInversion)
+        // Render strictly layer-by-layer: below-ink objects -> layer strokes -> above-ink objects.
+        page.layers.filter { it.id in visibleLayers }.forEach { layer ->
+            val layerObjects = page.objects.filter { it.layerId == layer.id && it.id != hiddenObjectId }
+            for (obj in layerObjects) {
+                if (!obj.aboveInk) {
+                    drawPageObjectWithMasks(canvas, obj, assetLookup, strokePaint, bitmapPaint, smartDarkInversion, liveEraseMask)
                 }
             }
-        }
-
-        // Draw strokes per visible layer with non-destructive DST_OUT eraser masks!
-        page.layers.filter { it.visible }.forEach { layer ->
             val layerStrokes = page.strokes.filter { it.layerId == layer.id }
             val liveMask = liveEraseMask?.takeIf { it.layerId == layer.id }
             drawLayerStrokes(
@@ -431,6 +448,11 @@ object PageRenderer {
                 audioReplayClipId = audioReplayClipId,
                 audioReplayPosMs = audioReplayPosMs
             )
+            for (obj in layerObjects) {
+                if (obj.aboveInk) {
+                    drawPageObjectWithMasks(canvas, obj, assetLookup, strokePaint, bitmapPaint, smartDarkInversion, liveEraseMask)
+                }
+            }
         }
     }
 

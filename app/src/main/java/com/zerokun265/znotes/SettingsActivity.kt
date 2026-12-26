@@ -165,18 +165,29 @@ class SettingsActivity : AppCompatActivity() {
     private fun addDisplaySection(col: LinearLayout, ui: SettingsUiBuilder) {
         col.addView(ui.sectionHeader(getString(R.string.section_display)))
         col.addView(ui.sectionCard {
+            val tplLabel = settings.defaultNotebookTemplate.customTemplateId?.let { cid ->
+                CustomMediaStore.list(this@SettingsActivity, CustomMediaKind.TEMPLATE).firstOrNull { it.id == cid }?.name
+            } ?: LocalizedLabels.template(this@SettingsActivity, settings.defaultNotebookTemplate.template)
+            val covLabel = settings.defaultNotebookCustomCoverId?.let { cid ->
+                CustomMediaStore.list(this@SettingsActivity, CustomMediaKind.COVER).firstOrNull { it.id == cid }?.name
+            } ?: LocalizedLabels.coverStyle(this@SettingsActivity, settings.defaultNotebookCover)
             addView(ui.actionRow(
                 getString(R.string.default_template),
-                "${LocalizedLabels.template(this@SettingsActivity, settings.defaultNotebookTemplate.template)} · ${settings.defaultNotebookTemplate.pageSize.label} · ${LocalizedLabels.coverStyle(this@SettingsActivity, settings.defaultNotebookCover)}",
+                "$tplLabel · ${settings.defaultNotebookTemplate.pageSize.label} · $covLabel",
                 R.drawable.ic_notebook
             ) {
                 NotebookDialogs.showDefaultTemplateDialog(
                     this@SettingsActivity,
                     settings.defaultNotebookTemplate,
-                    settings.defaultNotebookCover
-                ) { spec, cover ->
+                    settings.defaultNotebookCover,
+                    settings.defaultNotebookCustomCoverId
+                ) { spec, cover, customCoverId ->
                     updateSettings(
-                        settings.copy(defaultNotebookTemplate = spec, defaultNotebookCover = cover),
+                        settings.copy(
+                            defaultNotebookTemplate = spec,
+                            defaultNotebookCover = cover,
+                            defaultNotebookCustomCoverId = customCoverId
+                        ),
                         recreateUi = true
                     )
                 }
@@ -301,6 +312,20 @@ class SettingsActivity : AppCompatActivity() {
             }
             addView(ui.actionRow(getString(R.string.stylus_detect_btn), boundSub, R.drawable.ic_fountain) {
                 showCustomStylusDetectorDialog()
+            })
+            addView(ui.divider())
+            addView(ui.actionRow(
+                getString(R.string.stylus_debug_title),
+                getString(R.string.stylus_debug_sub),
+                R.drawable.ic_site_controls
+            ) {
+                SettingsDialogs.showStylusDebuggerDialog(this@SettingsActivity) { keyCode, scanCode ->
+                    updateSettings(
+                        settings.copy(customStylusKeyCode = keyCode, customStylusScanCode = scanCode),
+                        recreateUi = true
+                    )
+                    Toast.makeText(this@SettingsActivity, getString(R.string.stylus_bound_toast), Toast.LENGTH_SHORT).show()
+                }
             })
             addView(ui.divider())
             addView(ui.actionRow(getString(R.string.stylus_custom_action), SettingsDialogs.stylusGestureLabel(this@SettingsActivity, settings.customStylusAction), R.drawable.ic_settings) {
@@ -467,6 +492,15 @@ class SettingsActivity : AppCompatActivity() {
                     updateSettings(settings.copy(ocrCustomShorthands = updatedMap), recreateUi = true)
                 }
             })
+            addView(ui.divider())
+            addView(ui.switchRow(
+                getString(R.string.ocr_bg_index_title),
+                getString(R.string.ocr_bg_index_sub),
+                settings.ocrBackgroundIndexing,
+                R.drawable.ic_ocr
+            ) { enabled ->
+                updateSettings(settings.copy(ocrBackgroundIndexing = enabled), recreateUi = false)
+            })
         })
     }
 
@@ -485,6 +519,25 @@ class SettingsActivity : AppCompatActivity() {
     private fun addAboutSection(col: LinearLayout, ui: SettingsUiBuilder) {
         col.addView(ui.sectionHeader(getString(R.string.section_about)))
         col.addView(ui.aboutCard(appVersionString()))
+        col.addView(ui.sectionCard {
+            addView(ui.actionRow(
+                getString(R.string.credits_title),
+                getString(R.string.credits_sub),
+                R.drawable.ic_document
+            ) {
+                SettingsDialogs.showCreditsDialog(this@SettingsActivity, appVersionString())
+            })
+            addView(ui.divider())
+            addView(ui.actionRow(
+                getString(R.string.keyboard_shortcuts_title),
+                getString(R.string.keyboard_shortcuts_sub),
+                R.drawable.ic_settings
+            ) {
+                SettingsDialogs.showKeyboardShortcutsDialog(this@SettingsActivity)
+            })
+        }.apply {
+            (layoutParams as? LinearLayout.LayoutParams)?.topMargin = UiUtils.dp(this@SettingsActivity, 10)
+        })
     }
 
     private fun updateSettings(updated: AppSettings, recreateUi: Boolean) {

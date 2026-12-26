@@ -74,6 +74,7 @@ enum class EditorToolSlot(val label: String) {
     LASER("Laser Pen"),
     SHAPE("Shapes"),
     TEXT("Text Box"),
+    LATEX("LaTeX Formula"),
     STICKY_NOTE("Sticky Note"),
     IMAGE("Insert Image"),
     STICKER("Stickers"),
@@ -203,6 +204,7 @@ object DefaultPalettes {
         EditorToolSlot.LASER,
         EditorToolSlot.SHAPE,
         EditorToolSlot.TEXT,
+        EditorToolSlot.LATEX,
         EditorToolSlot.STICKY_NOTE,
         EditorToolSlot.IMAGE,
         EditorToolSlot.STICKER,
@@ -290,6 +292,7 @@ data class AppSettings(
     val videoFavorites: List<String> = emptyList(),
     val defaultNotebookTemplate: TemplateSpec = TemplateSpec(template = PageTemplate.RULE),
     val defaultNotebookCover: CoverStyle = CoverStyle.NONE,
+    val defaultNotebookCustomCoverId: String? = null,
     val globalQuickSizes: List<Float> = listOf(3.0f, 6.0f, 16.0f),
     val lastEditorSettingsTab: Int = 0,
     val hasStylusEverBeenUsed: Boolean = false,
@@ -297,7 +300,9 @@ data class AppSettings(
     val ocrMathModelId: String = "pix2text_mfr_15",
     val ocrFuzzyCleanupLevel: Int = 2,
     val ocrLanguage: String = "auto",
-    val ocrCustomShorthands: Map<String, String> = OcrFuzzyCleaner.DEFAULT_SHORTHANDS
+    val ocrCustomShorthands: Map<String, String> = OcrFuzzyCleaner.DEFAULT_SHORTHANDS,
+    val ocrBackgroundIndexing: Boolean = false,
+    val latexToolMigrated: Boolean = false
 ) {
     fun effectiveGlobalQuickSizes(): List<Float> = globalQuickSizes.ifEmpty { listOf(3.0f, 6.0f, 16.0f) }
     /** Returns the unified global list of editable palettes (merging any legacy customPalettes). */

@@ -76,7 +76,8 @@ data class PageObject(
     val hasShadow: Boolean = false,
     val masks: List<EraserMask> = emptyList(),
     val layerId: String = DEFAULT_LAYER_ID,
-    val svgMarkup: String? = null
+    val svgMarkup: String? = null,
+    val aboveInk: Boolean = false
 ) {
     /** Effective visual/hit-test width (compact badge when a sticky note is collapsed). */
     fun effectiveWidth(): Float = if (kind == PageItemKind.STICKY_NOTE && collapsed) {
@@ -126,6 +127,8 @@ data class Page(
     val activeLayerId: String = DEFAULT_LAYER_ID,
     val bookmarked: Boolean = false,
     val extractedText: String = "",
+    val ocrText: String = "",
+    val imageOcrText: String = "",
     val isCover: Boolean = false,
     val coverStyle: CoverStyle = CoverStyle.NONE
 ) {
@@ -194,7 +197,7 @@ data class Page(
         }
 
         /** Creates a writable cover page as page 0 of a notebook. */
-        fun coverPage(spec: TemplateSpec, cover: CoverStyle): Page {
+        fun coverPage(spec: TemplateSpec, cover: CoverStyle, backgroundAsset: String? = null): Page {
             val (dw, dh) = spec.dimensions()
             return Page(
                 width = dw,
@@ -203,6 +206,7 @@ data class Page(
                 patternSpacing = spec.spacing,
                 patternColor = spec.patternColor,
                 paperColor = runCatching { ColorHex.parse(cover.colorHex) }.getOrDefault(0xFF1E3A8A.toInt()),
+                backgroundAsset = backgroundAsset,
                 isCover = true,
                 coverStyle = cover
             )
@@ -215,6 +219,7 @@ data class NotebookDoc(
     val kind: NoteKind = NoteKind.NOTEBOOK,
     val defaultTemplate: TemplateSpec = TemplateSpec(),
     val cover: CoverStyle = CoverStyle.NONE,
+    val customCoverId: String? = null,
     val pages: List<Page> = listOf(Page()),
     val outlines: List<OutlineEntry> = emptyList(),
     val audioClips: List<AudioClip> = emptyList(),

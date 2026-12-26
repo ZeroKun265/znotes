@@ -35,6 +35,7 @@ object NoteCodec {
                 pages = doc.pages.size,
                 kind = doc.kind.name.lowercase(),
                 cover = doc.cover.name.lowercase(),
+                customCoverId = doc.customCoverId,
                 defaultTemplate = doc.defaultTemplate.toDto(),
                 outlines = doc.outlines,
                 audioClips = doc.audioClips,
@@ -111,6 +112,7 @@ object NoteCodec {
                 kind = parseEnum(m.kind, NoteKind.NOTEBOOK),
                 defaultTemplate = m.defaultTemplate?.toModel() ?: TemplateSpec(),
                 cover = parseEnum(m.cover, CoverStyle.NONE),
+                customCoverId = m.customCoverId,
                 pages = pages,
                 outlines = m.outlines,
                 audioClips = m.audioClips,
@@ -131,7 +133,8 @@ object NoteCodec {
         patternColor = ColorHex.format(patternColor),
         paperColor = ColorHex.format(paperColor),
         pageSize = pageSize.name,
-        orientation = orientation.name
+        orientation = orientation.name,
+        customTemplateId = customTemplateId
     )
 
     private fun TemplateDto.toModel() = TemplateSpec(
@@ -140,7 +143,8 @@ object NoteCodec {
         patternColor = runCatching { ColorHex.parse(patternColor) }.getOrDefault(TemplateSpec.DEFAULT_PATTERN_COLOR),
         paperColor = runCatching { ColorHex.parse(paperColor) }.getOrDefault(TemplateSpec.DEFAULT_PAPER_COLOR),
         pageSize = parseEnum(pageSize, PageSize.A4),
-        orientation = parseEnum(orientation, PageOrientation.PORTRAIT)
+        orientation = parseEnum(orientation, PageOrientation.PORTRAIT),
+        customTemplateId = customTemplateId
     )
 
     private fun Page.toDto() = PageDto(
@@ -159,6 +163,8 @@ object NoteCodec {
         activeLayerId = activeLayerId,
         bookmarked = bookmarked,
         extractedText = extractedText,
+        ocrText = ocrText,
+        imageOcrText = imageOcrText,
         isCover = isCover,
         coverStyle = coverStyle.name.lowercase()
     )
@@ -211,7 +217,8 @@ object NoteCodec {
         hasShadow = hasShadow,
         masks = masks.map { m -> EraserMaskDto(m.points.map { PointDto(it.x, it.y, it.pressure) }, m.width) },
         layerId = layerId,
-        svgMarkup = svgMarkup
+        svgMarkup = svgMarkup,
+        aboveInk = aboveInk
     )
 
     private fun PageDto.toModel(): Page {
@@ -234,6 +241,8 @@ object NoteCodec {
                 ?: modelLayers.first().id,
             bookmarked = bookmarked,
             extractedText = extractedText,
+            ocrText = ocrText,
+            imageOcrText = imageOcrText,
             isCover = isCover,
             coverStyle = parseEnum(coverStyle, CoverStyle.NONE)
         )
@@ -287,7 +296,8 @@ object NoteCodec {
         hasShadow = hasShadow,
         masks = masks.map { m -> EraserMask(m.points.map { Point(it.x, it.y, it.pressure) }, m.width) },
         layerId = layerId.ifBlank { DEFAULT_LAYER_ID },
-        svgMarkup = svgMarkup
+        svgMarkup = svgMarkup,
+        aboveInk = aboveInk
     )
 
     private inline fun <reified E : Enum<E>> parseEnum(raw: String, fallback: E): E =

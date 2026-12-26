@@ -86,7 +86,7 @@ class HomeActivity : AppCompatActivity() {
     private val selectedKeys = linkedSetOf<String>()
     private var activeDragMove: Boolean = false
     private var pendingExportNotes: List<Note> = emptyList()
-    private var pendingExportAsPdf: Boolean = true
+    private var pendingExportFormat: BatchExportFormat = BatchExportFormat.PDF
 
     private data class HomeDragPayload(
         val folderIds: Set<String>,
@@ -173,16 +173,24 @@ class HomeActivity : AppCompatActivity() {
             DocumentExporter.exportPdf(this, uri, store.loadDoc(note.id, note.kind, spec), appSettings.highlighterBlendMode)
         }
     }
+    private val batchExportSvgLauncher = registerForActivityResult(CreateDocument("image/svg+xml")) { uri ->
+        val note = pendingExportNotes.firstOrNull() ?: return@registerForActivityResult
+        if (uri != null) runBatchExport {
+            val spec = com.zerokun265.znotes.core.TemplateSpec(note.template, note.patternSpacing,
+                ColorHex.parse(note.patternColor), ColorHex.parse(note.paperColor))
+            DocumentExporter.exportNotebookSvg(this, uri, store.loadDoc(note.id, note.kind, spec), appSettings.highlighterBlendMode)
+        }
+    }
     private val batchExportZipLauncher = registerForActivityResult(CreateDocument("application/zip")) { uri ->
         val notes = pendingExportNotes
         if (uri != null && notes.isNotEmpty()) runBatchExport {
-            if (notes.size == 1 && !pendingExportAsPdf) {
+            if (notes.size == 1 && pendingExportFormat == BatchExportFormat.ONOTE) {
                 val n = notes.first()
                 val spec = com.zerokun265.znotes.core.TemplateSpec(n.template, n.patternSpacing,
                     ColorHex.parse(n.patternColor), ColorHex.parse(n.paperColor))
                 DocumentExporter.exportOnote(this, uri, store.loadDoc(n.id, n.kind, spec))
             } else {
-                DocumentExporter.exportBatchZip(this, uri, store, notes, pendingExportAsPdf, appSettings.highlighterBlendMode)
+                DocumentExporter.exportBatchZip(this, uri, store, notes, pendingExportFormat, appSettings.highlighterBlendMode)
             }
         }
     }
@@ -838,15 +846,18 @@ class HomeActivity : AppCompatActivity() {
             library = library,
             selectedFolders = folders,
             selectedNotes = notes,
-            onPickSingle = { single, asPdf ->
+            onPickSingle = { single, format ->
                 pendingExportNotes = listOf(single)
-                pendingExportAsPdf = asPdf
-                if (asPdf) batchExportPdfLauncher.launch("${single.title}.pdf")
-                else batchExportZipLauncher.launch("${single.title}.onote")
+                pendingExportFormat = format
+                when (format) {
+                    BatchExportFormat.PDF -> batchExportPdfLauncher.launch("${single.title}.pdf")
+                    BatchExportFormat.SVG -> batchExportSvgLauncher.launch("${single.title}.svg")
+                    BatchExportFormat.ONOTE -> batchExportZipLauncher.launch("${single.title}.onote")
+                }
             },
-            onPickZip = { list, asPdf ->
+            onPickZip = { list, format ->
                 pendingExportNotes = list
-                pendingExportAsPdf = asPdf
+                pendingExportFormat = format
                 batchExportZipLauncher.launch("znotes-export.zip")
             }
         )
@@ -871,6 +882,18 @@ class HomeActivity : AppCompatActivity() {
 
     private fun openFolder(folder: Folder) { navStack.addLast(folder.id); render() }
     private fun openNote(note: Note) { openNoteLauncher.launch(Intent(this, EditorActivity::class.java).putExtra(EditorActivity.EXTRA_NOTE_ID, note.id)) }
+    private fun openNoteAtPage(noteId: String, pageIndex: Int) {
+        openNoteLauncher.launch(
+            Intent(this, EditorActivity::class.java)
+                .putExtra(EditorActivity.EXTRA_NOTE_ID, noteId)
+                .putExtra(EditorActivity.EXTRA_TARGET_PAGE, pageIndex)
+        )
+    }
+    private fun openGlobalSearch(initialQuery: String = searchQuery) {
+        StudyToolsHelper.showGlobalSearchDialog(this, store, library, initialQuery) { hitNoteId, pageIdx ->
+            openNoteAtPage(hitNoteId, pageIdx)
+        }
+    }
 
     private fun goUp(): Boolean {
         if (selectionMode) { exitSelectionMode(); return true }
@@ -896,7 +919,9 @@ class HomeActivity : AppCompatActivity() {
         val fmt = java.text.SimpleDateFormat("yyyy-MM-dd - HH:mm", java.util.Locale.getDefault())
         val title = "${getString(R.string.quick_note_prefix)}: ${fmt.format(java.util.Date())}"
         val targetFolder = currentCreationFolderId()
-        val pages = listOf(Page.fromTemplate(spec))
+        val assets = LinkedHashMap<String, ByteArray>()
+        val bgAsset = CustomMediaStore.embedTemplateAsset(this, spec, assets)
+        val pages = listOf(Page.fromTemplate(spec, backgroundAsset = bgAsset))
         val note = library.createNote(
             title = title,
             folderId = targetFolder,
@@ -908,7 +933,7 @@ class HomeActivity : AppCompatActivity() {
             pageCount = 1,
             cover = com.zerokun265.znotes.core.CoverStyle.NONE
         )
-        val doc = NotebookDoc(kind = NoteKind.NOTEBOOK, defaultTemplate = spec, cover = com.zerokun265.znotes.core.CoverStyle.NONE, pages = pages)
+        val doc = NotebookDoc(kind = NoteKind.NOTEBOOK, defaultTemplate = spec, cover = com.zerokun265.znotes.core.CoverStyle.NONE, pages = pages, assets = assets)
         val libSnap = Library(library.folders.toList(), library.notes.toList(), library.tags.toList())
         render()
         if (!ioExecutor.isShutdown) {
@@ -936,21 +961,23 @@ class HomeActivity : AppCompatActivity() {
             context = this,
             kind = kind,
             initialSpec = appSettings.defaultNotebookTemplate,
-            initialCover = appSettings.defaultNotebookCover
-        ) { title, spec, cover ->
+            initialCover = appSettings.defaultNotebookCover,
+            initialCustomCoverId = appSettings.defaultNotebookCustomCoverId
+        ) { title, spec, cover, customCoverId ->
             val targetFolder = currentCreationFolderId()
-            val pages = if (kind == NoteKind.NOTEBOOK && cover != com.zerokun265.znotes.core.CoverStyle.NONE) {
-                listOf(Page.coverPage(spec, cover), Page.fromTemplate(spec))
-            } else {
-                listOf(Page.fromTemplate(spec))
-            }
+            val assets = LinkedHashMap<String, ByteArray>()
+            val tplBgAsset = CustomMediaStore.embedTemplateAsset(this, spec, assets)
+            val contentPage = Page.fromTemplate(spec, backgroundAsset = tplBgAsset)
+            val baseDoc = NotebookDoc(kind = kind, defaultTemplate = spec, cover = com.zerokun265.znotes.core.CoverStyle.NONE, pages = listOf(contentPage), assets = assets)
+            val doc = if (kind == NoteKind.NOTEBOOK && (cover != com.zerokun265.znotes.core.CoverStyle.NONE || !customCoverId.isNullOrBlank())) {
+                CustomMediaStore.applyCoverToDoc(this, baseDoc, cover, customCoverId)
+            } else baseDoc
             val note = library.createNote(
                 title = title, folderId = targetFolder, kind = kind,
                 template = spec.template, patternSpacing = spec.spacing,
                 patternColor = ColorHex.format(spec.patternColor), paperColor = ColorHex.format(spec.paperColor),
-                pageCount = pages.size, cover = cover
+                pageCount = doc.pages.size, cover = doc.cover
             )
-            val doc = NotebookDoc(kind = kind, defaultTemplate = spec, cover = cover, pages = pages)
             val libSnap = Library(library.folders.toList(), library.notes.toList(), library.tags.toList())
             render()
             if (!ioExecutor.isShutdown) {
@@ -996,14 +1023,18 @@ class HomeActivity : AppCompatActivity() {
             actionView = SearchView(this@HomeActivity).apply {
                 queryHint = getString(R.string.search_name_hint)
                 setOnQueryTextListener(object : SearchView.OnQueryTextListener {
-                    override fun onQueryTextSubmit(q: String?): Boolean = true
+                    override fun onQueryTextSubmit(q: String?): Boolean {
+                        openGlobalSearch(q.orEmpty())
+                        return true
+                    }
                     override fun onQueryTextChange(q: String?): Boolean { searchQuery = q.orEmpty(); render(); return true }
                 })
             }
         }
         menu.add(0, 105, 1, getString(R.string.action_select)).apply { setIcon(R.drawable.ic_select); setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS) }
-        menu.add(0, 107, 2, getString(R.string.trash_bin))
-        menu.add(0, 103, 3, getString(R.string.settings_title)).apply { setIcon(R.drawable.ic_settings); setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS) }
+        menu.add(0, 108, 2, getString(R.string.global_search_menu))
+        menu.add(0, 107, 3, getString(R.string.trash_bin))
+        menu.add(0, 103, 4, getString(R.string.settings_title)).apply { setIcon(R.drawable.ic_settings); setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS) }
         return true
     }
 
@@ -1012,6 +1043,7 @@ class HomeActivity : AppCompatActivity() {
             103 -> settingsLauncher.launch(Intent(this, SettingsActivity::class.java))
             104 -> { selectedKeys.clear(); adapter.currentItems().forEach { selectedKeys.add(it.key) }; render() }
             105 -> enterSelectionMode(null)
+            108 -> openGlobalSearch()
             106 -> NotebookDialogs.showDeleteConfirm(this, getString(R.string.empty_trash_title), getString(R.string.empty_trash_msg)) {
                 val ids = library.emptyTrash()
                 val libSnap = Library(library.folders.toList(), library.notes.toList(), library.tags.toList())

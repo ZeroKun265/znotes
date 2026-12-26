@@ -695,6 +695,7 @@
     <string name="tool_laser_pointer">Puntatore laser</string>
     <string name="tool_shapes">Forme</string>
     <string name="tool_text_box">Casella di testo</string>
+    <string name="tool_latex_formula">Formula LaTeX</string>
     <string name="tool_sticky_note">Post-it</string>
     <string name="tool_insert_image">Inserisci immagine</string>
     <string name="tool_stickers">Adesivi</string>
@@ -880,4 +881,113 @@
     <string name="sticker_xy_axes">Assi XY</string>
     <string name="sticker_heart">Cuore</string>
     <string name="sticker_pin">Puntina</string>
+
+    <!-- Z-Order, Stylus Debugger, Credits & Keyboard Shortcuts -->
+    <string name="action_order">Ordine ▾</string>
+    <string name="zorder_bring_to_front">Porta in primo piano</string>
+    <string name="zorder_bring_forward">Porta avanti</string>
+    <string name="zorder_send_backward">Porta indietro</string>
+    <string name="zorder_send_to_back">Porta sullo sfondo</string>
+
+    <string name="stylus_debug_title">Debugger eventi stilo</string>
+    <string name="stylus_debug_sub">Ispeziona pulsanti, tasti, hover e tocchi grezzi</string>
+    <string name="stylus_debug_pad_hint">Passa con la penna, tocca o premi il pulsante stilo qui</string>
+    <string name="stylus_debug_devices_header">Dispositivi di input connessi:</string>
+    <string name="stylus_debug_no_devices">(nessun dispositivo stilo o tastiera rilevato)</string>
+    <string name="stylus_debug_events_header">Registro eventi in diretta:</string>
+    <string name="stylus_debug_waiting">In attesa di eventi di input…</string>
+    <string name="stylus_debug_copy_log">Copia registro</string>
+    <string name="stylus_debug_copied">Registro copiato negli appunti</string>
+
+    <string name="credits_title">Licenze e crediti</string>
+    <string name="credits_sub">Licenza GPL v3 e componenti open-source</string>
+    <string name="credit_znotes_body">GNU General Public License v3.0 (GPL-3.0) — Creata da ZeroKun265 (github.com/ZeroKun265/znotes)</string>
+    <string name="credit_mathjax_body">Licenza Apache 2.0 — The MathJax Consortium (rendering LaTeX-to-SVG offline integrato)</string>
+    <string name="credit_ort_body">Licenza MIT — Microsoft (runtime di inferenza ONNX locale offline)</string>
+    <string name="credit_ocr_models_title">Modelli OCR e Matematica offline opzionali</string>
+    <string name="credit_ocr_models_body">PaddleOCR PP-OCRv5 (Apache-2.0), Pix2Text MFR 1.5 (MIT), UniMERNet (Apache-2.0, OpenDataLab), TeXlet (MIT)</string>
+
+    <string name="keyboard_shortcuts_title">Scorciatoie da tastiera</string>
+    <string name="keyboard_shortcuts_sub">Comandi per tastiera fisica nell\'editor</string>
+    <string name="ks_undo">Annulla</string>
+    <string name="ks_redo">Ripeti</string>
+    <string name="ks_clipboard">Copia / Taglia / Incolla</string>
+    <string name="ks_duplicate">Duplica selezione</string>
+    <string name="ks_delete">Elimina elementi selezionati</string>
+    <string name="ks_deselect">Deseleziona / Esci da lettura</string>
+    <string name="ks_search">Cerca nel quaderno</string>
+    <string name="ks_zoom">Ingrandisci / Riduci / Reimposta zoom</string>
+    <string name="ks_page_nav">Pagina precedente / successiva</string>
+    <string name="ks_tool_slots">Passa allo strumento 1–9</string>
+
+    <!-- Outline / TOC Editor -->
+    <string name="outline_add_entry">+ Aggiungi voce indice</string>
+    <string name="outline_edit_entry">Modifica voce indice</string>
+    <string name="outline_entry_title_label">Titolo</string>
+    <string name="outline_title_hint">Titolo capitolo o sezione</string>
+    <string name="outline_entry_page_label">Pagina (1–%1$d)</string>
+    <string name="outline_page_hint">Pagina 1–%1$d</string>
+    <string name="outline_entry_level_label">Livello titolo</string>
+    <string name="outline_level_n">Livello %1$d</string>
+    <string name="outline_move_up">Sposta su</string>
+    <string name="outline_move_down">Sposta giù</string>
+    <string name="outline_indent">Aumenta rientro</string>
+    <string name="outline_outdent">Riduci rientro</string>
+
+    <!-- Custom Templates & Custom Covers -->
+    <string name="custom_templates_label">Modelli personalizzati</string>
+    <string name="custom_template_import_btn">+ Importa (Immagine / PDF)</string>
+    <string name="custom_templates_empty_hint">Nessun modello personalizzato. Importa un\'immagine o una pagina PDF.</string>
+    <string name="custom_template_imported">Modello “%1$s” importato</string>
+    <string name="custom_template_delete_title">Eliminare modello personalizzato?</string>
+    <string name="custom_cover_import_btn">+ Importa copertina (Immagine / PDF)</string>
+    <string name="custom_cover_imported">Copertina “%1$s” importata</string>
+    <string name="custom_cover_delete_title">Eliminare copertina personalizzata?</string>
+    <string name="custom_media_delete_msg">Rimuovere “%1$s” dalla libreria? I quaderni esistenti mantengono la propria copia incorporata.</string>
+    <string name="custom_media_import_failed">Impossibile importare immagine o PDF</string>
+
+    <!-- Global Search & Opt-In OCR Indexing -->
+    <string name="global_search_menu">Cerca in tutte le note</string>
+    <string name="global_search_title">Cerca in tutte le note</string>
+    <string name="global_search_hint">Cerca testo, LaTeX, indici, PDF, OCR…</string>
+    <string name="global_search_prompt">Digita per cercare titoli, testo, post-it, LaTeX, PDF e scrittura indicizzata.</string>
+    <string name="global_search_searching">Ricerca nei quaderni…</string>
+    <string name="global_search_count">%1$d risultati trovati</string>
+    <string name="search_src_title">Titolo</string>
+    <string name="search_src_outline">Indice</string>
+    <string name="search_src_doc">Documento</string>
+    <string name="search_src_ocr">OCR</string>
+    <string name="search_src_image_ocr">OCR Immagine</string>
+    <string name="search_filters_title">Origini di ricerca</string>
+    <string name="search_filters_all">Filtri: Tutti ▾</string>
+    <string name="search_filters_count">Filtri: %1$d/%2$d ▾</string>
+    <string name="search_filters_select_all">Seleziona tutti</string>
+    <string name="search_filter_titles">Titoli note</string>
+    <string name="search_filter_ocr">Scrittura a mano (OCR)</string>
+    <string name="search_filter_image_ocr">Immagini (OCR)</string>
+    <string name="search_filter_text">Caselle di testo</string>
+    <string name="search_filter_sticky">Post-it</string>
+    <string name="search_filter_latex">Formule LaTeX</string>
+    <string name="search_filter_outlines">Indice / Sommario</string>
+    <string name="search_filter_links">Collegamenti</string>
+    <string name="search_filter_document">Testo libro / documento importato</string>
+    <string name="ocr_bg_index_title">Indicizzazione OCR in background</string>
+    <string name="ocr_bg_index_sub">Opzionale: indicizza offline le pagine scritte a mano dopo il salvataggio per renderle ricercabili</string>
+    <string name="ocr_index_notebook_btn">Indicizza scrittura (OCR)</string>
+    <string name="ocr_indexing_progress">Indicizzazione pagina %1$d di %2$d…</string>
+    <string name="ocr_index_done_toast">Scrittura indicizzata su %1$d pagine</string>
+    <string name="ocr_index_status_tap">Indice OCR pronto su %1$d pagine — tocca per vedere</string>
+    <string name="ocr_indexed_preview_title">Scrittura indicizzata (OCR)</string>
+    <string name="ocr_index_chip_count">OCR: %1$d pag.</string>
+    <string name="search_fuzzy_toggle">Ricerca fuzzy</string>
+    <string name="search_notebook_prompt">Cerca testo, post-it, LaTeX, indici, PDF o scrittura OCR.</string>
+    <string name="search_fuzzy_tip">Attiva “Ricerca fuzzy” per trovare refusi, accenti mancanti o scrittura imprecisa.</string>
+    <string name="search_try_fuzzy_tip">Prova ad attivare “Ricerca fuzzy” per refusi o scrittura OCR imprecisa.</string>
+    <string name="search_try_ocr_tip">Cerchi testo scritto a mano? Tocca “Indicizza scrittura (OCR)” sopra.</string>
+
+    <!-- Export Options Polish -->
+    <string name="export_page_range_label">Intervallo pagine (1–%1$d, vuoto = tutte)</string>
+    <string name="export_page_range_hint">es. 1-3, 5, 8-%1$d</string>
+    <string name="export_include_annotations">Includi inchiostro e annotazioni</string>
+    <string name="export_invalid_range">Intervallo pagine non valido</string>
 </resources>

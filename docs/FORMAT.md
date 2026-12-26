@@ -6,6 +6,9 @@ App data under filesDir:
     settings.json         user settings
     notes/<id>.onote      one notebook or whiteboard each
     notes/pdf_<id>.pdf    local zero-copy sidecar PDFs (bundled into assets/source.pdf on .onote export)
+    custom_templates/     user-imported custom template PNGs + manifest.json
+    custom_covers/        user-imported custom cover PNGs + manifest.json
+    stickers/             user-imported custom sticker PNGs + manifest.json
 
 library.json
     {"version":1,
@@ -20,21 +23,23 @@ library.json
 
 .onote: a ZIP with UTF-8 JSON
     manifest.json         {"format":"onote","version":1,"pages":2,"kind":"notebook","cover":"none",
+                           "customCoverId":null,
                            "turnHorizontal":false,"twoPageSpread":false,"autoAddPage":false,
                            "smartDarkInversion":false,"allTapeRevealed":false,
                            "lockPinHash":null,"outlines":[],"audioClips":[],
                            "defaultTemplate":{"template":"dots","spacing":40.0,
                                               "patternColor":"#FF808080","paperColor":"#FFFFFFFF",
-                                              "pageSize":"A4","orientation":"PORTRAIT"}}
+                                              "pageSize":"A4","orientation":"PORTRAIT",
+                                              "customTemplateId":null}}
     pages/1.json ...      numbered from 1, in order
         {"width":1000,"height":1414,"template":"dots","patternSpacing":40.0,
          "patternColor":"#FF808080","paperColor":"#FFFFFFFF","backgroundAsset":null,
          "pdfAssetPath":null,"pdfPageIndex":null,
-         "bookmarked":false,"extractedText":"","isCover":false,"coverStyle":"none",
+         "bookmarked":false,"extractedText":"","ocrText":"","imageOcrText":"","isCover":false,"coverStyle":"none",
          "activeLayerId":"layer_1",
          "layers":[{"id":"layer_1","name":"Layer 1","visible":true,"locked":false}],
          "objects":[{"id":"uuid","kind":"text|image|sticker|sticky_note|link|shape|latex",
-                     "x":100,"y":120,"width":300,"height":140,"layerId":"layer_1","assetPath":null,"stickerId":null,"svgMarkup":null,
+                     "x":100,"y":120,"width":300,"height":140,"layerId":"layer_1","assetPath":null,"stickerId":null,"svgMarkup":null,"aboveInk":false,
                      "text":"","color":"#FF000000","bgColor":"#00000000","fontSize":28.0,
                      "bold":false,"italic":false,"underline":false,"strikethrough":false,
                      "linkUrl":null,"linkPageIndex":null,"collapsed":false,"isBookmark":false,"rotation":0.0,
@@ -76,10 +81,10 @@ library.json
                   "palettes":[{"id":"classic","name":"Classic","colors":[...]}],
                   "toolPresets":[{"id":"...","slot":"FOUNTAIN","iconColor":0,"paletteId":"classic","color":-15658735,"width":4.5,"quickSizes":[2.5,4.5,8.0],"roundCap":true,"feather":0.5,"tapePattern":"STRIPED",...}],
                   "activeToolPresetId":"preset_fountain",
-                  "defaultNotebookTemplate":{"template":"RULE","spacing":40.0,...},"defaultNotebookCover":"NONE",
+                  "defaultNotebookTemplate":{"template":"RULE","spacing":40.0,...},"defaultNotebookCover":"NONE","defaultNotebookCustomCoverId":null,
                   "globalQuickSizes":[3.0,6.0,16.0],"lastEditorSettingsTab":0,"hasStylusEverBeenUsed":false,
                   "openTabNoteIds":[],"tabGroups":[],"lastNotebookPositions":{},"videoFavorites":[],
                   "ocrTextModelId":"ppocr_v5_latin","ocrMathModelId":"pix2text_mfr_15",
-                  "ocrFuzzyCleanupLevel":2,"ocrLanguage":"auto","ocrCustomShorthands":{...},
+                  "ocrFuzzyCleanupLevel":2,"ocrLanguage":"auto","ocrCustomShorthands":{...},"ocrBackgroundIndexing":false,
                   "trashRetention":"INSTANT|DAYS_7|DAYS_14|DAYS_30|DAYS_60|DAYS_90|NEVER"}
 - Readers ignore unknown keys, coerce unknown enum/null fields to defaults, and reject a newer version.

@@ -1,6 +1,7 @@
 package com.zerokun265.znotes
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
@@ -10,19 +11,28 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.R as MaterialR
 import com.zerokun265.znotes.core.ColorHex
 import com.zerokun265.znotes.core.CoverStyle
 
+private sealed class CoverOption {
+    data class BuiltIn(val style: CoverStyle) : CoverOption()
+    data class Custom(val item: CustomMediaItem) : CoverOption()
+}
+
 /**
- * Visual Material 3 notebook cover selector rendering miniature book covers
- * with their real color, spine band, decorative label plate, and selection badge.
+ * Visual Material 3 notebook cover selector rendering built-in book covers
+ * AND user-imported custom image/PDF covers (with live thumbnails, import button,
+ * and long-press delete).
  */
 object CoverPickerDialog {
 
@@ -31,42 +41,115 @@ object CoverPickerDialog {
         title: String,
         current: CoverStyle,
         includeNone: Boolean = true,
-        onSelected: (CoverStyle) -> Unit
+        currentCustomCoverId: String? = null,
+        onSelected: (style: CoverStyle, customCoverId: String?) -> Unit
     ) {
-        val items = if (includeNone) CoverStyle.entries else CoverStyle.entries.filter { it != CoverStyle.NONE }
         lateinit var dialog: androidx.appcompat.app.AlertDialog
 
         val widthDp = context.resources.displayMetrics.widthPixels / context.resources.displayMetrics.density
         val cols = (widthDp / 120f).toInt().coerceIn(3, 5)
+
+        fun buildOptions(): List<CoverOption> {
+            val builtIns = (if (includeNone) CoverStyle.entries else CoverStyle.entries.filter { it != CoverStyle.NONE })
+                .map { CoverOption.BuiltIn(it) }
+            val customs = CustomMediaStore.list(context, CustomMediaKind.COVER)
+                .map { CoverOption.Custom(it) }
+            return builtIns + customs
+        }
+
         val recycler = RecyclerView(context).apply {
             layoutManager = GridLayoutManager(context, cols)
             val p = UiUtils.dp(context, 12)
-            setPadding(p, UiUtils.dp(context, 8), p, UiUtils.dp(context, 4))
+            setPadding(p, UiUtils.dp(context, 6), p, UiUtils.dp(context, 4))
             clipToPadding = false
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                UiUtils.responsiveHeightPx(context, 0.56f, 200, 380)
+                UiUtils.responsiveHeightPx(context, 0.52f, 200, 380)
             )
-            adapter = CoverGridAdapter(items, current) { chosen ->
-                dialog.dismiss()
-                onSelected(chosen)
-            }
         }
+
+        fun refreshGrid(selectedBuiltIn: CoverStyle = current, selectedCustomId: String? = currentCustomCoverId) {
+            recycler.adapter = CoverGridAdapter(
+                context = context,
+                items = buildOptions(),
+                selectedBuiltIn = selectedBuiltIn,
+                selectedCustomId = selectedCustomId,
+                onPickBuiltIn = { chosen ->
+                    dialog.dismiss()
+                    onSelected(chosen, null)
+                },
+                onPickCustom = { item ->
+                    dialog.dismiss()
+                    onSelected(CoverStyle.NONE, item.id)
+                },
+                onDeleteCustom = { item ->
+                    MaterialAlertDialogBuilder(context)
+                        .setTitle(context.getString(R.string.custom_cover_delete_title))
+                        .setMessage(context.getString(R.string.custom_media_delete_msg, item.name))
+                        .setPositiveButton(context.getString(R.string.action_delete)) { _, _ ->
+                            CustomMediaStore.delete(context, CustomMediaKind.COVER, item.id)
+                            refreshGrid(selectedBuiltIn, if (selectedCustomId == item.id) null else selectedCustomId)
+                        }
+                        .setNegativeButton(context.getString(R.string.cancel), null)
+                        .show()
+                }
+            )
+        }
+
+        val importRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(UiUtils.dp(context, 14), UiUtils.dp(context, 8), UiUtils.dp(context, 14), UiUtils.dp(context, 4))
+        }
+        importRow.addView(MaterialButton(context, null, MaterialR.attr.materialButtonTonalStyle).apply {
+            text = context.getString(R.string.custom_cover_import_btn)
+            textSize = 12.5f
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            setOnClickListener {
+                val ok = CustomMediaStore.launchImportPicker(context, CustomMediaKind.COVER) { imported ->
+                    if (imported == null) {
+                        Toast.makeText(context, context.getString(R.string.custom_media_import_failed), Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(context, context.getString(R.string.custom_cover_imported, imported.name), Toast.LENGTH_SHORT).show()
+                        refreshGrid(CoverStyle.NONE, imported.id)
+                    }
+                }
+                if (!ok) {
+                    Toast.makeText(context, context.getString(R.string.custom_media_import_failed), Toast.LENGTH_SHORT).show()
+                }
+            }
+        })
+
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(importRow)
+            addView(recycler)
+        }
+        refreshGrid()
 
         dialog = MaterialAlertDialogBuilder(context)
             .setTitle(title)
-            .setView(recycler)
+            .setView(container)
             .setNegativeButton(context.getString(R.string.cancel), null)
             .show()
     }
 
     private class CoverGridAdapter(
-        private val items: List<CoverStyle>,
-        private val selected: CoverStyle,
-        private val onPick: (CoverStyle) -> Unit
+        private val context: Context,
+        private val items: List<CoverOption>,
+        private val selectedBuiltIn: CoverStyle,
+        private val selectedCustomId: String?,
+        private val onPickBuiltIn: (CoverStyle) -> Unit,
+        private val onPickCustom: (CustomMediaItem) -> Unit,
+        private val onDeleteCustom: (CustomMediaItem) -> Unit
     ) : RecyclerView.Adapter<CoverGridAdapter.Holder>() {
 
-        class Holder(val card: MaterialCardView, val preview: CoverSwatchView, val label: TextView) : RecyclerView.ViewHolder(card)
+        class Holder(
+            val card: MaterialCardView,
+            val preview: CoverSwatchView,
+            val customImg: ImageView,
+            val label: TextView
+        ) : RecyclerView.ViewHolder(card)
 
         override fun getItemCount(): Int = items.size
 
@@ -85,9 +168,25 @@ object CoverPickerDialog {
                 val p = UiUtils.dp(ctx, 8)
                 setPadding(p, p, p, UiUtils.dp(ctx, 6))
             }
-            val preview = CoverSwatchView(ctx).apply {
+            val box = android.widget.FrameLayout(ctx).apply {
                 layoutParams = LinearLayout.LayoutParams(UiUtils.dp(ctx, 68), UiUtils.dp(ctx, 90))
             }
+            val preview = CoverSwatchView(ctx).apply {
+                layoutParams = android.widget.FrameLayout.LayoutParams(
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            }
+            val customImg = ImageView(ctx).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                visibility = View.GONE
+                layoutParams = android.widget.FrameLayout.LayoutParams(
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            }
+            box.addView(preview)
+            box.addView(customImg)
             val label = TextView(ctx).apply {
                 textSize = 11.5f
                 gravity = Gravity.CENTER
@@ -95,20 +194,44 @@ object CoverPickerDialog {
                 ellipsize = TextUtils.TruncateAt.END
                 setPadding(0, UiUtils.dp(ctx, 5), 0, 0)
             }
-            col.addView(preview)
+            col.addView(box)
             col.addView(label)
             card.addView(col)
-            return Holder(card, preview, label)
+            return Holder(card, preview, customImg, label)
         }
 
         override fun onBindViewHolder(holder: Holder, position: Int) {
-            val style = items[position]
             val ctx = holder.card.context
-            val isSel = style == selected
-            holder.preview.style = style
-            holder.preview.isSelectedCover = isSel
-            holder.preview.invalidate()
-            holder.label.text = LocalizedLabels.coverStyle(ctx, style)
+            when (val opt = items[position]) {
+                is CoverOption.BuiltIn -> {
+                    val style = opt.style
+                    val isSel = selectedCustomId == null && style == selectedBuiltIn
+                    holder.preview.visibility = View.VISIBLE
+                    holder.customImg.visibility = View.GONE
+                    holder.preview.style = style
+                    holder.preview.isSelectedCover = isSel
+                    holder.preview.invalidate()
+                    holder.label.text = LocalizedLabels.coverStyle(ctx, style)
+                    styleSelection(holder, ctx, isSel)
+                    holder.card.setOnClickListener { onPickBuiltIn(style) }
+                    holder.card.setOnLongClickListener(null)
+                }
+                is CoverOption.Custom -> {
+                    val item = opt.item
+                    val isSel = selectedCustomId == item.id
+                    holder.preview.visibility = View.GONE
+                    holder.customImg.visibility = View.VISIBLE
+                    val bmp: Bitmap? = CustomMediaStore.loadThumbnail(context, CustomMediaKind.COVER, item.id, maxPx = 220)
+                    holder.customImg.setImageBitmap(bmp)
+                    holder.label.text = item.name
+                    styleSelection(holder, ctx, isSel)
+                    holder.card.setOnClickListener { onPickCustom(item) }
+                    holder.card.setOnLongClickListener { onDeleteCustom(item); true }
+                }
+            }
+        }
+
+        private fun styleSelection(holder: Holder, ctx: Context, isSel: Boolean) {
             holder.label.setTypeface(null, if (isSel) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
             holder.label.setTextColor(
                 if (isSel) UiUtils.colorPrimary(ctx)
@@ -119,7 +242,6 @@ object CoverPickerDialog {
                 if (isSel) UiUtils.colorPrimary(ctx)
                 else UiUtils.themeColor(ctx, MaterialR.attr.colorOutlineVariant, Color.LTGRAY)
             )
-            holder.card.setOnClickListener { onPick(style) }
         }
     }
 
@@ -161,12 +283,10 @@ object CoverPickerDialog {
                 (Color.blue(baseColor) * 0.72f).toInt().coerceIn(0, 255)
             )
 
-            // Main cover body
             paint.style = Paint.Style.FILL
             paint.color = baseColor
             canvas.drawRoundRect(rect, rad, rad, paint)
 
-            // Left bookbinding spine strip
             val spineW = rect.width() * 0.17f
             paint.color = spineColor
             canvas.save()
@@ -174,13 +294,11 @@ object CoverPickerDialog {
             canvas.drawRoundRect(rect, rad, rad, paint)
             canvas.restore()
 
-            // Subtle vertical crease beside spine
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = UiUtils.dpF(context, 1f)
             paint.color = Color.argb(60, 255, 255, 255)
             canvas.drawLine(rect.left + spineW + 1f, rect.top + 3f, rect.left + spineW + 1f, rect.bottom - 3f, paint)
 
-            // Decorative title plate
             paint.style = Paint.Style.FILL
             paint.color = Color.argb(225, 255, 255, 255)
             val plateL = rect.left + spineW + rect.width() * 0.11f
@@ -189,7 +307,6 @@ object CoverPickerDialog {
             val plateB = rect.top + rect.height() * 0.44f
             canvas.drawRoundRect(RectF(plateL, plateT, plateR, plateB), UiUtils.dpF(context, 4f), UiUtils.dpF(context, 4f), paint)
 
-            // Subtle border
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = UiUtils.dpF(context, 1f)
             paint.color = Color.argb(55, 0, 0, 0)

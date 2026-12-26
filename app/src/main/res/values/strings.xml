@@ -695,6 +695,7 @@
     <string name="tool_laser_pointer">Laser Pointer</string>
     <string name="tool_shapes">Shapes</string>
     <string name="tool_text_box">Text Box</string>
+    <string name="tool_latex_formula">LaTeX Formula</string>
     <string name="tool_sticky_note">Sticky Note</string>
     <string name="tool_insert_image">Insert Image</string>
     <string name="tool_stickers">Stickers</string>
@@ -880,4 +881,113 @@
     <string name="sticker_xy_axes">XY Axes</string>
     <string name="sticker_heart">Heart</string>
     <string name="sticker_pin">Pin</string>
+
+    <!-- Z-Order, Stylus Debugger, Credits & Keyboard Shortcuts -->
+    <string name="action_order">Order ▾</string>
+    <string name="zorder_bring_to_front">Bring to Front</string>
+    <string name="zorder_bring_forward">Bring Forward</string>
+    <string name="zorder_send_backward">Send Backward</string>
+    <string name="zorder_send_to_back">Send to Back</string>
+
+    <string name="stylus_debug_title">Stylus Event Debugger</string>
+    <string name="stylus_debug_sub">Inspect raw button, key, hover &amp; touch events</string>
+    <string name="stylus_debug_pad_hint">Hover, tap, or press your stylus button here</string>
+    <string name="stylus_debug_devices_header">Connected input devices:</string>
+    <string name="stylus_debug_no_devices">(no stylus or keyboard devices reported)</string>
+    <string name="stylus_debug_events_header">Live event log:</string>
+    <string name="stylus_debug_waiting">Waiting for input events…</string>
+    <string name="stylus_debug_copy_log">Copy Log</string>
+    <string name="stylus_debug_copied">Debug log copied to clipboard</string>
+
+    <string name="credits_title">Licenses &amp; Credits</string>
+    <string name="credits_sub">GPL v3 license and open-source components</string>
+    <string name="credit_znotes_body">GNU General Public License v3.0 (GPL-3.0) — Created by ZeroKun265 (github.com/ZeroKun265/znotes)</string>
+    <string name="credit_mathjax_body">Apache License 2.0 — The MathJax Consortium (bundled offline LaTeX-to-SVG rendering)</string>
+    <string name="credit_ort_body">MIT License — Microsoft (offline on-device ONNX inference runtime)</string>
+    <string name="credit_ocr_models_title">Optional Offline OCR &amp; Math Models</string>
+    <string name="credit_ocr_models_body">PaddleOCR PP-OCRv5 (Apache-2.0), Pix2Text MFR 1.5 (MIT), UniMERNet (Apache-2.0, OpenDataLab), TeXlet (MIT)</string>
+
+    <string name="keyboard_shortcuts_title">Keyboard Shortcuts</string>
+    <string name="keyboard_shortcuts_sub">Hardware keyboard commands in the editor</string>
+    <string name="ks_undo">Undo</string>
+    <string name="ks_redo">Redo</string>
+    <string name="ks_clipboard">Copy / Cut / Paste</string>
+    <string name="ks_duplicate">Duplicate selection</string>
+    <string name="ks_delete">Delete selected item(s)</string>
+    <string name="ks_deselect">Clear selection / Exit reading mode</string>
+    <string name="ks_search">Search inside notebook</string>
+    <string name="ks_zoom">Zoom in / out / Reset zoom</string>
+    <string name="ks_page_nav">Previous / Next page</string>
+    <string name="ks_tool_slots">Switch to toolbar slot 1–9</string>
+
+    <!-- Outline / TOC Editor -->
+    <string name="outline_add_entry">+ Add Outline Entry</string>
+    <string name="outline_edit_entry">Edit Outline Entry</string>
+    <string name="outline_entry_title_label">Title</string>
+    <string name="outline_title_hint">Chapter or section title</string>
+    <string name="outline_entry_page_label">Page (1–%1$d)</string>
+    <string name="outline_page_hint">Page 1–%1$d</string>
+    <string name="outline_entry_level_label">Heading level</string>
+    <string name="outline_level_n">Level %1$d</string>
+    <string name="outline_move_up">Move Up</string>
+    <string name="outline_move_down">Move Down</string>
+    <string name="outline_indent">Indent (Sub-section)</string>
+    <string name="outline_outdent">Outdent</string>
+
+    <!-- Custom Templates & Custom Covers -->
+    <string name="custom_templates_label">Custom Templates</string>
+    <string name="custom_template_import_btn">+ Import (Image / PDF)</string>
+    <string name="custom_templates_empty_hint">No custom templates yet. Import any image or PDF page.</string>
+    <string name="custom_template_imported">Template “%1$s” imported</string>
+    <string name="custom_template_delete_title">Delete Custom Template?</string>
+    <string name="custom_cover_import_btn">+ Import Custom Cover (Image / PDF)</string>
+    <string name="custom_cover_imported">Cover “%1$s” imported</string>
+    <string name="custom_cover_delete_title">Delete Custom Cover?</string>
+    <string name="custom_media_delete_msg">Remove “%1$s” from your library? Existing notebooks keep their embedded copy.</string>
+    <string name="custom_media_import_failed">Could not import image or PDF</string>
+
+    <!-- Global Search & Opt-In OCR Indexing -->
+    <string name="global_search_menu">Search All Notes</string>
+    <string name="global_search_title">Search Across All Notes</string>
+    <string name="global_search_hint">Search text, LaTeX, outlines, PDFs, OCR…</string>
+    <string name="global_search_prompt">Type to search titles, text, sticky notes, LaTeX, PDFs, and indexed handwriting.</string>
+    <string name="global_search_searching">Searching notebooks…</string>
+    <string name="global_search_count">%1$d match(es) found</string>
+    <string name="search_src_title">Title</string>
+    <string name="search_src_outline">Outline</string>
+    <string name="search_src_doc">Document</string>
+    <string name="search_src_ocr">OCR</string>
+    <string name="search_src_image_ocr">Image OCR</string>
+    <string name="search_filters_title">Search Sources</string>
+    <string name="search_filters_all">Filters: All ▾</string>
+    <string name="search_filters_count">Filters: %1$d/%2$d ▾</string>
+    <string name="search_filters_select_all">Select All</string>
+    <string name="search_filter_titles">Note Titles</string>
+    <string name="search_filter_ocr">Handwriting (OCR)</string>
+    <string name="search_filter_image_ocr">Images (OCR)</string>
+    <string name="search_filter_text">Text Boxes</string>
+    <string name="search_filter_sticky">Sticky Notes</string>
+    <string name="search_filter_latex">LaTeX Formulas</string>
+    <string name="search_filter_outlines">Outlines / TOC</string>
+    <string name="search_filter_links">Links</string>
+    <string name="search_filter_document">Imported Book / Document Text</string>
+    <string name="ocr_bg_index_title">Background Handwriting OCR Index</string>
+    <string name="ocr_bg_index_sub">Opt-in: index handwritten pages offline after saving so notes become searchable</string>
+    <string name="ocr_index_notebook_btn">Index Handwriting (OCR)</string>
+    <string name="ocr_indexing_progress">Indexing page %1$d of %2$d…</string>
+    <string name="ocr_index_done_toast">Indexed handwriting on %1$d page(s)</string>
+    <string name="ocr_index_status_tap">OCR index ready on %1$d page(s) — tap to inspect</string>
+    <string name="ocr_indexed_preview_title">Indexed Handwriting (OCR)</string>
+    <string name="ocr_index_chip_count">OCR: %1$d pg</string>
+    <string name="search_fuzzy_toggle">Fuzzy match</string>
+    <string name="search_notebook_prompt">Search text, stickies, LaTeX, outlines, PDFs, or OCR handwriting.</string>
+    <string name="search_fuzzy_tip">Enable “Fuzzy match” to find typos, missing accents, or rough handwriting.</string>
+    <string name="search_try_fuzzy_tip">Try enabling “Fuzzy match” for typos or rough OCR handwriting.</string>
+    <string name="search_try_ocr_tip">Looking for handwriting? Tap “Index Handwriting (OCR)” above.</string>
+
+    <!-- Export Options Polish -->
+    <string name="export_page_range_label">Page range (1–%1$d, leave blank for all)</string>
+    <string name="export_page_range_hint">e.g. 1-3, 5, 8-%1$d</string>
+    <string name="export_include_annotations">Include ink &amp; annotations</string>
+    <string name="export_invalid_range">Invalid page range</string>
 </resources>

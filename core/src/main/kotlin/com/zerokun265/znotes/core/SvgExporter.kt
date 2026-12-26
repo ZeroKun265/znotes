@@ -28,6 +28,7 @@ object SvgExporter {
         doc: NotebookDoc,
         pageIndex: Int,
         highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL,
+        includeAnnotations: Boolean = true,
         pdfPagePngLookup: (Int) -> ByteArray? = { null }
     ): String {
         val safeIdx = pageIndex.coerceIn(0, (doc.pages.size - 1).coerceAtLeast(0))
@@ -40,6 +41,7 @@ object SvgExporter {
             pageIndex = safeIdx,
             idPrefix = "",
             highlighterBlendMode = highlighterBlendMode,
+            includeAnnotations = includeAnnotations,
             pdfBgBytes = pdfPagePngLookup(safeIdx),
             defs = defs,
             body = body
@@ -66,34 +68,40 @@ object SvgExporter {
     fun exportDocument(
         doc: NotebookDoc,
         highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL,
+        pageIndices: List<Int>? = null,
+        includeAnnotations: Boolean = true,
         pdfPagePngLookup: (Int) -> ByteArray? = { null }
     ): String {
-        val pages = doc.pages.ifEmpty { listOf(Page()) }
-        val maxW = pages.maxOf { it.width }.coerceAtLeast(100f)
+        val allPages = doc.pages.ifEmpty { listOf(Page()) }
+        val selectedIndices = (pageIndices?.filter { it in allPages.indices }?.ifEmpty { null })
+            ?: allPages.indices.toList()
+        val pages = selectedIndices.map { it to allPages[it] }
+        val maxW = pages.maxOf { it.second.width }.coerceAtLeast(100f)
         val defs = StringBuilder()
         val namedView = StringBuilder()
         val body = StringBuilder(pages.size * 6144)
 
         var yCursor = 0f
-        pages.forEachIndexed { idx, page ->
+        pages.forEachIndexed { outPos, (origIdx, page) ->
             val xOff = (maxW - page.width) * 0.5f
             namedView.append(
-                """    <inkscape:page x="${fmt(xOff)}" y="${fmt(yCursor)}" width="${fmt(page.width)}" height="${fmt(page.height)}" id="inkscape_page_${idx + 1}"/>"""
+                """    <inkscape:page x="${fmt(xOff)}" y="${fmt(yCursor)}" width="${fmt(page.width)}" height="${fmt(page.height)}" id="inkscape_page_${outPos + 1}"/>"""
             ).append('\n')
 
             val pageBody = StringBuilder(4096)
             renderPageContent(
                 doc = doc,
                 page = page,
-                pageIndex = idx,
-                idPrefix = "p${idx}_",
+                pageIndex = origIdx,
+                idPrefix = "p${outPos}_",
                 highlighterBlendMode = highlighterBlendMode,
-                pdfBgBytes = pdfPagePngLookup(idx),
+                includeAnnotations = includeAnnotations,
+                pdfBgBytes = pdfPagePngLookup(origIdx),
                 defs = defs,
                 body = pageBody
             )
 
-            body.append("""  <g id="page-${idx + 1}" transform="translate(${fmt(xOff)}, ${fmt(yCursor)})">""").append('\n')
+            body.append("""  <g id="page-${outPos + 1}" transform="translate(${fmt(xOff)}, ${fmt(yCursor)})">""").append('\n')
             body.append(pageBody)
             body.append("  </g>\n")
             yCursor += page.height + PAGE_GAP
@@ -120,6 +128,7 @@ object SvgExporter {
         @Suppress("UNUSED_PARAMETER") pageIndex: Int,
         idPrefix: String,
         highlighterBlendMode: HighlighterBlendMode,
+        includeAnnotations: Boolean,
         pdfBgBytes: ByteArray?,
         defs: StringBuilder,
         body: StringBuilder
@@ -187,7 +196,12 @@ object SvgExporter {
 
         val bgGroupId = if (idPrefix.isEmpty()) "background" else "${idPrefix}background"
         body.append("""  <g id="$bgGroupId" clip-path="url(#$clipId)">""").append('\n')
-        if (page.isCover && page.coverStyle != CoverStyle.NONE) {
+        val coverImgBytes = if (page.isCover) page.backgroundAsset?.let { doc.assets[it] } else null
+        if (page.isCover && coverImgBytes != null && coverImgBytes.isNotEmpty()) {
+            val b64 = Base64.getEncoder().encodeToString(coverImgBytes)
+            val dataUri = "data:image/png;base64,$b64"
+            body.append("""    <image x="0" y="0" width="$w" height="$h" preserveAspectRatio="none" href="$dataUri" xlink:href="$dataUri"/>""").append('\n')
+        } else if (page.isCover && page.coverStyle != CoverStyle.NONE) {
             appendCoverBackground(body, page)
         } else {
             val paperColor = if (dark) SmartDarkColors.invertPaper(page.paperColor) else page.paperColor
@@ -202,11 +216,14 @@ object SvgExporter {
         }
         body.append("  </g>\n")
 
+        if (!includeAnnotations) return
+
         var gradCounter = 0
         visibleLayers.forEach { layer ->
             val lid = xmlEscape("$idPrefix${layer.id}")
             body.append("""  <g id="$lid" data-name="${xmlEscape(layer.name)}" clip-path="url(#$clipId)">""").append('\n')
-            page.objects.filter { it.layerId == layer.id }.forEach { obj ->
+            val layerObjects = page.objects.filter { it.layerId == layer.id }
+            layerObjects.filterNot { it.aboveInk }.forEach { obj ->
                 gradCounter = appendObject(body, defs, doc, obj, dark, idPrefix, gradCounter)
             }
             val layerStrokes = page.strokes.filter { it.layerId == layer.id }
@@ -215,6 +232,9 @@ object SvgExporter {
                     val maskId = strokeMaskMap[layer.id to idx]
                     appendStroke(body, stroke, dark, doc.allTapeRevealed, highlighterBlendMode, tapePatternIds, maskId)
                 }
+            }
+            layerObjects.filter { it.aboveInk }.forEach { obj ->
+                gradCounter = appendObject(body, defs, doc, obj, dark, idPrefix, gradCounter)
             }
             body.append("  </g>\n")
         }

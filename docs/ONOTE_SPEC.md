@@ -149,7 +149,8 @@ Each page file describes dimensions, background/PDF link, layers, embedded objec
       "hasShadow": false,
       "masks": [],
       "layerId": "layer_1",
-      "svgMarkup": null
+      "svgMarkup": null,
+      "aboveInk": false
     }
   ],
   "strokes": [
@@ -190,6 +191,9 @@ Each page file describes dimensions, background/PDF link, layers, embedded objec
 - **`objects[].shapeType`**: `rectangle`, `rounded_rect`, `circle`, `ellipse`, `triangle`, `diamond`, `pentagon`, `hexagon`, `star`, `arrow`
 - **`objects[].masks` *(added in v0.3-rc4, optional)***: Array of non-destructive `EraserMask` cutouts (`{ "width": Float, "points": [...] }`) in page coordinates applied to `shape` objects. Defaults to `[]` if absent.
 - **`objects[].svgMarkup` *(added in v0.3-rc7, optional)***: Standalone MathJax `<svg>...</svg>` vector markup for `latex` formula objects (raw LaTeX source is stored in `text`, crisp raster preview PNG in `assetPath`, ink color in `color`). Defaults to `null` if absent.
+- **`objects[].aboveInk` *(added in v0.4, optional)***: Boolean Z-order flag controlling whether an object renders above strokes (`true`) or below strokes (`false`, default) within its layer.
+- **`page.ocrText` & `page.imageOcrText` *(added in v0.4, optional)***: Opt-in offline OCR text indexes for handwritten strokes (`ocrText`) and embedded images (`imageOcrText`) on this page for fast filterable local/global search. Default to `""` if absent.
+- **`defaultTemplate.customTemplateId` & `manifest.customCoverId` *(added in v0.4, optional)***: Optional IDs linking user-imported custom template/cover presets; the rendered PNG is always embedded in `assets/` and referenced via `page.backgroundAsset` so exported `.onote` files remain 100% self-contained. Defaults to `null` if absent.
 
 ---
 

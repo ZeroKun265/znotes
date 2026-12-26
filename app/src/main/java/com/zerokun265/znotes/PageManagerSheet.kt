@@ -29,6 +29,7 @@ import com.google.android.material.chip.ChipGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.R as MaterialR
 import com.zerokun265.znotes.core.NotebookDoc
+import com.zerokun265.znotes.core.OutlineEditor
 import com.zerokun265.znotes.core.OutlineEntry
 import com.zerokun265.znotes.core.Page
 import com.zerokun265.znotes.core.PageItemKind
@@ -61,10 +62,12 @@ object PageManagerSheet {
         onAddPageWithTemplate: () -> Unit,
         onDuplicatePage: (Int) -> Unit,
         onDeletePage: (Int) -> Unit,
-        onAddOutline: (Int) -> Unit
+        onAddOutline: (Int) -> Unit,
+        onOutlinesChanged: (List<OutlineEntry>) -> Unit = {}
     ) {
         val dialog = BottomSheetDialog(context)
         var tab = BrowserTab.THUMBNAILS
+        var currentOutlines = doc.outlines
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             val p = UiUtils.dp(context, 14)
@@ -106,6 +109,14 @@ object PageManagerSheet {
             isSelectionRequired = true
             chipSpacingHorizontal = UiUtils.dp(context, 6)
         }
+        val outlineAddRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = UiUtils.dp(context, 6)
+            }
+        }
         val listH = UiUtils.responsiveHeightPx(context, 0.64f, 200, 480)
         val recycler = RecyclerView(context).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, listH).apply {
@@ -119,16 +130,106 @@ object PageManagerSheet {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, listH)
         }
 
-        fun refreshList() {
+        lateinit var refreshList: () -> Unit
+
+        fun commitOutlines(next: List<OutlineEntry>) {
+            currentOutlines = next
+            onOutlinesChanged(next)
+            refreshList()
+        }
+
+        fun showOutlineEntryDialog(existingIndex: Int?) {
+            val existing = existingIndex?.let { currentOutlines.getOrNull(it) }
+            val titleInput = android.widget.EditText(context).apply {
+                hint = context.getString(R.string.outline_title_hint)
+                setSingleLine(true)
+                setText(existing?.title ?: context.getString(R.string.section_page_default, currentPageIndex + 1))
+                selectAll()
+            }
+            val pageInput = android.widget.EditText(context).apply {
+                hint = context.getString(R.string.outline_page_hint, doc.pages.size)
+                inputType = android.text.InputType.TYPE_CLASS_NUMBER
+                setText(((existing?.pageIndex ?: currentPageIndex) + 1).toString())
+            }
+            var chosenLevel = existing?.level ?: 0
+            val levelChips = ChipGroup(context).apply {
+                isSingleSelection = true
+                isSelectionRequired = true
+                chipSpacingHorizontal = UiUtils.dp(context, 6)
+            }
+            for (lvl in 0..OutlineEditor.MAX_LEVEL) {
+                levelChips.addView(Chip(context).apply {
+                    id = View.generateViewId()
+                    text = context.getString(R.string.outline_level_n, lvl + 1)
+                    isCheckable = true
+                    isChecked = lvl == chosenLevel
+                    setOnClickListener { chosenLevel = lvl }
+                })
+            }
+            val form = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                val p = UiUtils.dp(context, 20)
+                setPadding(p, UiUtils.dp(context, 10), p, UiUtils.dp(context, 4))
+                addView(TextView(context).apply { text = context.getString(R.string.outline_entry_title_label); textSize = 12f })
+                addView(titleInput)
+                addView(TextView(context).apply {
+                    text = context.getString(R.string.outline_entry_page_label, doc.pages.size)
+                    textSize = 12f
+                    setPadding(0, UiUtils.dp(context, 8), 0, 0)
+                })
+                addView(pageInput)
+                addView(TextView(context).apply {
+                    text = context.getString(R.string.outline_entry_level_label)
+                    textSize = 12f
+                    setPadding(0, UiUtils.dp(context, 8), 0, UiUtils.dp(context, 4))
+                })
+                addView(levelChips)
+            }
+            MaterialAlertDialogBuilder(context)
+                .setTitle(context.getString(if (existing == null) R.string.outline_add_entry else R.string.outline_edit_entry))
+                .setView(form)
+                .setPositiveButton(context.getString(R.string.save)) { _, _ ->
+                    val title = titleInput.text.toString().trim()
+                    if (title.isEmpty()) return@setPositiveButton
+                    val pOne = pageInput.text.toString().trim().toIntOrNull() ?: (currentPageIndex + 1)
+                    val pZero = (pOne - 1).coerceIn(0, (doc.pages.size - 1).coerceAtLeast(0))
+                    val updated = if (existingIndex == null) {
+                        OutlineEditor.add(currentOutlines, title, pZero, chosenLevel, doc.pages.size)
+                    } else {
+                        OutlineEditor.update(currentOutlines, existingIndex, title, pZero, chosenLevel, doc.pages.size)
+                    }
+                    commitOutlines(updated)
+                }
+                .setNegativeButton(context.getString(R.string.cancel), null)
+                .show()
+        }
+
+        outlineAddRow.addView(MaterialButton(context, null, MaterialR.attr.materialButtonTonalStyle).apply {
+            text = context.getString(R.string.outline_add_entry)
+            textSize = 12.5f
+            setOnClickListener { showOutlineEntryDialog(existingIndex = null) }
+        })
+
+        refreshList = {
+            outlineAddRow.visibility = if (tab == BrowserTab.OUTLINES) View.VISIBLE else View.GONE
             when (tab) {
                 BrowserTab.OUTLINES -> {
-                    if (doc.outlines.isEmpty()) {
+                    if (currentOutlines.isEmpty()) {
                         recycler.visibility = View.GONE; emptyMsg.visibility = View.VISIBLE
                         emptyMsg.text = context.getString(R.string.empty_outlines_hint)
                     } else {
                         recycler.visibility = View.VISIBLE; emptyMsg.visibility = View.GONE
                         recycler.layoutManager = LinearLayoutManager(context)
-                        recycler.adapter = OutlineAdapter(doc.outlines) { idx -> dialog.dismiss(); onJumpPage(idx) }
+                        recycler.adapter = OutlineAdapter(
+                            entries = currentOutlines,
+                            onTap = { idx -> dialog.dismiss(); onJumpPage(idx) },
+                            onEdit = { pos -> showOutlineEntryDialog(pos) },
+                            onMoveUp = { pos -> commitOutlines(OutlineEditor.moveUp(currentOutlines, pos)) },
+                            onMoveDown = { pos -> commitOutlines(OutlineEditor.moveDown(currentOutlines, pos)) },
+                            onIndent = { pos -> commitOutlines(OutlineEditor.indent(currentOutlines, pos)) },
+                            onOutdent = { pos -> commitOutlines(OutlineEditor.outdent(currentOutlines, pos)) },
+                            onDelete = { pos -> commitOutlines(OutlineEditor.delete(currentOutlines, pos)) }
+                        )
                     }
                 }
 
@@ -197,9 +298,10 @@ object PageManagerSheet {
             })
         }
         root.addView(tabs)
+        root.addView(outlineAddRow)
         root.addView(recycler)
         root.addView(emptyMsg)
-        UiUtils.attachSheetScrollGuard(dialog, recycler, handle, header, tabs)
+        UiUtils.attachSheetScrollGuard(dialog, recycler, handle, header, tabs, outlineAddRow)
         refreshList()
         dialog.setContentView(root)
         UiUtils.configureBottomSheet(dialog, context)
@@ -303,26 +405,90 @@ object PageManagerSheet {
 
     private class OutlineAdapter(
         private val entries: List<OutlineEntry>,
-        private val onTap: (Int) -> Unit
+        private val onTap: (Int) -> Unit,
+        private val onEdit: (Int) -> Unit,
+        private val onMoveUp: (Int) -> Unit,
+        private val onMoveDown: (Int) -> Unit,
+        private val onIndent: (Int) -> Unit,
+        private val onOutdent: (Int) -> Unit,
+        private val onDelete: (Int) -> Unit
     ) : RecyclerView.Adapter<OutlineAdapter.Holder>() {
-        class Holder(val row: LinearLayout, val title: TextView, val page: TextView) : RecyclerView.ViewHolder(row)
+        class Holder(
+            val card: MaterialCardView,
+            val row: LinearLayout,
+            val title: TextView,
+            val page: TextView,
+            val moreBtn: ImageButton
+        ) : RecyclerView.ViewHolder(card)
+
         override fun getItemCount(): Int = entries.size
+
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
             val ctx = parent.context
+            val card = MaterialCardView(ctx).apply {
+                radius = UiUtils.dpF(ctx, 10f)
+                strokeWidth = UiUtils.dp(ctx, 1)
+                setStrokeColor(UiUtils.themeColor(ctx, MaterialR.attr.colorOutlineVariant, Color.LTGRAY))
+                layoutParams = ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = UiUtils.dp(ctx, 5)
+                }
+            }
             val row = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                setPadding(UiUtils.dp(ctx, 10), UiUtils.dp(ctx, 12), UiUtils.dp(ctx, 10), UiUtils.dp(ctx, 12))
+                setPadding(UiUtils.dp(ctx, 12), UiUtils.dp(ctx, 8), UiUtils.dp(ctx, 6), UiUtils.dp(ctx, 8))
             }
-            val title = TextView(ctx).apply { textSize = 14f; layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) }
-            val page = TextView(ctx).apply { textSize = 12f; setTextColor(UiUtils.themeColor(ctx, MaterialR.attr.colorOnSurfaceVariant, Color.GRAY)) }
-            row.addView(title); row.addView(page)
-            return Holder(row, title, page)
+            val title = TextView(ctx).apply {
+                textSize = 14f
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val page = TextView(ctx).apply {
+                textSize = 12f
+                setTextColor(UiUtils.colorPrimary(ctx))
+                setPadding(UiUtils.dp(ctx, 8), UiUtils.dp(ctx, 2), UiUtils.dp(ctx, 6), UiUtils.dp(ctx, 2))
+            }
+            val moreBtn = ImageButton(ctx).apply {
+                setImageDrawable(ContextCompat.getDrawable(ctx, R.drawable.ic_more_vert))
+                background = null
+                contentDescription = ctx.getString(R.string.desc_page_options)
+                layoutParams = LinearLayout.LayoutParams(UiUtils.dp(ctx, 32), UiUtils.dp(ctx, 32))
+            }
+            row.addView(title); row.addView(page); row.addView(moreBtn)
+            card.addView(row)
+            return Holder(card, row, title, page, moreBtn)
         }
+
         override fun onBindViewHolder(holder: Holder, position: Int) {
+            val ctx = holder.card.context
             val e = entries[position]
-            holder.title.text = "  ".repeat(e.level) + e.title
+            val indentPx = UiUtils.dp(ctx, 12 + e.level * 18)
+            holder.row.setPadding(indentPx, UiUtils.dp(ctx, 8), UiUtils.dp(ctx, 6), UiUtils.dp(ctx, 8))
+            holder.title.text = if (e.level == 0) e.title else "↳ ${e.title}"
+            holder.title.setTypeface(null, if (e.level == 0) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
             holder.page.text = "p.${e.pageIndex + 1}"
-            holder.row.setOnClickListener { onTap(e.pageIndex) }
+            holder.card.setOnClickListener { onTap(e.pageIndex) }
+            holder.moreBtn.setOnClickListener { anchor ->
+                val menu = PopupMenu(ctx, anchor)
+                menu.menu.add(0, 1, 0, ctx.getString(R.string.action_edit))
+                if (position > 0) menu.menu.add(0, 2, 1, ctx.getString(R.string.outline_move_up))
+                if (position < entries.lastIndex) menu.menu.add(0, 3, 2, ctx.getString(R.string.outline_move_down))
+                if (e.level < OutlineEditor.MAX_LEVEL) menu.menu.add(0, 4, 3, ctx.getString(R.string.outline_indent))
+                if (e.level > 0) menu.menu.add(0, 5, 4, ctx.getString(R.string.outline_outdent))
+                menu.menu.add(0, 6, 5, ctx.getString(R.string.action_delete))
+                menu.setOnMenuItemClickListener { item ->
+                    when (item.itemId) {
+                        1 -> onEdit(position)
+                        2 -> onMoveUp(position)
+                        3 -> onMoveDown(position)
+                        4 -> onIndent(position)
+                        5 -> onOutdent(position)
+                        6 -> onDelete(position)
+                    }
+                    true
+                }
+                menu.show()
+            }
         }
     }
 

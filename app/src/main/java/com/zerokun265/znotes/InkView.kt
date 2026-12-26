@@ -31,6 +31,7 @@ import com.zerokun265.znotes.core.TapeDrawMode
 import com.zerokun265.znotes.core.Tool
 import com.zerokun265.znotes.core.ToolPreset
 import com.zerokun265.znotes.core.ViewportBookmark
+import com.zerokun265.znotes.core.ZOrderAction
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
@@ -420,6 +421,14 @@ class InkView(context: Context) : View(context) {
     fun canRedo(): Boolean = model.canRedo()
     fun zoomPercent(): Int = (viewport.zoom * 100f).toInt()
     fun currentZoom(): Float = viewport.zoom
+    fun zoomBy(factor: Float) {
+        if (zoomLocked || width <= 0 || height <= 0) return
+        stopFlingLoop()
+        viewport.zoomAround(factor, width * 0.5f, height * 0.5f)
+        onZoomChanged?.invoke(zoomPercent())
+        onViewportChanged?.invoke()
+        invalidate()
+    }
     fun selectedObject(): PageObject? = model.selectedObject()
     fun selectedObjectPageIndex(): Int = model.selectedObjectPageIdx
     fun hasLassoClipboard(): Boolean = model.hasClipboard()
@@ -590,10 +599,21 @@ class InkView(context: Context) : View(context) {
         }
     }
 
-    fun bringSelectedObjectToFront() {
-        if (model.bringSelectedObjectToFront()) {
-            onHistoryChanged?.invoke(); onDocChanged?.invoke(); invalidate()
-        }
+    fun bringSelectedObjectToFront() = reorderSelectedObject(ZOrderAction.BRING_TO_FRONT)
+
+    fun reorderSelectedObject(action: ZOrderAction): Boolean {
+        if (!model.reorderSelectedObject(action)) return false
+        onHistoryChanged?.invoke(); onDocChanged?.invoke()
+        onObjectSelectedChanged?.invoke(model.selectedObject())
+        invalidate()
+        return true
+    }
+
+    fun reorderLassoSelection(action: ZOrderAction): Boolean {
+        if (!model.reorderSelection(action)) return false
+        onHistoryChanged?.invoke(); onDocChanged?.invoke()
+        invalidate()
+        return true
     }
 
     fun insertObjectOnCurrentPage(obj: PageObject) {

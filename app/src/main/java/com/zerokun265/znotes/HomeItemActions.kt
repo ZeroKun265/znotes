@@ -222,35 +222,15 @@ object HomeItemActions {
             title = activity.getString(R.string.notebook_cover_title),
             current = note.cover,
             includeNone = true
-        ) { chosen ->
+        ) { chosen, customCoverId ->
             Thread {
                 val doc = store.loadDoc(note.id, note.kind)
-                val curPages = doc.pages.toMutableList()
-                val hasCover = curPages.firstOrNull()?.isCover == true
-                val nextPages = when {
-                    chosen == CoverStyle.NONE && hasCover -> {
-                        curPages.removeAt(0)
-                        if (curPages.isEmpty()) curPages.add(Page.fromTemplate(doc.defaultTemplate))
-                        curPages
-                    }
-                    chosen != CoverStyle.NONE && hasCover -> {
-                        val existing = curPages[0]
-                        val bgColor = runCatching { com.zerokun265.znotes.core.ColorHex.parse(chosen.colorHex) }.getOrDefault(existing.paperColor)
-                        curPages[0] = existing.copy(coverStyle = chosen, paperColor = bgColor)
-                        curPages
-                    }
-                    chosen != CoverStyle.NONE && !hasCover -> {
-                        curPages.add(0, Page.coverPage(doc.defaultTemplate, chosen))
-                        curPages
-                    }
-                    else -> curPages
-                }
-                val updatedDoc = doc.copy(cover = chosen, pages = nextPages)
+                val updatedDoc = CustomMediaStore.applyCoverToDoc(activity, doc, chosen, customCoverId)
                 store.saveDoc(note.id, updatedDoc)
                 ThumbnailCache.invalidate(activity, note.id)
                 ThumbnailCache.renderAndSave(activity, note.id, updatedDoc)
                 activity.runOnUiThread {
-                    library.setNoteCover(note.id, chosen)
+                    library.setNoteCover(note.id, updatedDoc.cover)
                     library.updateNoteMeta(note.id, updatedDoc.pages.size)
                     onChanged()
                     Thread { store.save(library) }.start()
@@ -304,17 +284,32 @@ object HomeItemActions {
                         store.save(library)
                         activity.runOnUiThread { onImported(note) }
 
-                        // Thumbnail + PDF outline extraction run quietly in the background
+                        // Thumbnail + PDF outline + searchable PDF text extraction run quietly in the background
                         ThumbnailCache.renderAndSave(activity, note.id, imported.doc)
                         val pdfFile = imported.sidecarPdfFile
                         if (pdfFile != null && pdfFile.exists() && pdfFile.length() <= 120L * 1024L * 1024L) {
-                            val outlines = runCatching {
-                                com.zerokun265.znotes.core.PdfOutlineExtractor.extractOutlines(pdfFile.readBytes())
-                                    .filter { it.pageIndex in imported.doc.pages.indices }
-                            }.getOrDefault(emptyList())
-                            if (outlines.isNotEmpty()) {
-                                val latest = store.loadDoc(note.id, imported.doc.kind)
-                                store.saveDoc(note.id, latest.copy(outlines = outlines))
+                            val pdfBytes = runCatching { pdfFile.readBytes() }.getOrNull()
+                            if (pdfBytes != null) {
+                                val outlines = runCatching {
+                                    com.zerokun265.znotes.core.PdfOutlineExtractor.extractOutlines(pdfBytes)
+                                        .filter { it.pageIndex in imported.doc.pages.indices }
+                                }.getOrDefault(emptyList())
+                                val pageTexts = runCatching {
+                                    com.zerokun265.znotes.core.PdfTextExtractor.extractPageTexts(pdfBytes)
+                                }.getOrDefault(emptyList())
+                                val hasText = pageTexts.any { it.isNotBlank() }
+                                if (outlines.isNotEmpty() || hasText) {
+                                    val latest = store.loadDoc(note.id, imported.doc.kind)
+                                    val updatedPages = if (hasText) {
+                                        latest.pages.mapIndexed { idx, p ->
+                                            val pdfIdx = p.pdfPageIndex ?: idx
+                                            val txt = pageTexts.getOrNull(pdfIdx).orEmpty()
+                                            if (txt.isNotBlank() && p.extractedText.isBlank()) p.copy(extractedText = txt) else p
+                                        }
+                                    } else latest.pages
+                                    val nextOutlines = if (outlines.isNotEmpty() && latest.outlines.isEmpty()) outlines else latest.outlines
+                                    store.saveDoc(note.id, latest.copy(outlines = nextOutlines, pages = updatedPages))
+                                }
                             }
                         }
                     }.start()

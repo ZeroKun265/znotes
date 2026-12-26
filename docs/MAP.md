@@ -8,7 +8,8 @@ app/src/main/java/com/zerokun265/znotes/BrushConfigPopover.kt: context-sensitive
 app/src/main/java/com/zerokun265/znotes/CanvasDocumentModel.kt: editor doc state, per-page undo/redo, live erase, object/lasso ops, two-page spread
 app/src/main/java/com/zerokun265/znotes/CanvasViewport.kt: simultaneous 2-finger zoom+pan, rotatable ruler, page/object/laser rendering
 app/src/main/java/com/zerokun265/znotes/ColorPickerDialog.kt: global-palette-first + HSV/RGB custom color picker dialog
-app/src/main/java/com/zerokun265/znotes/CoverPickerDialog.kt: visual 3-column miniature book cover selector dialog
+app/src/main/java/com/zerokun265/znotes/CoverPickerDialog.kt: visual grid cover selector supporting built-in and imported custom image/PDF covers
+app/src/main/java/com/zerokun265/znotes/CustomMediaStore.kt: persistent user-imported custom templates and custom covers (image & single-page PDF)
 app/src/main/java/com/zerokun265/znotes/CustomStickerStore.kt: persistent custom SVG & image sticker library (filesDir/stickers/) with transparent WebView/fallback SVG rasterization
 app/src/main/java/com/zerokun265/znotes/DocumentBitmapRenderer.kt: renders extracted PPTX/DOCX/EPUB pages to PNG assets
 app/src/main/java/com/zerokun265/znotes/DocumentExporter.kt: exports notebooks/whiteboards to PDF, PNG, single-page SVG, multi-page notebook SVG, or .onote
@@ -36,6 +37,7 @@ app/src/main/java/com/zerokun265/znotes/NewMenuBottomSheet.kt: Material 3 bottom
 app/src/main/java/com/zerokun265/znotes/NoteBrowserPickerDialog.kt: folder-tree & search file browser dialog for split-screen and new tab selection
 app/src/main/java/com/zerokun265/znotes/NoteSecurityHelper.kt: SHA-256 PIN lock and manual history version snapshots
 app/src/main/java/com/zerokun265/znotes/NotebookDialogs.kt: dialogs for creating/editing notebooks, whiteboards, folders, and moves
+app/src/main/java/com/zerokun265/znotes/OcrIndexManager.kt: opt-in offline handwriting OCR page indexer and asynchronous global library search
 app/src/main/java/com/zerokun265/znotes/OcrMathEngine.kt: offline ONNX Runtime Math-to-LaTeX engine (Pix2Text MFR 1.5, UniMERNet Small INT8 with KV-cache, & TeXlet INT8)
 app/src/main/java/com/zerokun265/znotes/OcrModelManager.kt: atomic downloader, storage verifier, and deleter for offline ONNX OCR models
 app/src/main/java/com/zerokun265/znotes/OcrStrokeRasterizer.kt: crisp black-on-white vector stroke rasterizer and image flattener for OCR
@@ -76,22 +78,28 @@ core/src/main/kotlin/com/zerokun265/znotes/core/Model.kt: Point, Tool, StrokeSty
 core/src/main/kotlin/com/zerokun265/znotes/core/NoteCodec.kt: read/write .onote ZIP archives with layers, objects, styles, tape, audio, and assets
 core/src/main/kotlin/com/zerokun265/znotes/core/NoteDto.kt: internal serialization DTOs for .onote manifest and pages
 core/src/main/kotlin/com/zerokun265/znotes/core/NoteMerger.kt: combines multiple NotebookDocs in order with collision-free assets
+core/src/main/kotlin/com/zerokun265/znotes/core/NoteSearchEngine.kt: pure-Kotlin full-text search over outlines, text, stickies, links, LaTeX, PDF text, and OCR index
 core/src/main/kotlin/com/zerokun265/znotes/core/OcrFuzzyCleaner.kt: OCR-confusion-weighted fuzzy post-processor with IT/EN STEM dictionary & protected shorthands
 core/src/main/kotlin/com/zerokun265/znotes/core/OcrModelCatalog.kt: pure-Kotlin catalog of downloadable offline ONNX text and math OCR models
 core/src/main/kotlin/com/zerokun265/znotes/core/OcrTokenizers.kt: ByteLevel BPE, TeXlet atom vocab, greedy CTC decoders & repetition loop detector
+core/src/main/kotlin/com/zerokun265/znotes/core/OutlineEditor.kt: pure-Kotlin hierarchical notebook Outline / TOC editor and page-shift adjuster
 core/src/main/kotlin/com/zerokun265/znotes/core/PageEditor.kt: per-page undo/redo; one erase drag is one step
 core/src/main/kotlin/com/zerokun265/znotes/core/PageModels.kt: Stroke, PageLayer, PageObject (text/image/sticker/sticky/link/shape/latex), OutlineEntry, AudioClip, Page, NotebookDoc
+core/src/main/kotlin/com/zerokun265/znotes/core/PageRangeParser.kt: parses 1-based user page range strings (e.g. "1-3, 5") into sorted 0-based indices
 core/src/main/kotlin/com/zerokun265/znotes/core/PdfOutlineExtractor.kt: pure-Kotlin PDF Table-of-Contents / Outline extractor (supports classic & FlateDecode ObjStm PDFs)
+core/src/main/kotlin/com/zerokun265/znotes/core/PdfTextExtractor.kt: pure-Kotlin per-page PDF text extractor (supports FlateDecode, ObjStm, ToUnicode CMaps, Form XObjects)
 core/src/main/kotlin/com/zerokun265/znotes/core/Settings.kt: AppSettings, 12 color themes, 8 app icons, palettes, toolbar slots, gestures, eraser/laser/OCR config
 core/src/main/kotlin/com/zerokun265/znotes/core/SettingsCodec.kt: read/write settings.json, reject newer version
 core/src/main/kotlin/com/zerokun265/znotes/core/ShapeRecognizer.kt: snaps lines, arcs, triangles, squares, rectangles, pentagons, hexagons, 5-point stars, circles, ellipses
 core/src/main/kotlin/com/zerokun265/znotes/core/SmartDarkColors.kt: HSL Smart Dark color inversion for paper, pen ink, and highlighter ink
+core/src/main/kotlin/com/zerokun265/znotes/core/StrokeClusterer.kt: pure-Kotlin spatial stroke clusterer for high-DPI page-level OCR handwriting indexing
 core/src/main/kotlin/com/zerokun265/znotes/core/StrokeSmoother.kt: velocity-adaptive streamline + Gaussian stroke stabilization and precision partial-stroke eraser splitting
 core/src/main/kotlin/com/zerokun265/znotes/core/SvgExporter.kt: pure-Kotlin SVG exporter with unified <g id="background"> layer, pattern defs, and <mask> eraser cutouts
 core/src/main/kotlin/com/zerokun265/znotes/core/SvgImporter.kt: pure-Kotlin SVG importer supporting vector strokes, <mask> eraser cutouts, text, and embedded images
 core/src/main/kotlin/com/zerokun265/znotes/core/TapeContourTracer.kt: O(W*H) Marching Squares + RDP contour extractor for clean Study Tape outer & erased perimeters
 core/src/main/kotlin/com/zerokun265/znotes/core/ToolPresetSwitcher.kt: per-slot latest-used tool history and stylus gesture switch resolver
 core/src/main/kotlin/com/zerokun265/znotes/core/VideoSiteControls.kt: website detector (*.webex.com) and playback speed JavaScript generator for the study video panel
+core/src/main/kotlin/com/zerokun265/znotes/core/ZOrderHelper.kt: pure-Kotlin layer-scoped Z-ordering for objects (below/above ink) and selected strokes
 core/src/test/kotlin/com/zerokun265/znotes/core/CoreAuditRegressionTest.kt: regression tests for SVG arcs/transforms/paths, OCR fuzzy Italian accents, page rotation masks, note merge assets/links, eraser shapes, and codecs
 core/src/test/kotlin/com/zerokun265/znotes/core/DocumentExtractorTest.kt: unit tests for PPTX, DOCX, and EPUB extraction
 core/src/test/kotlin/com/zerokun265/znotes/core/EraserTest.kt: distance-to-segment erasing
@@ -104,6 +112,7 @@ core/src/test/kotlin/com/zerokun265/znotes/core/NoteMergerTest.kt: multi-note me
 core/src/test/kotlin/com/zerokun265/znotes/core/OcrCoreTest.kt: unit tests for OCR tokenizers, fuzzy cleanup, shorthands, and LaTeX .onote/SVG round-trip
 core/src/test/kotlin/com/zerokun265/znotes/core/PageEditorTest.kt: undo/redo state + single-step erase
 core/src/test/kotlin/com/zerokun265/znotes/core/PdfOutlineExtractorTest.kt: unit tests for classic & ObjStm PDF Table-of-Contents outline extraction
+core/src/test/kotlin/com/zerokun265/znotes/core/PdfTextExtractorTest.kt: unit tests for plain, FlateDecode, ToUnicode CMap, and scanned PDF text extraction
 core/src/test/kotlin/com/zerokun265/znotes/core/SettingsCodecTest.kt: settings.json round-trip, defaults, and version check
 core/src/test/kotlin/com/zerokun265/znotes/core/ShapeRecognizerTest.kt: straight line and circle recognition tests
 core/src/test/kotlin/com/zerokun265/znotes/core/StrokeSmootherTest.kt: stroke smoothing and partial-stroke splitting tests
@@ -111,4 +120,5 @@ core/src/test/kotlin/com/zerokun265/znotes/core/SvgAndFreenotesImporterTest.kt: 
 core/src/test/kotlin/com/zerokun265/znotes/core/SvgExporterTest.kt: SVG background group unification and Smart Dark export tests
 core/src/test/kotlin/com/zerokun265/znotes/core/TapeContourTracerTest.kt: Marching Squares + RDP study tape outer & erased perimeter tests
 core/src/test/kotlin/com/zerokun265/znotes/core/ToolPresetSwitcherTest.kt: latest-used preset switching and toggle-back tests for stylus gestures
+core/src/test/kotlin/com/zerokun265/znotes/core/V04FeaturesCoreTest.kt: unit tests for Z-ordering, OutlineEditor, PageRangeParser, NoteSearchEngine, SVG subset/annotations, and .onote v1 round-trip
 core/src/test/kotlin/com/zerokun265/znotes/core/VideoSiteControlsTest.kt: WebEx site detection, speed clamping/JS generation, and folder move exclusion tests

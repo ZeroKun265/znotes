@@ -20,6 +20,8 @@ import com.zerokun265.znotes.core.StrokeStyle
 import com.zerokun265.znotes.core.TapeDrawMode
 import com.zerokun265.znotes.core.TapePattern
 import com.zerokun265.znotes.core.Tool
+import com.zerokun265.znotes.core.ZOrderAction
+import com.zerokun265.znotes.core.ZOrderHelper
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -117,9 +119,11 @@ class CanvasDocumentModel {
         val entry = undoStack.removeLastOrNull() ?: return false
         if (entry.deltas.any { it.pageIdx !in currentPages.indices }) return false
         entry.deltas.forEach { d ->
-            currentPages[d.pageIdx] = currentPages[d.pageIdx].copy(
+            val p = currentPages[d.pageIdx]
+            currentPages[d.pageIdx] = p.copy(
                 strokes = d.before.strokes,
-                objects = d.before.objects
+                objects = d.before.objects,
+                ocrText = clearOcrIfNoInk(p.ocrText, d.before.strokes)
             )
         }
         redoStack.add(entry)
@@ -132,9 +136,11 @@ class CanvasDocumentModel {
         val entry = redoStack.removeLastOrNull() ?: return false
         if (entry.deltas.any { it.pageIdx !in currentPages.indices }) return false
         entry.deltas.forEach { d ->
-            currentPages[d.pageIdx] = currentPages[d.pageIdx].copy(
+            val p = currentPages[d.pageIdx]
+            currentPages[d.pageIdx] = p.copy(
                 strokes = d.after.strokes,
-                objects = d.after.objects
+                objects = d.after.objects,
+                ocrText = clearOcrIfNoInk(p.ocrText, d.after.strokes)
             )
         }
         undoStack.add(entry)
@@ -343,9 +349,11 @@ class CanvasDocumentModel {
         if (selectedObjectPageIdx == pageIdx && finalObjects.none { it.id == selectedObjectId }) {
             clearObjectSelection()
         }
+        val finalStrokes = nextStrokes ?: page.strokes
         val updated = page.copy(
-            strokes = nextStrokes ?: page.strokes,
-            objects = finalObjects
+            strokes = finalStrokes,
+            objects = finalObjects,
+            ocrText = clearOcrIfNoInk(page.ocrText, finalStrokes)
         )
         currentPages[pageIdx] = updated
         recordHistory(pageIdx, before, PageSnapshot(updated.strokes, updated.objects))
@@ -360,7 +368,12 @@ class CanvasDocumentModel {
         liveEraseBefore = null
         liveEraseMutated = false
         if (!mutated || before == null || idx !in currentPages.indices) return false
-        val page = currentPages[idx]
+        var page = currentPages[idx]
+        val nextOcr = clearOcrIfNoInk(page.ocrText, page.strokes)
+        if (nextOcr != page.ocrText) {
+            page = page.copy(ocrText = nextOcr)
+            currentPages[idx] = page
+        }
         recordHistory(idx, before, PageSnapshot(page.strokes, page.objects))
         return true
     }
@@ -423,8 +436,7 @@ class CanvasDocumentModel {
         val page = currentPages.getOrNull(pageIdx) ?: return null
         val activeLayer = page.layers.firstOrNull { it.id == page.activeLayerId }
         if (activeLayer != null && (!activeLayer.visible || activeLayer.locked)) return null
-        return page.objects.lastOrNull { o ->
-            if (o.layerId != page.activeLayerId) return@lastOrNull false
+        return ZOrderHelper.orderedForHitTest(page.objects, page.activeLayerId).firstOrNull { o ->
             val ew = o.effectiveWidth()
             val eh = o.effectiveHeight()
             val localPt = if (o.rotation == 0f) pt else LassoSelector.rotatePoint(pt, o.x + ew * 0.5f, o.y + eh * 0.5f, -o.rotation)
@@ -543,7 +555,11 @@ class CanvasDocumentModel {
         val id = selectedObjectId ?: return false
         val page = currentPages.getOrNull(idx) ?: return false
         val before = PageSnapshot(page.strokes, page.objects)
-        val updated = page.copy(objects = page.objects.filterNot { it.id == id })
+        val remainingObjects = page.objects.filterNot { it.id == id }
+        val updated = page.copy(
+            objects = remainingObjects,
+            imageOcrText = clearImageOcrIfNoImages(page.imageOcrText, remainingObjects)
+        )
         currentPages[idx] = updated
         clearObjectSelection()
         recordHistory(idx, before, PageSnapshot(updated.strokes, updated.objects))
@@ -554,7 +570,11 @@ class CanvasDocumentModel {
         val page = currentPages.getOrNull(pageIdx) ?: return false
         if (page.objects.none { it.id == objId }) return false
         val before = PageSnapshot(page.strokes, page.objects)
-        val updated = page.copy(objects = page.objects.filterNot { it.id == objId })
+        val remainingObjects = page.objects.filterNot { it.id == objId }
+        val updated = page.copy(
+            objects = remainingObjects,
+            imageOcrText = clearImageOcrIfNoImages(page.imageOcrText, remainingObjects)
+        )
         currentPages[pageIdx] = updated
         if (selectedObjectId == objId) clearObjectSelection()
         recordHistory(pageIdx, before, PageSnapshot(updated.strokes, updated.objects))
@@ -571,13 +591,66 @@ class CanvasDocumentModel {
         return true
     }
 
-    fun bringSelectedObjectToFront(): Boolean {
+    fun bringSelectedObjectToFront(): Boolean = reorderSelectedObject(ZOrderAction.BRING_TO_FRONT)
+
+    fun reorderSelectedObject(action: ZOrderAction): Boolean {
         val idx = selectedObjectPageIdx
         val obj = selectedObject() ?: return false
         val page = currentPages.getOrNull(idx) ?: return false
-        if (page.objects.lastOrNull()?.id == obj.id) return false
+        if (!isActiveLayerEditable(idx)) return false
+        val hasStrokes = page.strokes.any { it.layerId == obj.layerId && it.tool != Tool.ERASER }
+        val nextObjects = ZOrderHelper.reorderObject(page.objects, obj.id, hasStrokes, action) ?: return false
         val before = PageSnapshot(page.strokes, page.objects)
-        val updated = page.copy(objects = page.objects.filterNot { it.id == obj.id } + obj)
+        val updated = page.copy(objects = nextObjects)
+        currentPages[idx] = updated
+        recordHistory(idx, before, PageSnapshot(updated.strokes, updated.objects))
+        return true
+    }
+
+    fun reorderSelection(action: ZOrderAction): Boolean {
+        val idx = lassoPageIdx
+        val page = currentPages.getOrNull(idx) ?: return false
+        if (!isActiveLayerEditable(idx)) return false
+        if (selectedStrokes.isEmpty() && selectedObjects.isEmpty()) return false
+        val before = PageSnapshot(page.strokes, page.objects)
+        var nextStrokes = page.strokes
+        var nextObjects = page.objects
+        var changed = false
+
+        if (selectedStrokes.isNotEmpty()) {
+            val strokeSet = identityStrokeSet(selectedStrokes)
+            val reordered = ZOrderHelper.reorderStrokes(nextStrokes, page.activeLayerId, action) { strokeSet.containsKey(it) }
+            if (reordered != null) {
+                nextStrokes = reordered
+                changed = true
+            }
+        }
+        if (selectedObjects.isNotEmpty()) {
+            val hasStrokes = nextStrokes.any { it.layerId == page.activeLayerId && it.tool != Tool.ERASER }
+            val orderedSel = when (action) {
+                ZOrderAction.BRING_FORWARD, ZOrderAction.BRING_TO_FRONT -> selectedObjects.asReversed()
+                ZOrderAction.SEND_BACKWARD, ZOrderAction.SEND_TO_BACK -> selectedObjects
+            }
+            var curObjs = nextObjects
+            for (o in orderedSel) {
+                val res = ZOrderHelper.reorderObject(curObjs, o.id, hasStrokes, action)
+                if (res != null) {
+                    curObjs = res
+                    changed = true
+                }
+            }
+            if (curObjs !== nextObjects) {
+                nextObjects = curObjs
+                val selIds = selectedObjects.map { it.id }.toHashSet()
+                selectedObjects = nextObjects.filter { it.id in selIds }
+            }
+        }
+        if (!changed) return false
+        val updated = page.copy(
+            strokes = nextStrokes,
+            objects = nextObjects,
+            ocrText = clearOcrIfNoInk(page.ocrText, nextStrokes)
+        )
         currentPages[idx] = updated
         recordHistory(idx, before, PageSnapshot(updated.strokes, updated.objects))
         return true
@@ -890,9 +963,11 @@ class CanvasDocumentModel {
         val before = PageSnapshot(page.strokes, page.objects)
         val strokeSet = identityStrokeSet(selectedStrokes)
         val objIds = selectedObjects.map { it.id }.toHashSet()
+        val remainingStrokes = page.strokes.filterNot { strokeSet.containsKey(it) }
         val updated = page.copy(
-            strokes = page.strokes.filterNot { strokeSet.containsKey(it) },
-            objects = page.objects.filterNot { it.id in objIds }
+            strokes = remainingStrokes,
+            objects = page.objects.filterNot { it.id in objIds },
+            ocrText = clearOcrIfNoInk(page.ocrText, remainingStrokes)
         )
         currentPages[idx] = updated
         clearSelection()
@@ -911,7 +986,11 @@ class CanvasDocumentModel {
         val placed = obj.copy(layerId = page.activeLayerId)
         val nextStrokes = if (strokeSet != null) page.strokes.filterNot { strokeSet.containsKey(it) } else page.strokes
         val nextObjects = (if (objIds != null) page.objects.filterNot { it.id in objIds } else page.objects) + placed
-        val updated = page.copy(strokes = nextStrokes, objects = nextObjects)
+        val updated = page.copy(
+            strokes = nextStrokes,
+            objects = nextObjects,
+            ocrText = clearOcrIfNoInk(page.ocrText, nextStrokes)
+        )
         currentPages[targetPageIdx] = updated
         clearSelection()
         selectObject(targetPageIdx, placed)
@@ -972,12 +1051,29 @@ class CanvasDocumentModel {
         val remainingObjects = page.objects.filterNot { it.layerId in editableLayerIds }
         if (remainingStrokes.size == page.strokes.size && remainingObjects.size == page.objects.size) return false
         val before = PageSnapshot(page.strokes, page.objects)
-        val updated = page.copy(strokes = remainingStrokes, objects = remainingObjects)
+        val updated = page.copy(
+            strokes = remainingStrokes,
+            objects = remainingObjects,
+            ocrText = clearOcrIfNoInk(page.ocrText, remainingStrokes),
+            imageOcrText = clearImageOcrIfNoImages(page.imageOcrText, remainingObjects)
+        )
         currentPages[pageIdx] = updated
         clearSelection()
         clearObjectSelection()
         recordHistory(pageIdx, before, PageSnapshot(updated.strokes, updated.objects))
         return true
+    }
+
+    private fun clearOcrIfNoInk(currentOcr: String, strokes: List<Stroke>): String {
+        if (currentOcr.isEmpty()) return currentOcr
+        val hasInk = strokes.any { it.tool == Tool.PEN || it.tool == Tool.BALLPOINT || it.tool == Tool.PENCIL }
+        return if (hasInk) currentOcr else ""
+    }
+
+    private fun clearImageOcrIfNoImages(currentImgOcr: String, objects: List<PageObject>): String {
+        if (currentImgOcr.isEmpty()) return currentImgOcr
+        val hasImg = objects.any { it.kind == PageItemKind.IMAGE }
+        return if (hasImg) currentImgOcr else ""
     }
 
     fun addAsset(path: String, bytes: ByteArray) {

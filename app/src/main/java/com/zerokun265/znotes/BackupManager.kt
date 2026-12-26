@@ -79,6 +79,12 @@ object BackupManager {
                 notesDir.listFiles()?.filter { it.isFile && (it.name.endsWith(".onote") || it.name.endsWith(".pdf")) }?.forEach { f ->
                     addFileEntry(z, "notes/${f.name}", f)
                 }
+                listOf("custom_templates", "custom_covers", "stickers").forEach { sub ->
+                    val subDir = File(dir, sub)
+                    subDir.listFiles()?.filter { it.isFile }?.forEach { f ->
+                        addFileEntry(z, "$sub/${f.name}", f)
+                    }
+                }
             }
         } ?: throw IllegalStateException("Cannot write backup file")
     }
@@ -111,8 +117,10 @@ object BackupManager {
         val notesDir = File(context.filesDir, "notes")
         if (!notesDir.exists()) notesDir.mkdirs()
         var restoredNotes = 0
+        val extraDirs = setOf("custom_templates", "custom_covers", "stickers")
         entries.forEach { (name, bytes) ->
-            if (name.startsWith("notes/") && (name.endsWith(".onote") || name.endsWith(".pdf")) && !name.contains("..")) {
+            if (name.contains("..")) return@forEach
+            if (name.startsWith("notes/") && (name.endsWith(".onote") || name.endsWith(".pdf"))) {
                 val fileName = name.removePrefix("notes/")
                 if (!fileName.contains('/')) {
                     val target = File(notesDir, fileName)
@@ -125,6 +133,22 @@ object BackupManager {
                     if (fileName.endsWith(".onote")) {
                         ThumbnailCache.invalidate(context, fileName.removeSuffix(".onote"))
                         restoredNotes++
+                    }
+                }
+            } else {
+                val slash = name.indexOf('/')
+                if (slash > 0) {
+                    val folder = name.substring(0, slash)
+                    val fileName = name.substring(slash + 1)
+                    if (folder in extraDirs && fileName.isNotEmpty() && !fileName.contains('/')) {
+                        val dstDir = File(context.filesDir, folder).apply { if (!exists()) mkdirs() }
+                        val target = File(dstDir, fileName)
+                        val tmp = File(dstDir, "$fileName.tmp")
+                        tmp.writeBytes(bytes)
+                        if (!tmp.renameTo(target)) {
+                            target.writeBytes(bytes)
+                            tmp.delete()
+                        }
                     }
                 }
             }

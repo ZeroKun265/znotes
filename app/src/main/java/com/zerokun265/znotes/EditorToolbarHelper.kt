@@ -46,6 +46,7 @@ class EditorToolbarHelper(
     private val onInsertImage: () -> Unit,
     private val onInsertSticker: () -> Unit,
     private val onInsertStickyNote: () -> Unit,
+    private val onInsertLatex: () -> Unit = {},
     private val onInsertLink: () -> Unit,
     private val onPickScreenColor: () -> Unit = {},
     private val onOpenPalettes: (ToolPreset) -> Unit,
@@ -200,6 +201,7 @@ class EditorToolbarHelper(
                 EditorToolSlot.IMAGE -> addActionButton(toolsRow, iconRes, slotName, preset.iconColor, onInsertImage)
                 EditorToolSlot.STICKER -> addActionButton(toolsRow, iconRes, slotName, preset.iconColor, onInsertSticker)
                 EditorToolSlot.STICKY_NOTE -> addActionButton(toolsRow, iconRes, slotName, preset.iconColor, onInsertStickyNote)
+                EditorToolSlot.LATEX -> addActionButton(toolsRow, iconRes, slotName, preset.iconColor, onInsertLatex)
                 EditorToolSlot.LINK -> addActionButton(toolsRow, iconRes, slotName, preset.iconColor, onInsertLink)
                 EditorToolSlot.RULER -> {
                     rulerButton = addActionButton(toolsRow, iconRes, slotName, preset.iconColor) {
@@ -454,7 +456,7 @@ class EditorToolbarHelper(
     }
 
     private fun isActionSlot(slot: EditorToolSlot): Boolean = slot in setOf(
-        EditorToolSlot.IMAGE, EditorToolSlot.STICKER, EditorToolSlot.STICKY_NOTE, EditorToolSlot.LINK, EditorToolSlot.RULER, EditorToolSlot.EYEDROPPER
+        EditorToolSlot.LATEX, EditorToolSlot.IMAGE, EditorToolSlot.STICKER, EditorToolSlot.STICKY_NOTE, EditorToolSlot.LINK, EditorToolSlot.RULER, EditorToolSlot.EYEDROPPER
     )
 
     private fun isConfigurable(slot: EditorToolSlot): Boolean = slot in setOf(
@@ -474,6 +476,7 @@ class EditorToolbarHelper(
         EditorToolSlot.LASER -> R.drawable.ic_laser
         EditorToolSlot.SHAPE -> R.drawable.ic_shapes
         EditorToolSlot.TEXT -> R.drawable.ic_text
+        EditorToolSlot.LATEX -> R.drawable.ic_latex
         EditorToolSlot.STICKY_NOTE -> R.drawable.ic_sticky_note
         EditorToolSlot.IMAGE -> R.drawable.ic_image
         EditorToolSlot.STICKER -> R.drawable.ic_sticker

@@ -1,6 +1,7 @@
 package com.zerokun265.znotes
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -20,6 +21,14 @@ class PaperPreviewView(context: Context) : View(context) {
             field = value
             invalidate()
         }
+
+    var customBitmap: Bitmap? = null
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
     var cornerRadiusPx: Float = UiUtils.dpF(context, 10f)
     var showSampleDoodle: Boolean = false
@@ -49,30 +58,35 @@ class PaperPreviewView(context: Context) : View(context) {
         patternPaint.color = spec.paperColor
         canvas.drawRect(rect, patternPaint)
 
-        val (pw, ph) = spec.dimensions()
-        val scale = w / pw
-        canvas.save()
-        canvas.scale(scale, scale)
-        PageRenderer.drawPattern(
-            canvas = canvas,
-            template = spec.template,
-            spacing = spec.spacing,
-            color = spec.patternColor,
-            left = 0f,
-            top = 0f,
-            right = pw,
-            bottom = h / scale,
-            paint = patternPaint,
-            scaleHint = scale.coerceAtLeast(0.25f)
-        )
-        canvas.restore()
+        val custom = customBitmap
+        if (custom != null && !custom.isRecycled) {
+            canvas.drawBitmap(custom, null, rect, bitmapPaint)
+        } else {
+            val (pw, ph) = spec.dimensions()
+            val scale = w / pw
+            canvas.save()
+            canvas.scale(scale, scale)
+            PageRenderer.drawPattern(
+                canvas = canvas,
+                template = spec.template,
+                spacing = spec.spacing,
+                color = spec.patternColor,
+                left = 0f,
+                top = 0f,
+                right = pw,
+                bottom = h / scale,
+                paint = patternPaint,
+                scaleHint = scale.coerceAtLeast(0.25f)
+            )
+            canvas.restore()
 
-        if (showSampleDoodle && spec.template == PageTemplate.PLAIN) {
-            patternPaint.style = Paint.Style.STROKE
-            patternPaint.color = Color.argb(36, 100, 116, 139)
-            patternPaint.strokeWidth = UiUtils.dpF(context, 1.5f)
-            canvas.drawLine(w * 0.2f, h * 0.32f, w * 0.78f, h * 0.32f, patternPaint)
-            canvas.drawLine(w * 0.2f, h * 0.45f, w * 0.65f, h * 0.45f, patternPaint)
+            if (showSampleDoodle && spec.template == PageTemplate.PLAIN) {
+                patternPaint.style = Paint.Style.STROKE
+                patternPaint.color = Color.argb(36, 100, 116, 139)
+                patternPaint.strokeWidth = UiUtils.dpF(context, 1.5f)
+                canvas.drawLine(w * 0.2f, h * 0.32f, w * 0.78f, h * 0.32f, patternPaint)
+                canvas.drawLine(w * 0.2f, h * 0.45f, w * 0.65f, h * 0.45f, patternPaint)
+            }
         }
 
         canvas.restore()

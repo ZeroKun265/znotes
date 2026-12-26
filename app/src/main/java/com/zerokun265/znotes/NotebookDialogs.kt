@@ -28,7 +28,8 @@ object NotebookDialogs {
         kind: NoteKind,
         initialSpec: TemplateSpec? = null,
         initialCover: CoverStyle = CoverStyle.NONE,
-        onCreate: (title: String, spec: TemplateSpec, cover: CoverStyle) -> Unit
+        initialCustomCoverId: String? = null,
+        onCreate: (title: String, spec: TemplateSpec, cover: CoverStyle, customCoverId: String?) -> Unit
     ) {
         val isWhiteboard = kind == NoteKind.WHITEBOARD
         val defaultSpec = initialSpec ?: TemplateSpec(
@@ -38,7 +39,8 @@ object NotebookDialogs {
             context,
             defaultSpec,
             if (isWhiteboard) CoverStyle.NONE else initialCover,
-            showSizeAndCover = !isWhiteboard
+            showSizeAndCover = !isWhiteboard,
+            initialCustomCoverId = if (isWhiteboard) null else initialCustomCoverId
         )
         val titleInput = EditText(context).apply {
             hint = context.getString(if (isWhiteboard) R.string.whiteboard_title_hint else R.string.notebook_title_hint)
@@ -61,7 +63,12 @@ object NotebookDialogs {
                 val title = titleInput.text.toString().trim().ifEmpty {
                     context.getString(R.string.untitled)
                 }
-                onCreate(title, picker.spec, if (isWhiteboard) CoverStyle.NONE else picker.cover)
+                onCreate(
+                    title,
+                    picker.spec,
+                    if (isWhiteboard) CoverStyle.NONE else picker.cover,
+                    if (isWhiteboard) null else picker.customCoverId
+                )
             }
             .setNegativeButton(context.getString(R.string.cancel), null)
             .show()
@@ -71,16 +78,17 @@ object NotebookDialogs {
         context: Context,
         currentSpec: TemplateSpec,
         currentCover: CoverStyle,
-        onSave: (spec: TemplateSpec, cover: CoverStyle) -> Unit
+        currentCustomCoverId: String? = null,
+        onSave: (spec: TemplateSpec, cover: CoverStyle, customCoverId: String?) -> Unit
     ) {
-        val picker = TemplatePickerHelper(context, currentSpec, currentCover, showSizeAndCover = true)
+        val picker = TemplatePickerHelper(context, currentSpec, currentCover, showSizeAndCover = true, initialCustomCoverId = currentCustomCoverId)
         val content = paddedColumn(context).apply { addView(picker.view) }
         val scroll = ScrollView(context).apply { addView(content) }
 
         MaterialAlertDialogBuilder(context)
             .setTitle(context.getString(R.string.default_template))
             .setView(scroll)
-            .setPositiveButton(context.getString(R.string.save)) { _, _ -> onSave(picker.spec, picker.cover) }
+            .setPositiveButton(context.getString(R.string.save)) { _, _ -> onSave(picker.spec, picker.cover, picker.customCoverId) }
             .setNegativeButton(context.getString(R.string.cancel), null)
             .show()
     }

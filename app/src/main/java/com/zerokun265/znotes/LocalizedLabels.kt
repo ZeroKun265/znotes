@@ -26,6 +26,7 @@ object LocalizedLabels {
             EditorToolSlot.LASER -> R.string.tool_laser_pointer
             EditorToolSlot.SHAPE -> R.string.tool_shapes
             EditorToolSlot.TEXT -> R.string.tool_text_box
+            EditorToolSlot.LATEX -> R.string.tool_latex_formula
             EditorToolSlot.STICKY_NOTE -> R.string.tool_sticky_note
             EditorToolSlot.IMAGE -> R.string.tool_insert_image
             EditorToolSlot.STICKER -> R.string.tool_stickers

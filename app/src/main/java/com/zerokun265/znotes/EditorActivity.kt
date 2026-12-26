@@ -31,6 +31,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.R as MaterialR
 import com.zerokun265.znotes.core.AppSettings
@@ -45,11 +46,13 @@ import com.zerokun265.znotes.core.OcrModelCatalog
 import com.zerokun265.znotes.core.OcrModelKind
 import com.zerokun265.znotes.core.PageItemKind
 import com.zerokun265.znotes.core.PageObject
+import com.zerokun265.znotes.core.PageRangeParser
 import com.zerokun265.znotes.core.PalmRejectionMode
 import com.zerokun265.znotes.core.StylusGestureAction
 import com.zerokun265.znotes.core.TemplateSpec
 import com.zerokun265.znotes.core.ToolPreset
 import com.zerokun265.znotes.core.ToolPresetSwitcher
+import com.zerokun265.znotes.core.ZOrderAction
 import java.io.ByteArrayOutputStream
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -68,6 +71,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
 
     companion object {
         const val EXTRA_NOTE_ID = "note_id"
+        const val EXTRA_TARGET_PAGE = "target_page"
     }
 
     private lateinit var store: LibraryStore
@@ -95,8 +99,8 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     private lateinit var videoContainer: FrameLayout
     private lateinit var zoomPill: TextView
     private lateinit var pagePill: TextView
-    private lateinit var lassoPillContainer: HorizontalScrollView
-    private lateinit var objectPillContainer: HorizontalScrollView
+    private lateinit var lassoPillContainer: MaterialCardView
+    private lateinit var objectPillContainer: MaterialCardView
     private lateinit var objEditBtn: MaterialButton
     private lateinit var objOpenLinkBtn: MaterialButton
     private lateinit var objCollapseBtn: MaterialButton
@@ -106,6 +110,8 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     private lateinit var objOcrMoreBtn: MaterialButton
     private lateinit var objCopyLatexBtn: MaterialButton
     private lateinit var objRecolorBtn: MaterialButton
+    private lateinit var objOrderBtn: MaterialButton
+    private lateinit var objGroupSep1: View
 
     private val presetSwitcher = ToolPresetSwitcher()
     private lateinit var stylusInputHandler: StylusInputHandler
@@ -123,6 +129,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     private var doc: NotebookDoc = NotebookDoc()
     private var dirty = false
     private var unlocked = false
+    private var pendingTargetPage = -1
     private var primaryLoadGen = 0L
     private var splitLoadGen = 0L
     private var activeOcrProgressDialog: androidx.appcompat.app.AlertDialog? = null
@@ -160,8 +167,21 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     private fun activeDoc(): NotebookDoc = if (activePane == 1 && isSplitActive()) splitDoc else doc
     private fun activeTitle(): String = if (activePane == 1 && isSplitActive()) splitTitle else noteTitle
 
+    private var pendingExportPageIndices: List<Int>? = null
+    private var pendingExportIncludeAnnotations: Boolean = true
+
     private val exportPdfLauncher = registerForActivityResult(CreateDocument("application/pdf")) { uri ->
-        if (uri != null) runExport(getString(R.string.exported_pdf)) { DocumentExporter.exportPdf(this, uri, activeInk().getDocument().copy(smartDarkInversion = appSettings.smartDarkPaper), appSettings.highlighterBlendMode) }
+        val pages = pendingExportPageIndices
+        val incAnn = pendingExportIncludeAnnotations
+        if (uri != null) runExport(getString(R.string.exported_pdf)) {
+            DocumentExporter.exportPdf(
+                this, uri,
+                activeInk().getDocument().copy(smartDarkInversion = appSettings.smartDarkPaper),
+                appSettings.highlighterBlendMode,
+                pageIndices = pages,
+                includeAnnotations = incAnn
+            )
+        }
     }
     private val exportPngLauncher = registerForActivityResult(CreateDocument("image/png")) { uri ->
         if (uri != null) runExport(getString(R.string.exported_png)) { DocumentExporter.exportPng(this, uri, activeInk().getDocument().copy(smartDarkInversion = appSettings.smartDarkPaper), activeInk().currentPageIndex(), appSettings.highlighterBlendMode) }
@@ -170,7 +190,17 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         if (uri != null) runExport(getString(R.string.exported_svg)) { DocumentExporter.exportSvg(this, uri, activeInk().getDocument().copy(smartDarkInversion = appSettings.smartDarkPaper), activeInk().currentPageIndex(), appSettings.highlighterBlendMode) }
     }
     private val exportNotebookSvgLauncher = registerForActivityResult(CreateDocument("image/svg+xml")) { uri ->
-        if (uri != null) runExport(getString(R.string.exported_notebook_svg)) { DocumentExporter.exportNotebookSvg(this, uri, activeInk().getDocument().copy(smartDarkInversion = appSettings.smartDarkPaper), appSettings.highlighterBlendMode) }
+        val pages = pendingExportPageIndices
+        val incAnn = pendingExportIncludeAnnotations
+        if (uri != null) runExport(getString(R.string.exported_notebook_svg)) {
+            DocumentExporter.exportNotebookSvg(
+                this, uri,
+                activeInk().getDocument().copy(smartDarkInversion = appSettings.smartDarkPaper),
+                appSettings.highlighterBlendMode,
+                pageIndices = pages,
+                includeAnnotations = incAnn
+            )
+        }
     }
     private val exportOnoteLauncher = registerForActivityResult(CreateDocument("application/zip")) { uri ->
         if (uri != null) runExport(getString(R.string.exported_onote)) { DocumentExporter.exportOnote(this, uri, activeInk().getDocument()) }
@@ -206,6 +236,18 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     override fun onCreate(savedInstanceState: Bundle?) {
         settingsStore = SettingsStore(this)
         appSettings = settingsStore.load()
+        if (!appSettings.latexToolMigrated) {
+            val curPresets = appSettings.toolPresets.ifEmpty { DefaultPalettes.defaultToolPresets() }
+            val nextPresets = if (curPresets.none { it.slot == EditorToolSlot.LATEX }) {
+                val mutable = curPresets.toMutableList()
+                val textIdx = mutable.indexOfFirst { it.slot == EditorToolSlot.TEXT }
+                val latexPreset = DefaultPalettes.defaultPresetFor(EditorToolSlot.LATEX, "preset_latex")
+                if (textIdx >= 0) mutable.add(textIdx + 1, latexPreset) else mutable.add(latexPreset)
+                mutable
+            } else curPresets
+            appSettings = appSettings.copy(toolPresets = nextPresets, latexToolMigrated = true)
+            executeSave { settingsStore.save(appSettings) }
+        }
         ThemeHelper.applyBeforeCreate(this, appSettings)
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -213,6 +255,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         ThemeHelper.applyWindowFlags(this, appSettings)
         store = LibraryStore(this)
         noteId = intent.getStringExtra(EXTRA_NOTE_ID)
+        pendingTargetPage = intent.getIntExtra(EXTRA_TARGET_PAGE, -1)
 
         stylusInputHandler = StylusInputHandler(
             onTrigger = { _, action, _ -> handleStylusGestureAction(action) },
@@ -261,7 +304,116 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         if (::stylusInputHandler.isInitialized && stylusInputHandler.onKeyEvent(event)) {
             return true
         }
+        if (event.action == KeyEvent.ACTION_DOWN && handleKeyboardShortcut(event)) {
+            return true
+        }
         return super.dispatchKeyEvent(event)
+    }
+
+    /** Hardware keyboard shortcuts for tablets with Bluetooth/folio keyboards. */
+    private fun handleKeyboardShortcut(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        val isEditingText = (::inlineTextOverlay.isInitialized && inlineTextOverlay.isEditing()) ||
+            currentFocus is android.widget.EditText
+        if (isEditingText) {
+            if (code == KeyEvent.KEYCODE_ESCAPE && ::inlineTextOverlay.isInitialized && inlineTextOverlay.isEditing()) {
+                inlineTextOverlay.commitAndClose()
+                return true
+            }
+            return false
+        }
+        if (!::ink.isInitialized) return false
+        val cur = activeInk()
+        val ctrl = event.isCtrlPressed || event.isMetaPressed
+        val shift = event.isShiftPressed
+
+        if (ctrl) {
+            return when (code) {
+                KeyEvent.KEYCODE_Z -> { if (shift) cur.redo() else cur.undo(); true }
+                KeyEvent.KEYCODE_Y -> { cur.redo(); true }
+                KeyEvent.KEYCODE_C -> {
+                    val ok = if (cur.selectedObject() != null) cur.copySelectedObject() else cur.copyLassoSelection()
+                    if (ok) {
+                        recordInternalClipboardCopy()
+                        Toast.makeText(this, getString(R.string.copied), Toast.LENGTH_SHORT).show()
+                    }
+                    true
+                }
+                KeyEvent.KEYCODE_X -> {
+                    if (cur.selectedObject() != null) {
+                        if (cur.copySelectedObject()) {
+                            recordInternalClipboardCopy()
+                            cur.deleteSelectedObject()
+                        }
+                    } else {
+                        cur.cutLassoSelection()
+                        recordInternalClipboardCopy()
+                    }
+                    true
+                }
+                KeyEvent.KEYCODE_V -> {
+                    val (pIdx, cx, cy) = cur.viewportCenterOnPage()
+                    handleSmartPasteAt(pIdx, cx, cy)
+                    true
+                }
+                KeyEvent.KEYCODE_D -> {
+                    if (cur.selectedObject() != null) cur.duplicateSelectedObject() else cur.duplicateLassoSelection()
+                    true
+                }
+                KeyEvent.KEYCODE_F -> { openInNoteSearch(); true }
+                KeyEvent.KEYCODE_EQUALS, KeyEvent.KEYCODE_PLUS, KeyEvent.KEYCODE_NUMPAD_ADD -> { cur.zoomBy(1.25f); true }
+                KeyEvent.KEYCODE_MINUS, KeyEvent.KEYCODE_NUMPAD_SUBTRACT -> { cur.zoomBy(0.8f); true }
+                KeyEvent.KEYCODE_0, KeyEvent.KEYCODE_NUMPAD_0 -> { cur.resetView(); true }
+                KeyEvent.KEYCODE_LEFT_BRACKET -> {
+                    val act = if (shift) ZOrderAction.SEND_TO_BACK else ZOrderAction.SEND_BACKWARD
+                    if (cur.selectedObject() != null) cur.reorderSelectedObject(act) else cur.reorderLassoSelection(act)
+                    true
+                }
+                KeyEvent.KEYCODE_RIGHT_BRACKET -> {
+                    val act = if (shift) ZOrderAction.BRING_TO_FRONT else ZOrderAction.BRING_FORWARD
+                    if (cur.selectedObject() != null) cur.reorderSelectedObject(act) else cur.reorderLassoSelection(act)
+                    true
+                }
+                else -> false
+            }
+        }
+
+        return when (code) {
+            KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_FORWARD_DEL -> {
+                if (cur.selectedObject() != null) {
+                    cur.deleteSelectedObject(); true
+                } else if (cur.lassoSelectionSnapshot() != null) {
+                    cur.deleteLassoSelection(); true
+                } else false
+            }
+            KeyEvent.KEYCODE_ESCAPE -> {
+                when {
+                    cur.selectedObject() != null -> { cur.clearObjectSelection(); true }
+                    cur.lassoSelectionSnapshot() != null -> { cur.clearLassoSelection(); true }
+                    readingMode -> { toggleReadingMode(); true }
+                    else -> false
+                }
+            }
+            KeyEvent.KEYCODE_PAGE_DOWN -> {
+                val next = (cur.currentPageIndex() + 1).coerceAtMost((activeDoc().pages.size - 1).coerceAtLeast(0))
+                cur.scrollToPage(next)
+                true
+            }
+            KeyEvent.KEYCODE_PAGE_UP -> {
+                val prev = (cur.currentPageIndex() - 1).coerceAtLeast(0)
+                cur.scrollToPage(prev)
+                true
+            }
+            in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> {
+                if (!event.isAltPressed) {
+                    val slotIdx = code - KeyEvent.KEYCODE_1
+                    val presets = appSettings.toolPresets.ifEmpty { DefaultPalettes.defaultToolPresets() }
+                    presets.getOrNull(slotIdx)?.let { activatePreset(it, persist = true) }
+                    true
+                } else false
+            }
+            else -> false
+        }
     }
 
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
@@ -334,7 +486,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
                 onToggleHideBackgroundPattern(!appSettings.hideBackgroundPattern)
             },
             onAudio = { inlineTextOverlay.commitAndClose(); audioWidget.toggleVisibility() },
-            onSearch = { inlineTextOverlay.commitAndClose(); StudyToolsHelper.showPageSearchDialog(this, activeInk().getDocument()) { activeInk().scrollToPage(it) } },
+            onSearch = { inlineTextOverlay.commitAndClose(); openInNoteSearch() },
             onToggleReadingMode = { toggleReadingMode() },
             onSettings = {
                 inlineTextOverlay.commitAndClose()
@@ -416,6 +568,11 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
                     fontSize = 24f
                 )
                 inlineTextOverlay.startEditing(pIdx, sticky, isNew = true)
+            },
+            onInsertLatex = {
+                inlineTextOverlay.commitAndClose()
+                val (pIdx, cx, cy) = activeInk().viewportCenterOnPage()
+                openLatexEditorForNew(pIdx, (cx - 140f).coerceAtLeast(12f), (cy - 44f).coerceAtLeast(12f))
             },
             onInsertLink = {
                 inlineTextOverlay.commitAndClose()
@@ -894,13 +1051,22 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     }
 
     private fun addOverlayHuds(workArea: FrameLayout) {
-        fun pillBg() = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE; cornerRadius = UiUtils.dpF(this@EditorActivity, 16f)
-            setColor(Color.argb(205, 24, 24, 27))
+        val surfaceHigh = UiUtils.themeColor(this, MaterialR.attr.colorSurfaceContainerHigh, Color.parseColor("#FF27272A"))
+        val onSurface = UiUtils.themeColor(this, MaterialR.attr.colorOnSurface, Color.WHITE)
+        val outlineVar = UiUtils.themeColor(this, MaterialR.attr.colorOutlineVariant, Color.argb(90, 148, 163, 184))
+        val hudBgColor = Color.argb(232, Color.red(surfaceHigh), Color.green(surfaceHigh), Color.blue(surfaceHigh))
+
+        fun hudPillBg() = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = UiUtils.dpF(this@EditorActivity, 16f)
+            setColor(hudBgColor)
+            setStroke(UiUtils.dp(this@EditorActivity, 1), outlineVar)
         }
         zoomPill = TextView(this).apply {
-            text = "100% 🔓"; textSize = 11f; setTextColor(Color.WHITE); background = pillBg()
-            setPadding(UiUtils.dp(context, 10), UiUtils.dp(context, 4), UiUtils.dp(context, 10), UiUtils.dp(context, 4))
+            text = "100% 🔓"; textSize = 11.5f; setTextColor(onSurface); background = hudPillBg()
+            setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL))
+            elevation = UiUtils.dpF(context, 2f)
+            setPadding(UiUtils.dp(context, 11), UiUtils.dp(context, 5), UiUtils.dp(context, 11), UiUtils.dp(context, 5))
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
                 setMargins(UiUtils.dp(context, 10), UiUtils.dp(context, 8), 0, 0)
             }
@@ -908,8 +1074,10 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             setOnLongClickListener { activeInk().resetView(); true }
         }
         pagePill = TextView(this).apply {
-            text = "1 / 1"; textSize = 11f; setTextColor(Color.WHITE); background = pillBg()
-            setPadding(UiUtils.dp(context, 10), UiUtils.dp(context, 4), UiUtils.dp(context, 10), UiUtils.dp(context, 4))
+            text = "1 / 1"; textSize = 11.5f; setTextColor(onSurface); background = hudPillBg()
+            setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL))
+            elevation = UiUtils.dpF(context, 2f)
+            setPadding(UiUtils.dp(context, 11), UiUtils.dp(context, 5), UiUtils.dp(context, 11), UiUtils.dp(context, 5))
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
                 setMargins(0, UiUtils.dp(context, 8), UiUtils.dp(context, 10), 0)
             }
@@ -921,17 +1089,54 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             }
         }
 
-        val lassoRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; background = pillBg()
-            setPadding(UiUtils.dp(context, 6), UiUtils.dp(context, 2), UiUtils.dp(context, 6), UiUtils.dp(context, 2))
+        fun pillDivider(): View = View(this).apply {
+            setBackgroundColor(Color.argb(110, Color.red(outlineVar), Color.green(outlineVar), Color.blue(outlineVar)))
+            layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 1), UiUtils.dp(context, 20)).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                marginStart = UiUtils.dp(context, 4)
+                marginEnd = UiUtils.dp(context, 4)
+            }
         }
-        lassoRow.addView(pillBtn(getString(R.string.action_ocr_text)) { runOcrOnLassoSelection(forMath = false) })
-        lassoRow.addView(pillBtn(getString(R.string.action_ocr_latex)) { runOcrOnLassoSelection(forMath = true) })
+
+        fun buildActionBarCard(row: LinearLayout): MaterialCardView {
+            val hsv = HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+                addView(row)
+            }
+            return MaterialCardView(this).apply {
+                radius = UiUtils.dpF(context, 22f)
+                cardElevation = UiUtils.dpF(context, 6f)
+                setCardBackgroundColor(surfaceHigh)
+                strokeWidth = UiUtils.dp(context, 1)
+                setStrokeColor(outlineVar)
+                visibility = View.GONE
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                ).apply {
+                    bottomMargin = UiUtils.dp(context, 16)
+                    marginStart = UiUtils.dp(context, 12)
+                    marginEnd = UiUtils.dp(context, 12)
+                }
+                addView(hsv)
+            }
+        }
+
+        val lassoRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(UiUtils.dp(context, 8), UiUtils.dp(context, 5), UiUtils.dp(context, 8), UiUtils.dp(context, 5))
+        }
+        lassoRow.addView(pillBtn(getString(R.string.action_ocr_text), PillStyle.TONAL) { runOcrOnLassoSelection(forMath = false) })
+        lassoRow.addView(pillBtn(getString(R.string.action_ocr_latex), PillStyle.TONAL) { runOcrOnLassoSelection(forMath = true) })
         lassoRow.addView(pillBtn(getString(R.string.action_more_ocr)) {
             OcrUiHelper.showModelRunPickerDialog(this, appSettings) { spec ->
                 runOcrOnLassoSelection(forMath = spec.kind == OcrModelKind.MATH, overrideModelId = spec.id)
             }
         })
+        lassoRow.addView(pillDivider())
         lassoRow.addView(pillBtn(getString(R.string.action_copy)) {
             if (activeInk().copyLassoSelection()) {
                 recordInternalClipboardCopy()
@@ -944,32 +1149,34 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         })
         lassoRow.addView(pillBtn(getString(R.string.action_paste)) { activeInk().pasteLassoSelection() })
         lassoRow.addView(pillBtn(getString(R.string.action_dup)) { activeInk().duplicateLassoSelection() })
+        lassoRow.addView(pillDivider())
         lassoRow.addView(pillBtn(getString(R.string.action_color)) {
             ColorPickerDialog.showWithPalettes(this, getString(R.string.recolor_selection), activeInk().activePreset().color, appSettings.allGlobalPalettes()) {
                 activeInk().recolorLassoSelection(it)
             }
         })
-        lassoRow.addView(pillBtn(getString(R.string.action_delete)) { activeInk().deleteLassoSelection() })
-        lassoRow.addView(pillBtn(getString(R.string.action_done)) { activeInk().clearLassoSelection() })
-
-        lassoPillContainer = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false; visibility = View.GONE
-            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-                bottomMargin = UiUtils.dp(context, 16); marginStart = UiUtils.dp(context, 12); marginEnd = UiUtils.dp(context, 12)
-            }
-            addView(lassoRow)
+        val lassoOrderBtn = pillBtn(getString(R.string.action_order)) {}
+        lassoOrderBtn.setOnClickListener { anchor ->
+            showZOrderPopup(anchor) { action -> activeInk().reorderLassoSelection(action) }
         }
+        lassoRow.addView(lassoOrderBtn)
+        lassoRow.addView(pillDivider())
+        lassoRow.addView(pillBtn(getString(R.string.action_delete), PillStyle.DESTRUCTIVE) { activeInk().deleteLassoSelection() })
+        lassoRow.addView(pillBtn(getString(R.string.action_done), PillStyle.PRIMARY) { activeInk().clearLassoSelection() })
+
+        lassoPillContainer = buildActionBarCard(lassoRow)
 
         val objRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; background = pillBg()
-            setPadding(UiUtils.dp(context, 6), UiUtils.dp(context, 2), UiUtils.dp(context, 6), UiUtils.dp(context, 2))
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(UiUtils.dp(context, 8), UiUtils.dp(context, 5), UiUtils.dp(context, 8), UiUtils.dp(context, 5))
         }
-        objEditBtn = pillBtn(getString(R.string.action_edit)) { editSelectedObject() }
-        objOpenLinkBtn = pillBtn(getString(R.string.action_open_link)) { activeInk().selectedObject()?.let { openHyperlink(it) } }
+        objEditBtn = pillBtn(getString(R.string.action_edit), PillStyle.TONAL) { editSelectedObject() }
+        objOpenLinkBtn = pillBtn(getString(R.string.action_open_link), PillStyle.TONAL) { activeInk().selectedObject()?.let { openHyperlink(it) } }
         objCollapseBtn = pillBtn(getString(R.string.action_collapse)) { activeInk().toggleSelectedObjectCollapsed() }
         objBookmarkBtn = pillBtn(getString(R.string.action_bookmark)) { activeInk().toggleSelectedObjectBookmark() }
-        objOcrTextBtn = pillBtn(getString(R.string.action_ocr_text)) { runOcrOnSelectedImage(forMath = false) }
-        objOcrLatexBtn = pillBtn(getString(R.string.action_ocr_latex)) { runOcrOnSelectedImage(forMath = true) }
+        objOcrTextBtn = pillBtn(getString(R.string.action_ocr_text), PillStyle.TONAL) { runOcrOnSelectedImage(forMath = false) }
+        objOcrLatexBtn = pillBtn(getString(R.string.action_ocr_latex), PillStyle.TONAL) { runOcrOnSelectedImage(forMath = true) }
         objOcrMoreBtn = pillBtn(getString(R.string.action_more_ocr)) {
             OcrUiHelper.showModelRunPickerDialog(this, appSettings) { spec ->
                 runOcrOnSelectedImage(forMath = spec.kind == OcrModelKind.MATH, overrideModelId = spec.id)
@@ -998,6 +1205,11 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
                 cur.updateObjectOnPage(pIdx, sel.copy(color = picked))
             }
         }
+        objOrderBtn = pillBtn(getString(R.string.action_order)) {}
+        objOrderBtn.setOnClickListener { anchor ->
+            showZOrderPopup(anchor) { action -> activeInk().reorderSelectedObject(action) }
+        }
+        objGroupSep1 = pillDivider()
         objRow.addView(objOpenLinkBtn)
         objRow.addView(objEditBtn)
         objRow.addView(objRecolorBtn)
@@ -1007,6 +1219,8 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         objRow.addView(objOcrMoreBtn)
         objRow.addView(objCollapseBtn)
         objRow.addView(objBookmarkBtn)
+        objRow.addView(objGroupSep1)
+        objRow.addView(objOrderBtn)
         objRow.addView(pillBtn(getString(R.string.action_copy)) {
             if (activeInk().copySelectedObject()) {
                 recordInternalClipboardCopy()
@@ -1014,21 +1228,36 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             }
         })
         objRow.addView(pillBtn(getString(R.string.action_duplicate)) { activeInk().duplicateSelectedObject() })
-        objRow.addView(pillBtn(getString(R.string.action_delete)) { activeInk().deleteSelectedObject() })
-        objRow.addView(pillBtn(getString(R.string.action_done)) { activeInk().clearObjectSelection() })
+        objRow.addView(pillDivider())
+        objRow.addView(pillBtn(getString(R.string.action_delete), PillStyle.DESTRUCTIVE) { activeInk().deleteSelectedObject() })
+        objRow.addView(pillBtn(getString(R.string.action_done), PillStyle.PRIMARY) { activeInk().clearObjectSelection() })
 
-        objectPillContainer = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false; visibility = View.GONE
-            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-                bottomMargin = UiUtils.dp(context, 16); marginStart = UiUtils.dp(context, 12); marginEnd = UiUtils.dp(context, 12)
-            }
-            addView(objRow)
-        }
+        objectPillContainer = buildActionBarCard(objRow)
 
         workArea.addView(zoomPill)
         workArea.addView(pagePill)
         workArea.addView(lassoPillContainer)
         workArea.addView(objectPillContainer)
+    }
+
+    private fun showZOrderPopup(anchor: View, onPick: (ZOrderAction) -> Unit) {
+        val menu = PopupMenu(this, anchor)
+        menu.menu.add(0, 1, 0, getString(R.string.zorder_bring_to_front))
+        menu.menu.add(0, 2, 1, getString(R.string.zorder_bring_forward))
+        menu.menu.add(0, 3, 2, getString(R.string.zorder_send_backward))
+        menu.menu.add(0, 4, 3, getString(R.string.zorder_send_to_back))
+        menu.setOnMenuItemClickListener { item ->
+            val act = when (item.itemId) {
+                1 -> ZOrderAction.BRING_TO_FRONT
+                2 -> ZOrderAction.BRING_FORWARD
+                3 -> ZOrderAction.SEND_BACKWARD
+                4 -> ZOrderAction.SEND_TO_BACK
+                else -> return@setOnMenuItemClickListener false
+            }
+            onPick(act)
+            true
+        }
+        menu.show()
     }
 
     private fun updateObjectPill(obj: PageObject?) {
@@ -1052,6 +1281,13 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             objCollapseBtn.text = if (obj.collapsed) getString(R.string.action_expand) else getString(R.string.action_collapse)
             objBookmarkBtn.text = if (obj.isBookmark) getString(R.string.action_unbookmark) else getString(R.string.action_bookmark)
         }
+        val hasPrimaryGroup = objOpenLinkBtn.visibility == View.VISIBLE ||
+            objEditBtn.visibility == View.VISIBLE ||
+            objRecolorBtn.visibility == View.VISIBLE ||
+            objCopyLatexBtn.visibility == View.VISIBLE ||
+            objOcrTextBtn.visibility == View.VISIBLE ||
+            objCollapseBtn.visibility == View.VISIBLE
+        objGroupSep1.visibility = if (hasPrimaryGroup) View.VISIBLE else View.GONE
         objectPillContainer.visibility = View.VISIBLE
     }
 
@@ -1382,10 +1618,59 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         }
     }
 
-    private fun pillBtn(label: String, onClick: () -> Unit) = MaterialButton(this, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
-        text = label; textSize = 11f; setTextColor(Color.WHITE); strokeWidth = 0; minWidth = 0; minimumWidth = 0
-        setPadding(UiUtils.dp(context, 8), 0, UiUtils.dp(context, 8), 0)
-        setOnClickListener { onClick() }
+    private enum class PillStyle { DEFAULT, TONAL, PRIMARY, DESTRUCTIVE }
+
+    private fun pillBtn(label: String, style: PillStyle = PillStyle.DEFAULT, onClick: () -> Unit): MaterialButton {
+        val attr = when (style) {
+            PillStyle.PRIMARY, PillStyle.TONAL -> MaterialR.attr.materialButtonTonalStyle
+            else -> MaterialR.attr.materialButtonOutlinedStyle
+        }
+        val onSurface = UiUtils.themeColor(this, MaterialR.attr.colorOnSurface, Color.WHITE)
+        val primaryContainer = UiUtils.themeColor(this, MaterialR.attr.colorPrimaryContainer, Color.parseColor("#FF2563EB"))
+        val onPrimaryContainer = UiUtils.themeColor(this, MaterialR.attr.colorOnPrimaryContainer, Color.WHITE)
+        val secondaryContainer = UiUtils.themeColor(this, MaterialR.attr.colorSecondaryContainer, Color.parseColor("#FF334155"))
+        val onSecondaryContainer = UiUtils.themeColor(this, MaterialR.attr.colorOnSecondaryContainer, Color.WHITE)
+        val errorColor = UiUtils.themeColor(this, androidx.appcompat.R.attr.colorError, Color.parseColor("#FFEF4444"))
+
+        return MaterialButton(this, null, attr).apply {
+            text = label
+            textSize = 12f
+            isAllCaps = false
+            letterSpacing = 0.01f
+            minWidth = 0
+            minimumWidth = 0
+            minHeight = UiUtils.dp(context, 34)
+            minimumHeight = UiUtils.dp(context, 34)
+            insetTop = 0
+            insetBottom = 0
+            cornerRadius = UiUtils.dp(context, 16)
+            strokeWidth = 0
+            setPadding(UiUtils.dp(context, 11), UiUtils.dp(context, 4), UiUtils.dp(context, 11), UiUtils.dp(context, 4))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                UiUtils.dp(context, 34)
+            ).apply {
+                marginStart = UiUtils.dp(context, 2)
+                marginEnd = UiUtils.dp(context, 2)
+            }
+            when (style) {
+                PillStyle.PRIMARY -> {
+                    backgroundTintList = android.content.res.ColorStateList.valueOf(primaryContainer)
+                    setTextColor(onPrimaryContainer)
+                }
+                PillStyle.TONAL -> {
+                    backgroundTintList = android.content.res.ColorStateList.valueOf(secondaryContainer)
+                    setTextColor(onSecondaryContainer)
+                }
+                PillStyle.DESTRUCTIVE -> {
+                    setTextColor(errorColor)
+                }
+                PillStyle.DEFAULT -> {
+                    setTextColor(onSurface)
+                }
+            }
+            setOnClickListener { onClick() }
+        }
     }
 
     private fun openLayersSheet() {
@@ -1493,8 +1778,13 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
 
     private fun presentDoc(loadedDoc: NotebookDoc) {
         doc = loadedDoc
-        val savedPos = noteId?.let { appSettings.lastNotebookPositions[it] }
+        val targetPage = pendingTargetPage
+        pendingTargetPage = -1
+        val savedPos = if (targetPage >= 0) null else noteId?.let { appSettings.lastNotebookPositions[it] }
         ink.setDocument(loadedDoc, restoreBookmark = savedPos)
+        if (targetPage in loadedDoc.pages.indices) {
+            ink.post { if (!isFinishing && !isDestroyed) ink.scrollToPage(targetPage) }
+        }
         ink.visibility = View.VISIBLE
         if (::loadingOverlay.isInitialized) loadingOverlay.visibility = View.GONE
         if (::audioWidget.isInitialized) audioWidget.onDocumentSwitched()
@@ -1502,6 +1792,48 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         updateZoomHud(ink.zoomPercent())
         tabsHelper.render(appSettings.openTabNoteIds, activeNoteId(), library, appSettings.tabGroups)
         refreshTopActions()
+        noteId?.let { id -> maybeExtractPdfTextInBackground(id, loadedDoc) }
+    }
+
+    private val pdfTextCheckedNoteIds = HashSet<String>()
+
+    /**
+     * Backfills searchable PDF text (`Page.extractedText`) once in the background for
+     * already-imported PDFs that don't have extracted text yet (e.g. manuals imported earlier).
+     */
+    private fun maybeExtractPdfTextInBackground(targetNoteId: String, loadedDoc: NotebookDoc) {
+        if (!pdfTextCheckedNoteIds.add(targetNoteId)) return
+        val firstPdfPath = loadedDoc.pages.firstOrNull { !it.pdfAssetPath.isNullOrBlank() }?.pdfAssetPath ?: return
+        if (loadedDoc.pages.any { it.extractedText.isNotBlank() }) return
+
+        Thread {
+            val pdfBytes: ByteArray? = if (firstPdfPath.startsWith(LibraryStore.PDF_SIDECAR_PREFIX)) {
+                val f = java.io.File(java.io.File(filesDir, "notes"), firstPdfPath.removePrefix(LibraryStore.PDF_SIDECAR_PREFIX))
+                if (f.exists() && f.length() <= 120L * 1024L * 1024L) runCatching { f.readBytes() }.getOrNull() else null
+            } else {
+                loadedDoc.assets[firstPdfPath]
+            }
+            if (pdfBytes == null) return@Thread
+            val pageTexts = runCatching {
+                com.zerokun265.znotes.core.PdfTextExtractor.extractPageTexts(pdfBytes)
+            }.getOrDefault(emptyList())
+            if (pageTexts.none { it.isNotBlank() }) return@Thread
+
+            runOnUiThread {
+                if (isFinishing || isDestroyed || noteId != targetNoteId) return@runOnUiThread
+                val live = ink.getDocument()
+                val updatedPages = live.pages.mapIndexed { idx, p ->
+                    val pdfIdx = p.pdfPageIndex ?: idx
+                    val txt = pageTexts.getOrNull(pdfIdx).orEmpty()
+                    if (txt.isNotBlank() && p.extractedText.isBlank()) p.copy(extractedText = txt) else p
+                }
+                val updated = live.copy(pages = updatedPages)
+                doc = updated
+                ink.syncDocumentFromMirror(updated)
+                dirty = true
+                scheduleAutosave(delayMs = 1000L)
+            }
+        }.start()
     }
 
     private fun rememberCurrentViewportPositions() {
@@ -1937,14 +2269,99 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         saveHandler.postDelayed(autosaveRunnable, delayMs)
     }
 
+    private fun openInNoteSearch() {
+        StudyToolsHelper.showPageSearchDialog(
+            context = this,
+            doc = activeInk().getDocument(),
+            onRequestOcrIndex = { onDone -> runManualOcrIndexForActiveDoc(onDone) }
+        ) { pageIdx ->
+            activeInk().scrollToPage(pageIdx)
+        }
+    }
+
+    private fun runManualOcrIndexForActiveDoc(onIndexed: (NotebookDoc) -> Unit) {
+        val originInk = activeInk()
+        val originNoteId = activeNoteId()
+        val spec = OcrModelCatalog.byId(appSettings.ocrTextModelId)
+            ?: OcrModelCatalog.textModels().first()
+        OcrUiHelper.ensureModelReadyOrDownload(this, spec) {
+            val snapshot = originInk.getDocument()
+            val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+            val statusTv = TextView(this).apply {
+                text = getString(R.string.ocr_indexing_progress, 0, snapshot.pages.size)
+                textSize = 14f
+                setPadding(UiUtils.dp(context, 20), UiUtils.dp(context, 14), UiUtils.dp(context, 20), UiUtils.dp(context, 8))
+            }
+            val dlg = MaterialAlertDialogBuilder(this)
+                .setTitle(getString(R.string.ocr_index_notebook_btn))
+                .setView(statusTv)
+                .setNegativeButton(getString(R.string.cancel)) { _, _ -> cancelled.set(true) }
+                .setCancelable(false)
+                .show()
+            activeOcrProgressDialog = dlg
+            OcrIndexManager.indexDocumentAsync(
+                context = this,
+                doc = snapshot,
+                settings = appSettings,
+                cancelled = cancelled,
+                onProgress = { done, total ->
+                    if (!isFinishing && !isDestroyed && dlg.isShowing) {
+                        statusTv.text = getString(R.string.ocr_indexing_progress, done, total)
+                    }
+                },
+                onDone = { updated, indexedCount ->
+                    if (activeOcrProgressDialog === dlg) activeOcrProgressDialog = null
+                    runCatching { if (dlg.isShowing) dlg.dismiss() }
+                    if (isFinishing || isDestroyed) return@indexDocumentAsync
+                    if (activeNoteId() == originNoteId) {
+                        // Merge ocrText onto latest live pages so no edits made during indexing are lost
+                        val live = originInk.getDocument()
+                        val mergedPages = live.pages.mapIndexed { idx, p ->
+                            val upd = updated.pages.getOrNull(idx)
+                            if (upd != null) p.copy(ocrText = upd.ocrText, imageOcrText = upd.imageOcrText) else p
+                        }
+                        val merged = live.copy(pages = mergedPages)
+                        applyUpdatedDoc(merged, null, true)
+                        flushAutosave(updateThumbnails = false)
+                        onIndexed(merged)
+                    } else {
+                        onIndexed(updated)
+                    }
+                    Toast.makeText(this, getString(R.string.ocr_index_done_toast, indexedCount), Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
+    }
+
     private fun flushAutosave(updateThumbnails: Boolean) {
-        if (dirty && noteId != null) {
-            val id = noteId
+        val primaryId = noteId
+        if (dirty && primaryId != null) {
             val snap = ink.getDocument()
+            val curPageIdx = ink.currentPageIndex()
             val regenThumb = updateThumbnails && primaryThumbDirty
             dirty = false
             if (regenThumb) primaryThumbDirty = false
-            saveAsync(id, snap, regenThumb)
+            saveAsync(primaryId, snap, regenThumb)
+            if (appSettings.ocrBackgroundIndexing && curPageIdx in snap.pages.indices) {
+                OcrIndexManager.scheduleBackgroundPageIndex(
+                    context = this,
+                    store = store,
+                    noteId = primaryId,
+                    pageIndex = curPageIdx,
+                    pageSnapshot = snap.pages[curPageIdx],
+                    settings = appSettings
+                ) { idx, text ->
+                    if (!isFinishing && !isDestroyed && noteId == primaryId) {
+                        val live = ink.getDocument()
+                        if (idx in live.pages.indices && live.pages[idx].ocrText != text) {
+                            val nextPages = live.pages.toMutableList()
+                            nextPages[idx] = nextPages[idx].copy(ocrText = text)
+                            doc = live.copy(pages = nextPages)
+                            ink.syncDocumentFromMirror(doc)
+                        }
+                    }
+                }
+            }
         }
         if (splitDirty && splitNoteId != null && splitNoteId != noteId) {
             val id = splitNoteId
@@ -2021,11 +2438,54 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     }
 
     // ---- EditorSettingsCallbacks ----
-    override fun onExportPdf() = exportPdfLauncher.launch("${activeTitle()}.pdf")
+    override fun onExportPdf() = showExportOptionsDialog(isSvg = false)
     override fun onExportPng() = exportPngLauncher.launch("${activeTitle()}_p${activeInk().currentPageIndex() + 1}.png")
     override fun onExportSvg() = exportSvgLauncher.launch("${activeTitle()}_p${activeInk().currentPageIndex() + 1}.svg")
-    override fun onExportNotebookSvg() = exportNotebookSvgLauncher.launch("${activeTitle()}.svg")
+    override fun onExportNotebookSvg() = showExportOptionsDialog(isSvg = true)
     override fun onExportOnote() = exportOnoteLauncher.launch("${activeTitle()}.onote")
+
+    private fun showExportOptionsDialog(isSvg: Boolean) {
+        val totalPages = activeDoc().pages.size.coerceAtLeast(1)
+        val rangeInput = android.widget.EditText(this).apply {
+            hint = getString(R.string.export_page_range_hint, totalPages)
+            setSingleLine(true)
+        }
+        val includeAnnSwitch = com.google.android.material.materialswitch.MaterialSwitch(this).apply {
+            text = getString(R.string.export_include_annotations)
+            isChecked = true
+            setPadding(0, UiUtils.dp(context, 10), 0, 0)
+        }
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val p = UiUtils.dp(context, 20)
+            setPadding(p, UiUtils.dp(context, 10), p, UiUtils.dp(context, 6))
+            if (totalPages > 1) {
+                addView(TextView(context).apply {
+                    text = getString(R.string.export_page_range_label, totalPages)
+                    textSize = 12.5f
+                })
+                addView(rangeInput)
+            }
+            addView(includeAnnSwitch)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(getString(if (isSvg) R.string.es_export_notebook_svg else R.string.es_export_pdf))
+            .setView(body)
+            .setPositiveButton(getString(R.string.action_export)) { _, _ ->
+                val rawRange = if (totalPages > 1) rangeInput.text.toString() else ""
+                val parsed = PageRangeParser.parse(rawRange, totalPages)
+                parsed.onFailure { err ->
+                    Toast.makeText(this, err.message ?: getString(R.string.export_invalid_range), Toast.LENGTH_LONG).show()
+                }.onSuccess { indices ->
+                    pendingExportPageIndices = indices
+                    pendingExportIncludeAnnotations = includeAnnSwitch.isChecked
+                    if (isSvg) exportNotebookSvgLauncher.launch("${activeTitle()}.svg")
+                    else exportPdfLauncher.launch("${activeTitle()}.pdf")
+                }
+            }
+            .setNegativeButton(getString(R.string.cancel), null)
+            .show()
+    }
     override fun onAddPageToOutline() = EditorActions.promptAddOutline(this, activeInk().getDocument(), activeInk().currentPageIndex(), ::applyUpdatedDoc)
     override fun onChangeTemplate() = EditorActions.editTemplate(this, activeInk(), ::applyUpdatedDoc)
     override fun onManageCover() = EditorActions.manageCover(this, activeInk().getDocument(), ::applyUpdatedDoc)

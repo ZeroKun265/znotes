@@ -80,7 +80,8 @@ data class TemplateSpec(
     val patternColor: Int = DEFAULT_PATTERN_COLOR,
     val paperColor: Int = DEFAULT_PAPER_COLOR,
     val pageSize: PageSize = PageSize.A4,
-    val orientation: PageOrientation = PageOrientation.PORTRAIT
+    val orientation: PageOrientation = PageOrientation.PORTRAIT,
+    val customTemplateId: String? = null
 ) {
     fun dimensions(): Pair<Float, Float> =
         if (orientation == PageOrientation.PORTRAIT) pageSize.w to pageSize.h else pageSize.h to pageSize.w

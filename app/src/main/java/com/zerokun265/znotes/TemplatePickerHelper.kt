@@ -6,9 +6,12 @@ import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -30,11 +33,14 @@ class TemplatePickerHelper(
     private val context: Context,
     initial: TemplateSpec = TemplateSpec(),
     initialCover: CoverStyle = CoverStyle.NONE,
-    private val showSizeAndCover: Boolean = true
+    private val showSizeAndCover: Boolean = true,
+    initialCustomCoverId: String? = null
 ) {
     var spec: TemplateSpec = initial
         private set
     var cover: CoverStyle = initialCover
+        private set
+    var customCoverId: String? = initialCustomCoverId
         private set
 
     val view: LinearLayout = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -46,8 +52,14 @@ class TemplatePickerHelper(
             bottomMargin = UiUtils.dp(context, 10)
         }
     }
-    private val coverPreview = View(context)
+    private val coverPreview = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
     private val preview = PaperPreviewView(context)
+    private val builtInChips = mutableListOf<Pair<PageTemplate, Chip>>()
+    private val customTemplateRow = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(0, UiUtils.dp(context, 6), 0, UiUtils.dp(context, 6))
+    }
     private val sizeBtn = MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle)
     private val orientBtn = MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle)
     private val spacingValueLabel = TextView(context).apply {
@@ -129,18 +141,58 @@ class TemplatePickerHelper(
         }
         val tplMap = PageTemplate.entries.map { it to LocalizedLabels.template(context, it) }
         tplMap.forEach { (tpl, title) ->
-            chips.addView(Chip(context).apply {
+            val chip = Chip(context).apply {
                 id = View.generateViewId()
                 text = title
                 isCheckable = true
-                isChecked = (tpl == spec.template)
-                setOnClickListener { spec = spec.copy(template = tpl); refreshState() }
-            })
+                isChecked = (spec.customTemplateId == null && tpl == spec.template)
+                setOnClickListener { spec = spec.copy(template = tpl, customTemplateId = null); refreshState() }
+            }
+            builtInChips.add(tpl to chip)
+            chips.addView(chip)
         }
         view.addView(HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
             addView(chips)
         })
+
+        // Custom Templates strip (image / single-page PDF templates)
+        val customTplHeader = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = UiUtils.dp(context, 6)
+            }
+        }
+        customTplHeader.addView(label(context.getString(R.string.custom_templates_label)).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        customTplHeader.addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
+            text = context.getString(R.string.custom_template_import_btn)
+            textSize = 11.5f
+            setPadding(UiUtils.dp(context, 10), 0, UiUtils.dp(context, 10), 0)
+            setOnClickListener {
+                val ok = CustomMediaStore.launchImportPicker(context, CustomMediaKind.TEMPLATE) { imported ->
+                    if (imported == null) {
+                        Toast.makeText(context, context.getString(R.string.custom_media_import_failed), Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(context, context.getString(R.string.custom_template_imported, imported.name), Toast.LENGTH_SHORT).show()
+                        spec = spec.copy(template = PageTemplate.PLAIN, customTemplateId = imported.id)
+                        rebuildCustomTemplateStrip()
+                        refreshState()
+                    }
+                }
+                if (!ok) {
+                    Toast.makeText(context, context.getString(R.string.custom_media_import_failed), Toast.LENGTH_SHORT).show()
+                }
+            }
+        })
+        view.addView(customTplHeader)
+        view.addView(HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(customTemplateRow)
+        })
+        rebuildCustomTemplateStrip()
 
         val spacingHeader = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -178,10 +230,79 @@ class TemplatePickerHelper(
             context = context,
             title = context.getString(R.string.notebook_cover_title),
             current = cover,
-            includeNone = true
-        ) { chosen ->
+            includeNone = true,
+            currentCustomCoverId = customCoverId
+        ) { chosen, customId ->
             cover = chosen
+            customCoverId = customId
             refreshState()
+        }
+    }
+
+    private fun rebuildCustomTemplateStrip() {
+        customTemplateRow.removeAllViews()
+        val items = CustomMediaStore.list(context, CustomMediaKind.TEMPLATE)
+        if (items.isEmpty()) {
+            customTemplateRow.addView(TextView(context).apply {
+                text = context.getString(R.string.custom_templates_empty_hint)
+                textSize = 11.5f
+                setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurfaceVariant, Color.GRAY))
+            })
+            return
+        }
+        val ring = UiUtils.colorPrimary(context)
+        val outline = UiUtils.themeColor(context, MaterialR.attr.colorOutlineVariant, Color.LTGRAY)
+        items.forEach { item ->
+            val selected = spec.customTemplateId == item.id
+            val card = MaterialCardView(context).apply {
+                radius = UiUtils.dpF(context, 8f)
+                strokeWidth = UiUtils.dp(context, if (selected) 2 else 1)
+                setStrokeColor(if (selected) ring else outline)
+                layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 62), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = UiUtils.dp(context, 8)
+                }
+            }
+            val col = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(UiUtils.dp(context, 4), UiUtils.dp(context, 4), UiUtils.dp(context, 4), UiUtils.dp(context, 4))
+            }
+            col.addView(ImageView(context).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setImageBitmap(CustomMediaStore.loadThumbnail(context, CustomMediaKind.TEMPLATE, item.id, maxPx = 180))
+                layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 50), UiUtils.dp(context, 66))
+            })
+            col.addView(TextView(context).apply {
+                text = item.name
+                textSize = 10f
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER
+                setPadding(0, UiUtils.dp(context, 3), 0, 0)
+            })
+            card.addView(col)
+            card.setOnClickListener {
+                spec = spec.copy(template = PageTemplate.PLAIN, customTemplateId = item.id)
+                rebuildCustomTemplateStrip()
+                refreshState()
+            }
+            card.setOnLongClickListener {
+                MaterialAlertDialogBuilder(context)
+                    .setTitle(context.getString(R.string.custom_template_delete_title))
+                    .setMessage(context.getString(R.string.custom_media_delete_msg, item.name))
+                    .setPositiveButton(context.getString(R.string.action_delete)) { _, _ ->
+                        CustomMediaStore.delete(context, CustomMediaKind.TEMPLATE, item.id)
+                        if (spec.customTemplateId == item.id) {
+                            spec = spec.copy(customTemplateId = null)
+                        }
+                        rebuildCustomTemplateStrip()
+                        refreshState()
+                    }
+                    .setNegativeButton(context.getString(R.string.cancel), null)
+                    .show()
+                true
+            }
+            customTemplateRow.addView(card)
         }
     }
 
@@ -212,7 +333,7 @@ class TemplatePickerHelper(
                 layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, if (cs == CoverStyle.NONE) 46 else 36), UiUtils.dp(context, 44)).apply {
                     marginEnd = UiUtils.dp(context, 8)
                 }
-                setOnClickListener { cover = cs; refreshState() }
+                setOnClickListener { cover = cs; customCoverId = null; refreshState() }
             }
             coverSwatchViews.add(cs to v)
             row.addView(v)
@@ -256,6 +377,9 @@ class TemplatePickerHelper(
 
     private fun refreshState() {
         preview.spec = spec
+        preview.customBitmap = spec.customTemplateId?.let {
+            CustomMediaStore.loadThumbnail(context, CustomMediaKind.TEMPLATE, it, maxPx = 320)
+        }
         val isLand = spec.orientation == PageOrientation.LANDSCAPE
         preview.layoutParams = (preview.layoutParams as LinearLayout.LayoutParams).apply {
             width = UiUtils.dp(context, if (isLand) 132 else 92)
@@ -264,7 +388,11 @@ class TemplatePickerHelper(
         sizeBtn.text = context.getString(R.string.size_labeled, spec.pageSize.label)
         orientBtn.text = context.getString(if (isLand) R.string.orientation_horizontal else R.string.orientation_vertical)
 
-        val hasPattern = spec.template != PageTemplate.PLAIN
+        val isCustomTpl = spec.customTemplateId != null
+        builtInChips.forEach { (tpl, chip) ->
+            chip.isChecked = !isCustomTpl && tpl == spec.template
+        }
+        val hasPattern = !isCustomTpl && spec.template != PageTemplate.PLAIN
         spacingSlider.isEnabled = hasPattern
         spacingValueLabel.text = if (hasPattern) "${spec.spacing.toInt()} pt" else context.getString(R.string.off_label)
 
@@ -277,24 +405,41 @@ class TemplatePickerHelper(
         paperSwatchViews.forEach { (c, v) -> styleSwatch(v, c, c == spec.paperColor, ring) }
 
         if (showSizeAndCover) {
-            coverLabel.text = context.getString(R.string.cover_labeled, LocalizedLabels.coverStyle(context, cover))
-            val cColor = runCatching { ColorHex.parse(cover.colorHex) }.getOrDefault(Color.TRANSPARENT)
-            val aColor = runCatching { ColorHex.parse(cover.accentHex) }.getOrDefault(Color.GRAY)
-            coverPreview.visibility = if (cover == CoverStyle.NONE) View.GONE else View.VISIBLE
-            coverPreview.background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = UiUtils.dpF(context, 8f)
-                setColor(if (cover == CoverStyle.NONE) Color.TRANSPARENT else cColor)
-                setStroke(UiUtils.dp(context, 2), aColor)
+            val customCovItem = customCoverId?.let { cid -> CustomMediaStore.list(context, CustomMediaKind.COVER).firstOrNull { it.id == cid } }
+            val coverName = customCovItem?.name ?: LocalizedLabels.coverStyle(context, cover)
+            coverLabel.text = context.getString(R.string.cover_labeled, coverName)
+
+            val customBmp = customCovItem?.let { CustomMediaStore.loadThumbnail(context, CustomMediaKind.COVER, it.id, maxPx = 280) }
+            if (customBmp != null) {
+                coverPreview.visibility = View.VISIBLE
+                coverPreview.setImageBitmap(customBmp)
+                coverPreview.background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = UiUtils.dpF(context, 8f)
+                    setStroke(UiUtils.dp(context, 2), ring)
+                }
+                coverPreview.clipToOutline = true
+            } else {
+                coverPreview.setImageDrawable(null)
+                val cColor = runCatching { ColorHex.parse(cover.colorHex) }.getOrDefault(Color.TRANSPARENT)
+                val aColor = runCatching { ColorHex.parse(cover.accentHex) }.getOrDefault(Color.GRAY)
+                coverPreview.visibility = if (cover == CoverStyle.NONE) View.GONE else View.VISIBLE
+                coverPreview.background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = UiUtils.dpF(context, 8f)
+                    setColor(if (cover == CoverStyle.NONE) Color.TRANSPARENT else cColor)
+                    setStroke(UiUtils.dp(context, 2), aColor)
+                }
             }
             coverSwatchViews.forEach { (cs, v) ->
                 val fill = runCatching { ColorHex.parse(cs.colorHex) }.getOrDefault(Color.TRANSPARENT)
                 val acc = runCatching { ColorHex.parse(cs.accentHex) }.getOrDefault(Color.GRAY)
+                val isSel = customCoverId == null && cs == cover
                 v.background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = UiUtils.dpF(context, 6f)
                     setColor(if (cs == CoverStyle.NONE) Color.TRANSPARENT else fill)
-                    setStroke(UiUtils.dp(context, if (cs == cover) 3 else 1), if (cs == cover) ring else acc)
+                    setStroke(UiUtils.dp(context, if (isSel) 3 else 1), if (isSel) ring else acc)
                 }
             }
         }

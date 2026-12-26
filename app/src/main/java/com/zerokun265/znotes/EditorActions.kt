@@ -7,6 +7,7 @@ import com.zerokun265.znotes.core.ColorHex
 import com.zerokun265.znotes.core.CoverStyle
 import com.zerokun265.znotes.core.NoteKind
 import com.zerokun265.znotes.core.NotebookDoc
+import com.zerokun265.znotes.core.OutlineEditor
 import com.zerokun265.znotes.core.OutlineEntry
 import com.zerokun265.znotes.core.Page
 
@@ -35,32 +36,41 @@ object EditorActions {
                 onUpdateDoc(currentDoc.copy(pages = pages), null, true)
             },
             onAddPage = {
-                val newPage = Page.fromTemplate(currentDoc.defaultTemplate)
-                val updated = currentDoc.copy(pages = currentDoc.pages + newPage)
+                val assets = currentDoc.assets.toMutableMap()
+                val bgAsset = CustomMediaStore.embedTemplateAsset(context, currentDoc.defaultTemplate, assets)
+                val newPage = Page.fromTemplate(currentDoc.defaultTemplate, backgroundAsset = bgAsset)
+                val updated = currentDoc.copy(pages = currentDoc.pages + newPage, assets = assets)
                 onUpdateDoc(updated, updated.pages.lastIndex, false)
             },
             onAddPageWithTemplate = {
                 val tpl = currentDoc.defaultTemplate
                 NotebookDialogs.showEditTemplate(context, tpl) { spec, _ ->
-                    val newPage = Page.fromTemplate(spec)
-                    val updated = currentDoc.copy(pages = currentDoc.pages + newPage)
+                    val assets = currentDoc.assets.toMutableMap()
+                    val bgAsset = CustomMediaStore.embedTemplateAsset(context, spec, assets)
+                    val newPage = Page.fromTemplate(spec, backgroundAsset = bgAsset)
+                    val updated = currentDoc.copy(pages = currentDoc.pages + newPage, assets = assets)
                     onUpdateDoc(updated, updated.pages.lastIndex, false)
                 }
             },
             onDuplicatePage = { idx ->
-                val copyPage = currentDoc.pages[idx].copy()
+                val copyPage = currentDoc.pages[idx].copy(isCover = false)
                 val mutable = currentDoc.pages.toMutableList()
                 mutable.add(idx + 1, copyPage)
-                onUpdateDoc(currentDoc.copy(pages = mutable), idx + 1, false)
+                val shiftedOutlines = OutlineEditor.onPageInserted(currentDoc.outlines, idx + 1)
+                onUpdateDoc(currentDoc.copy(pages = mutable, outlines = shiftedOutlines), idx + 1, false)
             },
             onDeletePage = { idx ->
                 if (currentDoc.pages.size > 1) {
                     val mutable = currentDoc.pages.toMutableList()
                     mutable.removeAt(idx)
-                    onUpdateDoc(currentDoc.copy(pages = mutable), (idx - 1).coerceAtLeast(0), false)
+                    val shiftedOutlines = OutlineEditor.onPageDeleted(currentDoc.outlines, idx, mutable.size)
+                    onUpdateDoc(currentDoc.copy(pages = mutable, outlines = shiftedOutlines), (idx - 1).coerceAtLeast(0), false)
                 }
             },
-            onAddOutline = { idx -> promptAddOutline(context, currentDoc, idx, onUpdateDoc) }
+            onAddOutline = { idx -> promptAddOutline(context, currentDoc, idx, onUpdateDoc) },
+            onOutlinesChanged = { nextOutlines ->
+                onUpdateDoc(ink.getDocument().copy(outlines = nextOutlines), null, true)
+            }
         )
     }
 
@@ -88,25 +98,38 @@ object EditorActions {
     ) {
         val currentDoc = ink.getDocument()
         val curIdx = ink.currentPageIndex()
-        val initial = currentDoc.pages.getOrElse(curIdx) { currentDoc.pages.first() }.templateSpec()
+        val curPage = currentDoc.pages.getOrElse(curIdx) { currentDoc.pages.first() }
+        val initialCustomId = curPage.backgroundAsset?.takeIf { it.startsWith(CustomMediaKind.TEMPLATE.assetPrefix) }
+            ?.removePrefix(CustomMediaKind.TEMPLATE.assetPrefix)?.removeSuffix(".png")
+            ?: currentDoc.defaultTemplate.customTemplateId
+        val initial = curPage.templateSpec().copy(customTemplateId = initialCustomId)
         NotebookDialogs.showEditTemplate(context, initial) { spec, allPages ->
             val applyAll = allPages || currentDoc.kind == NoteKind.WHITEBOARD
             val (nw, nh) = spec.dimensions()
+            val assets = currentDoc.assets.toMutableMap()
+            val customBgAsset = CustomMediaStore.embedTemplateAsset(context, spec, assets)
             val pages = currentDoc.pages.mapIndexed { i, p ->
                 if ((applyAll && !p.isCover) || i == curIdx) {
                     val base = p.withTemplate(spec)
-                    if (p.backgroundAsset == null) base.copy(width = nw, height = nh) else base
+                    val updatedBg = when {
+                        customBgAsset != null -> customBgAsset
+                        p.backgroundAsset?.startsWith(CustomMediaKind.TEMPLATE.assetPrefix) == true -> null
+                        else -> p.backgroundAsset
+                    }
+                    val withBg = base.copy(backgroundAsset = updatedBg)
+                    if (withBg.backgroundAsset == null && p.pdfAssetPath == null) withBg.copy(width = nw, height = nh) else withBg
                 } else p
             }
             val updated = currentDoc.copy(
                 defaultTemplate = if (applyAll) spec else currentDoc.defaultTemplate,
-                pages = pages
+                pages = pages,
+                assets = assets
             )
             onUpdateDoc(updated, null, true)
         }
     }
 
-    /** Allows adding a writable cover page, changing its style (preserving cover art/strokes), or removing it. */
+    /** Allows adding a writable cover page (built-in or custom), changing it while preserving cover art/strokes, or removing it. */
     fun manageCover(
         context: Context,
         currentDoc: NotebookDoc,
@@ -115,37 +138,18 @@ object EditorActions {
         if (currentDoc.kind != NoteKind.NOTEBOOK) return
         val hasCover = currentDoc.pages.firstOrNull()?.isCover == true
         val currentStyle = if (hasCover) currentDoc.pages.first().coverStyle else CoverStyle.NONE
+        val currentCustom = if (hasCover) currentDoc.customCoverId else null
 
         CoverPickerDialog.show(
             context = context,
             title = context.getString(if (hasCover) R.string.change_remove_cover else R.string.add_cover),
             current = currentStyle,
-            includeNone = hasCover
-        ) { chosen ->
-            when {
-                chosen == CoverStyle.NONE && hasCover -> {
-                    val remaining = if (currentDoc.pages.size > 1) {
-                        currentDoc.pages.drop(1)
-                    } else {
-                        listOf(Page.fromTemplate(currentDoc.defaultTemplate))
-                    }
-                    onUpdateDoc(currentDoc.copy(cover = CoverStyle.NONE, pages = remaining), 0, false)
-                }
-                chosen != CoverStyle.NONE && hasCover -> {
-                    val p0 = currentDoc.pages.first().copy(
-                        isCover = true,
-                        coverStyle = chosen,
-                        paperColor = runCatching { ColorHex.parse(chosen.colorHex) }.getOrDefault(currentDoc.pages.first().paperColor)
-                    )
-                    val updated = currentDoc.copy(cover = chosen, pages = listOf(p0) + currentDoc.pages.drop(1))
-                    onUpdateDoc(updated, 0, true)
-                }
-                chosen != CoverStyle.NONE && !hasCover -> {
-                    val coverPage = Page.coverPage(currentDoc.defaultTemplate, chosen)
-                    val updated = currentDoc.copy(cover = chosen, pages = listOf(coverPage) + currentDoc.pages)
-                    onUpdateDoc(updated, 0, false)
-                }
-            }
+            includeNone = hasCover,
+            currentCustomCoverId = currentCustom
+        ) { chosen, customCoverId ->
+            val updated = CustomMediaStore.applyCoverToDoc(context, currentDoc, chosen, customCoverId)
+            val preserveVp = hasCover && (chosen != CoverStyle.NONE || customCoverId != null)
+            onUpdateDoc(updated, 0, preserveVp)
         }
     }
 

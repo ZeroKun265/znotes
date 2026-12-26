@@ -61,7 +61,8 @@ internal data class PageObjectDto(
     val hasShadow: Boolean = false,
     val masks: List<EraserMaskDto> = emptyList(),
     val layerId: String = DEFAULT_LAYER_ID,
-    val svgMarkup: String? = null
+    val svgMarkup: String? = null,
+    val aboveInk: Boolean = false
 )
 
 @Serializable
@@ -79,7 +80,8 @@ internal data class TemplateDto(
     val patternColor: String = "#FF808080",
     val paperColor: String = "#FFFFFFFF",
     val pageSize: String = "A4",
-    val orientation: String = "PORTRAIT"
+    val orientation: String = "PORTRAIT",
+    val customTemplateId: String? = null
 )
 
 @Serializable
@@ -99,6 +101,8 @@ internal data class PageDto(
     val activeLayerId: String = DEFAULT_LAYER_ID,
     val bookmarked: Boolean = false,
     val extractedText: String = "",
+    val ocrText: String = "",
+    val imageOcrText: String = "",
     val isCover: Boolean = false,
     val coverStyle: String = "none"
 )
@@ -110,6 +114,7 @@ internal data class ManifestDto(
     val pages: Int,
     val kind: String = "notebook",
     val cover: String = "none",
+    val customCoverId: String? = null,
     val defaultTemplate: TemplateDto? = null,
     val outlines: List<OutlineEntry> = emptyList(),
     val audioClips: List<AudioClip> = emptyList(),

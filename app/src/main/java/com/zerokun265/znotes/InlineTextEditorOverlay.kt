@@ -129,11 +129,12 @@ class InlineTextEditorOverlay(
         stickyBgRow.visibility = if (obj.kind == PageItemKind.STICKY_NOTE) View.VISIBLE else View.GONE
         bookmarkBtn.visibility = if (obj.kind == PageItemKind.STICKY_NOTE) View.VISIBLE else View.GONE
         applyVisualStyle()
-        reposition()
         container.visibility = View.VISIBLE
+        reposition()
 
         editText.requestFocus()
-        editText.post {
+        container.post {
+            reposition()
             val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
             imm?.showSoftInput(editText, InputMethodManager.SHOW_IMPLICIT)
         }
@@ -145,18 +146,25 @@ class InlineTextEditorOverlay(
         if (activePageIdx < 0) return
         val targetInk = ink
         val screenRect = targetInk.pageObjectToScreenRect(activePageIdx, obj)
+        val parentView = container.parent as? View
+        val contW = if (container.width > 0) container.width else (parentView?.width ?: targetInk.width)
+        val contH = if (container.height > 0) container.height else (parentView?.height ?: targetInk.height)
         val inkLoc = IntArray(2)
         val contLoc = IntArray(2)
         targetInk.getLocationInWindow(inkLoc)
-        container.getLocationInWindow(contLoc)
+        if (container.width > 0) {
+            container.getLocationInWindow(contLoc)
+        } else if (parentView != null) {
+            parentView.getLocationInWindow(contLoc)
+        }
         val offX = (inkLoc[0] - contLoc[0]).toFloat()
         val offY = (inkLoc[1] - contLoc[1]).toFloat()
         val minW = UiUtils.dp(context, 120)
         val minH = UiUtils.dp(context, 46)
         val w = screenRect.width().roundToInt().coerceAtLeast(minW)
         val h = screenRect.height().roundToInt().coerceAtLeast(minH)
-        val maxX = (container.width - w).coerceAtLeast(0)
-        val maxY = (container.height - h - UiUtils.dp(context, 56)).coerceAtLeast(0)
+        val maxX = (contW - w).coerceAtLeast(0)
+        val maxY = (contH - h - UiUtils.dp(context, 56)).coerceAtLeast(0)
         val lp = FrameLayout.LayoutParams(w, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
             leftMargin = (screenRect.left + offX).roundToInt().coerceIn(0, maxX)
             topMargin = (screenRect.top + offY).roundToInt().coerceIn(0, maxY)

@@ -189,8 +189,8 @@ object BatchActionHelper {
         library: Library,
         selectedFolders: List<Folder>,
         selectedNotes: List<Note>,
-        onPickSingle: (Note, asPdf: Boolean) -> Unit,
-        onPickZip: (List<Note>, asPdf: Boolean) -> Unit
+        onPickSingle: (Note, BatchExportFormat) -> Unit,
+        onPickZip: (List<Note>, BatchExportFormat) -> Unit
     ) {
         val allNotes = LinkedHashMap<String, Note>()
         selectedNotes.forEach { allNotes[it.id] = it }
@@ -202,20 +202,27 @@ object BatchActionHelper {
             Toast.makeText(context, context.getString(R.string.no_notes_to_export), Toast.LENGTH_SHORT).show()
             return
         }
+        val formats = listOf(BatchExportFormat.PDF, BatchExportFormat.SVG, BatchExportFormat.ONOTE)
         if (list.size == 1) {
             val single = list.first()
             MaterialAlertDialogBuilder(context)
                 .setTitle(context.getString(R.string.export_single_title, single.title))
-                .setItems(arrayOf(context.getString(R.string.es_export_pdf), context.getString(R.string.es_export_onote))) { _, which ->
-                    onPickSingle(single, which == 0)
+                .setItems(
+                    arrayOf(
+                        context.getString(R.string.es_export_pdf),
+                        context.getString(R.string.es_export_notebook_svg),
+                        context.getString(R.string.es_export_onote)
+                    )
+                ) { _, which ->
+                    onPickSingle(single, formats[which])
                 }
                 .setNegativeButton(context.getString(R.string.cancel), null)
                 .show()
         } else {
             MaterialAlertDialogBuilder(context)
                 .setTitle(context.getString(R.string.export_multi_zip_title, list.size))
-                .setItems(arrayOf("ZIP (PDF)", "ZIP (.onote)")) { _, which ->
-                    onPickZip(list, which == 0)
+                .setItems(arrayOf("ZIP (PDF)", "ZIP (SVG)", "ZIP (.onote)")) { _, which ->
+                    onPickZip(list, formats[which])
                 }
                 .setNegativeButton(context.getString(R.string.cancel), null)
                 .show()

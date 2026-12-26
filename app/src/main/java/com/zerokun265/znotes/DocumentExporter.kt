@@ -19,11 +19,13 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.math.roundToInt
 
+enum class BatchExportFormat { PDF, SVG, ONOTE }
+
 /**
  * Exports notebooks and whiteboards to standard file formats:
  * multi-page PDF, PNG image, vector SVG (with unified `<g id="background">`),
- * and portable .onote ZIP archive. All visual exports respect Smart Dark Paper
- * and the global canvas Highlighter Blend Mode.
+ * and portable .onote ZIP archive. All visual exports respect Smart Dark Paper,
+ * global canvas Highlighter Blend Mode, optional page ranges, and annotation toggles.
  */
 object DocumentExporter {
 
@@ -31,18 +33,24 @@ object DocumentExporter {
         context: Context,
         uri: Uri,
         doc: NotebookDoc,
-        highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL
+        highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL,
+        pageIndices: List<Int>? = null,
+        includeAnnotations: Boolean = true
     ) {
         val pdf = PdfDocument()
         val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG)
         val patternPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val indices = (pageIndices?.filter { it in doc.pages.indices }?.ifEmpty { null })
+            ?: doc.pages.indices.toList()
 
         try {
-            doc.pages.forEachIndexed { idx, page ->
+            indices.forEachIndexed { outPos, idx ->
+                val rawPage = doc.pages[idx]
+                val page = if (includeAnnotations) rawPage else rawPage.copy(strokes = emptyList(), objects = emptyList())
                 val pw = page.width.roundToInt().coerceAtLeast(100)
                 val ph = page.height.roundToInt().coerceAtLeast(100)
-                val info = PdfDocument.PageInfo.Builder(pw, ph, idx + 1).create()
+                val info = PdfDocument.PageInfo.Builder(pw, ph, outPos + 1).create()
                 val pdfPage = pdf.startPage(info)
                 val decodedAssets = HashMap<String, Bitmap>()
                 val pdfBg = if (page.pdfAssetPath != null && page.pdfPageIndex != null) {
@@ -84,9 +92,11 @@ object DocumentExporter {
         uri: Uri,
         doc: NotebookDoc,
         pageIndex: Int,
-        highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL
+        highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL,
+        includeAnnotations: Boolean = true
     ) {
-        val page = doc.pages.getOrElse(pageIndex) { doc.pages.first() }
+        val rawPage = doc.pages.getOrElse(pageIndex) { doc.pages.first() }
+        val page = if (includeAnnotations) rawPage else rawPage.copy(strokes = emptyList(), objects = emptyList())
         val scale = 1.5f
         val w = (page.width * scale).roundToInt().coerceAtLeast(100)
         val h = (page.height * scale).roundToInt().coerceAtLeast(100)
@@ -131,9 +141,10 @@ object DocumentExporter {
         uri: Uri,
         doc: NotebookDoc,
         pageIndex: Int,
-        highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL
+        highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL,
+        includeAnnotations: Boolean = true
     ) {
-        val svgText = SvgExporter.exportPage(doc, pageIndex, highlighterBlendMode) { idx ->
+        val svgText = SvgExporter.exportPage(doc, pageIndex, highlighterBlendMode, includeAnnotations) { idx ->
             renderPdfPagePngForSvg(context, doc, idx)
         }
         context.contentResolver.openOutputStream(uri)?.use { out ->
@@ -145,9 +156,11 @@ object DocumentExporter {
         context: Context,
         uri: Uri,
         doc: NotebookDoc,
-        highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL
+        highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL,
+        pageIndices: List<Int>? = null,
+        includeAnnotations: Boolean = true
     ) {
-        val svgText = SvgExporter.exportDocument(doc, highlighterBlendMode) { idx ->
+        val svgText = SvgExporter.exportDocument(doc, highlighterBlendMode, pageIndices, includeAnnotations) { idx ->
             renderPdfPagePngForSvg(context, doc, idx)
         }
         context.contentResolver.openOutputStream(uri)?.use { out ->
@@ -177,7 +190,7 @@ object DocumentExporter {
         uri: Uri,
         store: LibraryStore,
         notes: List<Note>,
-        asPdf: Boolean,
+        format: BatchExportFormat,
         highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL
     ) {
         val usedNames = HashSet<String>()
@@ -192,18 +205,29 @@ object DocumentExporter {
                     )
                     val doc = store.loadDoc(note.id, note.kind, spec)
                     val base = note.title.replace(Regex("[^a-zA-Z0-9._ -]"), "_").ifBlank { note.id }
-                    val ext = if (asPdf) "pdf" else "onote"
+                    val ext = when (format) {
+                        BatchExportFormat.PDF -> "pdf"
+                        BatchExportFormat.SVG -> "svg"
+                        BatchExportFormat.ONOTE -> "onote"
+                    }
                     var name = "$base.$ext"
                     var n = 2
                     while (!usedNames.add(name)) { name = "${base}_$n.$ext"; n++ }
 
                     z.putNextEntry(ZipEntry(name))
-                    if (asPdf) {
-                        z.write(renderPdfBytes(context, doc, highlighterBlendMode))
-                    } else {
-                        val buf = ByteArrayOutputStream()
-                        NoteCodec.writeDoc(store.materializeForExport(doc), buf)
-                        z.write(buf.toByteArray())
+                    when (format) {
+                        BatchExportFormat.PDF -> z.write(renderPdfBytes(context, doc, highlighterBlendMode))
+                        BatchExportFormat.SVG -> {
+                            val svg = SvgExporter.exportDocument(doc, highlighterBlendMode) { idx ->
+                                renderPdfPagePngForSvg(context, doc, idx)
+                            }
+                            z.write(svg.toByteArray(Charsets.UTF_8))
+                        }
+                        BatchExportFormat.ONOTE -> {
+                            val buf = ByteArrayOutputStream()
+                            NoteCodec.writeDoc(store.materializeForExport(doc), buf)
+                            z.write(buf.toByteArray())
+                        }
                     }
                     z.closeEntry()
                 }
