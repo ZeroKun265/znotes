@@ -132,7 +132,7 @@ object ToolbarCustomizeDialog {
                 setStroke(UiUtils.dp(holder.dot.context, 1), Color.argb(90, 128, 128, 128))
             }
             holder.check.setOnCheckedChangeListener(null)
-            holder.check.text = "${preset.slot.label} (${preset.width.toInt()}pt)"
+            holder.check.text = "${LocalizedLabels.toolSlot(holder.check.context, preset.slot)} (${preset.width.toInt()}pt)"
             holder.check.isChecked = preset.id in activeIds
             holder.check.setOnCheckedChangeListener { _, isChecked ->
                 if (isChecked) activeIds.add(preset.id)

@@ -379,6 +379,15 @@ class InkView(context: Context) : View(context) {
         invalidate()
     }
 
+    /** Live-mirrors edits from the paired duplicate split pane without wiping undo history or asset cache. */
+    fun syncDocumentFromMirror(newDoc: NotebookDoc) {
+        model.syncDocumentFromMirror(newDoc)
+        onActivePageChanged?.invoke(currentPageIndex())
+        onLassoStateChanged?.invoke(false)
+        onObjectSelectedChanged?.invoke(null)
+        invalidate()
+    }
+
     /** Captures exact scroll/zoom position so this notebook reopens where the user left off. */
     fun captureViewportBookmark(): ViewportBookmark = ViewportBookmark(
         pageIndex = currentPageIndex(),
@@ -493,14 +502,15 @@ class InkView(context: Context) : View(context) {
         if (assetPath != null && assetBytes != null) {
             model.addAsset(assetPath, assetBytes)
         }
-        model.deleteSelection()
-        model.addObject(pageIdx, obj)
-        model.selectObject(pageIdx, obj)
-        onHistoryChanged?.invoke()
-        onDocChanged?.invoke()
-        onLassoStateChanged?.invoke(false)
-        onObjectSelectedChanged?.invoke(model.selectedObject())
-        invalidate()
+        if (model.replaceSelectionWithObject(pageIdx, obj)) {
+            onHistoryChanged?.invoke()
+            onDocChanged?.invoke()
+            onLassoStateChanged?.invoke(false)
+            onObjectSelectedChanged?.invoke(model.selectedObject())
+            invalidate()
+        } else {
+            Toast.makeText(context, context.getString(R.string.active_layer_locked), Toast.LENGTH_SHORT).show()
+        }
     }
     fun recolorLassoSelection(color: Int) {
         if (model.recolorSelection(color)) {
@@ -631,7 +641,7 @@ class InkView(context: Context) : View(context) {
         val rects = model.pageLayoutRects()
         val rect = rects[index]
         val margin = UiUtils.dpF(context, 14f)
-        val fitWidth = if (model.doc.twoPageSpread && pages.size > 1) rect.width() * 2f + CanvasDocumentModel.SPREAD_INNER_GAP else rect.width()
+        val fitWidth = if (model.globalTwoPageSpread && pages.size > 1) rect.width() * 2f + CanvasDocumentModel.SPREAD_INNER_GAP else rect.width()
         viewport.zoom = ((width - margin * 2f) / fitWidth).coerceIn(0.2f, 4f)
         viewport.panX = UiUtils.dpF(context, 14f) - rect.left * viewport.zoom
         viewport.panY = UiUtils.dpF(context, 14f) - rect.top * viewport.zoom
@@ -1117,6 +1127,12 @@ class InkView(context: Context) : View(context) {
                     return
                 }
 
+                if (effTool != EditorTool.LASER && model.isActiveLayerLocked(activePageIdx)) {
+                    Toast.makeText(context, context.getString(R.string.active_layer_locked), Toast.LENGTH_SHORT).show()
+                    activePageIdx = -1
+                    return
+                }
+
                 if (effTool == EditorTool.TEXT) {
                     val pt = toPagePoint(wx, wy, 1f, activePageIdx)
                     val hitObj = model.hitTestObject(activePageIdx, pt)
@@ -1124,12 +1140,6 @@ class InkView(context: Context) : View(context) {
                     onRequestInlineText?.invoke(activePageIdx, pt.x, pt.y, editable)
                     activePageIdx = -1
                     invalidate()
-                    return
-                }
-
-                if (effTool != EditorTool.LASER && effTool != EditorTool.LASSO && model.isActiveLayerLocked(activePageIdx)) {
-                    Toast.makeText(context, context.getString(R.string.active_layer_locked), Toast.LENGTH_SHORT).show()
-                    activePageIdx = -1
                     return
                 }
 
@@ -1364,35 +1374,37 @@ class InkView(context: Context) : View(context) {
     }
 
     private fun computeEightHandleRect(handle: TransformHandle, o: RectF, dx: Float, dy: Float): RectF {
-        val aspect = (o.width() / o.height().coerceAtLeast(1f)).coerceIn(0.1f, 10f)
+        val ow = o.width().coerceAtLeast(1f)
+        val oh = o.height().coerceAtLeast(1f)
         val minW = 48f; val minH = 36f
+        val minScale = maxOf(minW / ow, minH / oh)
         return when (handle) {
             TransformHandle.MOVE -> RectF(o.left + dx, o.top + dy, o.right + dx, o.bottom + dy)
             TransformHandle.BR -> {
-                val rawW = (o.width() + dx).coerceAtLeast(minW)
-                val rawH = (o.height() + dy).coerceAtLeast(minH)
-                val scale = maxOf(rawW / o.width(), rawH / o.height()).coerceAtLeast(maxOf(minW / o.width(), minH / o.height()))
-                RectF(o.left, o.top, o.left + o.width() * scale, o.top + o.height() * scale)
+                val rawW = (ow + dx).coerceAtLeast(minW)
+                val rawH = (oh + dy).coerceAtLeast(minH)
+                val scale = maxOf(rawW / ow, rawH / oh).coerceAtLeast(minScale)
+                RectF(o.left, o.top, o.left + ow * scale, o.top + oh * scale)
             }
             TransformHandle.TL -> {
-                val rawW = (o.width() - dx).coerceAtLeast(minW)
-                val rawH = (o.height() - dy).coerceAtLeast(minH)
-                val scale = maxOf(rawW / o.width(), rawH / o.height()).coerceAtLeast(maxOf(minW / o.width(), minH / o.height()))
-                val nw = o.width() * scale; val nh = o.height() * scale
+                val rawW = (ow - dx).coerceAtLeast(minW)
+                val rawH = (oh - dy).coerceAtLeast(minH)
+                val scale = maxOf(rawW / ow, rawH / oh).coerceAtLeast(minScale)
+                val nw = ow * scale; val nh = oh * scale
                 RectF(o.right - nw, o.bottom - nh, o.right, o.bottom)
             }
             TransformHandle.TR -> {
-                val rawW = (o.width() + dx).coerceAtLeast(minW)
-                val rawH = (o.height() - dy).coerceAtLeast(minH)
-                val scale = maxOf(rawW / o.width(), rawH / o.height()).coerceAtLeast(maxOf(minW / o.width(), minH / o.height()))
-                val nw = o.width() * scale; val nh = nw / aspect
+                val rawW = (ow + dx).coerceAtLeast(minW)
+                val rawH = (oh - dy).coerceAtLeast(minH)
+                val scale = maxOf(rawW / ow, rawH / oh).coerceAtLeast(minScale)
+                val nw = ow * scale; val nh = oh * scale
                 RectF(o.left, o.bottom - nh, o.left + nw, o.bottom)
             }
             TransformHandle.BL -> {
-                val rawW = (o.width() - dx).coerceAtLeast(minW)
-                val rawH = (o.height() + dy).coerceAtLeast(minH)
-                val scale = maxOf(rawW / o.width(), rawH / o.height()).coerceAtLeast(maxOf(minW / o.width(), minH / o.height()))
-                val nw = o.width() * scale; val nh = nw / aspect
+                val rawW = (ow - dx).coerceAtLeast(minW)
+                val rawH = (oh + dy).coerceAtLeast(minH)
+                val scale = maxOf(rawW / ow, rawH / oh).coerceAtLeast(minScale)
+                val nw = ow * scale; val nh = oh * scale
                 RectF(o.right - nw, o.top, o.right, o.top + nh)
             }
             TransformHandle.LEFT -> RectF((o.left + dx).coerceAtMost(o.right - minW), o.top, o.right, o.bottom)
@@ -1501,21 +1513,29 @@ class InkView(context: Context) : View(context) {
                         val dstIdx = model.hitTestPage(dropWorldCx, dropWorldCy)
                         if (dstIdx >= 0 && dstIdx != pageIdx) {
                             val dstPR = rects[dstIdx]
-                            model.moveSelectedObjectToPage(
+                            val movedPage = model.moveSelectedObjectToPage(
                                 targetPageIdx = dstIdx,
                                 newX = finalRect.left + origPR.left - dstPR.left,
                                 newY = finalRect.top + origPR.top - dstPR.top,
                                 newWidth = finalW,
                                 newHeight = finalH
                             )
-                            onActivePageChanged?.invoke(dstIdx)
+                            if (movedPage) {
+                                onActivePageChanged?.invoke(dstIdx)
+                                onHistoryChanged?.invoke(); onDocChanged?.invoke()
+                            } else {
+                                Toast.makeText(context, context.getString(R.string.active_layer_locked), Toast.LENGTH_SHORT).show()
+                            }
                         } else {
-                            model.transformSelectedObject(finalRect.left, finalRect.top, finalW, finalH)
+                            if (model.transformSelectedObject(finalRect.left, finalRect.top, finalW, finalH)) {
+                                onHistoryChanged?.invoke(); onDocChanged?.invoke()
+                            }
                         }
                     } else {
-                        model.transformSelectedObject(finalRect.left, finalRect.top, finalW, finalH)
+                        if (model.transformSelectedObject(finalRect.left, finalRect.top, finalW, finalH)) {
+                            onHistoryChanged?.invoke(); onDocChanged?.invoke()
+                        }
                     }
-                    onHistoryChanged?.invoke(); onDocChanged?.invoke()
                 } else if (mode == TransformHandle.MOVE) {
                     when {
                         obj.kind == PageItemKind.LINK -> onOpenLink?.invoke(obj)
@@ -1624,18 +1644,27 @@ class InkView(context: Context) : View(context) {
                                 val dstIdx = model.hitTestPage(origPR.left + finalRect.centerX(), origPR.top + finalRect.centerY())
                                 if (dstIdx >= 0 && dstIdx != pageIdx) {
                                     val dstPR = rects[dstIdx]
-                                    model.moveSelectionToPage(dstIdx, dx + origPR.left - dstPR.left, dy + origPR.top - dstPR.top)
-                                    onActivePageChanged?.invoke(dstIdx)
+                                    if (model.moveSelectionToPage(dstIdx, dx + origPR.left - dstPR.left, dy + origPR.top - dstPR.top)) {
+                                        onActivePageChanged?.invoke(dstIdx)
+                                        onHistoryChanged?.invoke(); onDocChanged?.invoke()
+                                    } else {
+                                        Toast.makeText(context, context.getString(R.string.active_layer_locked), Toast.LENGTH_SHORT).show()
+                                    }
                                 } else {
-                                    model.moveSelection(dx, dy)
+                                    if (model.moveSelection(dx, dy)) {
+                                        onHistoryChanged?.invoke(); onDocChanged?.invoke()
+                                    }
                                 }
                             } else {
-                                model.moveSelection(dx, dy)
+                                if (model.moveSelection(dx, dy)) {
+                                    onHistoryChanged?.invoke(); onDocChanged?.invoke()
+                                }
                             }
                         } else {
-                            model.transformSelection(orig, finalRect)
+                            if (model.transformSelection(orig, finalRect)) {
+                                onHistoryChanged?.invoke(); onDocChanged?.invoke()
+                            }
                         }
-                        onHistoryChanged?.invoke(); onDocChanged?.invoke()
                     }
                 }
                 invalidate()
@@ -1893,7 +1922,7 @@ class InkView(context: Context) : View(context) {
         eraserRadiusWorld = (eraserPreset.width * 1.8f).coerceIn(3f, 120f)
         eraserCursor = pt
         liveEraseMaskPts.clear()
-        if (eraserPreset.eraserPrecision && !eraserPreset.eraserShapesOnly) {
+        if (eraserPreset.eraserPrecision) {
             liveEraseMaskPts.add(pt)
         } else {
             model.beginLiveErase(activePageIdx)
@@ -2015,6 +2044,16 @@ class InkView(context: Context) : View(context) {
         if (!laserPenDown && laserStrokes.isNotEmpty()) {
             postInvalidateOnAnimation()
         }
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        handler.removeCallbacks(shapeHoldRunnable)
+        handler.removeCallbacks(holdToEraseRunnable)
+        handler.removeCallbacks(fingerLongPressRunnable)
+        stopFlingLoop()
+        stopEdgeAutoPan()
+        viewport.resetPan()
     }
 
     private fun toPagePoint(wx: Float, wy: Float, pressure: Float, pageIdx: Int): Point {

@@ -124,7 +124,7 @@ class InlineTextEditorOverlay(
 
         editText.setText(obj.text)
         editText.setSelection(editText.text.length)
-        editText.hint = if (obj.kind == PageItemKind.STICKY_NOTE) "Sticky note..." else "Type here..."
+        editText.hint = context.getString(if (obj.kind == PageItemKind.STICKY_NOTE) R.string.inline_sticky_hint else R.string.inline_text_hint)
 
         stickyBgRow.visibility = if (obj.kind == PageItemKind.STICKY_NOTE) View.VISIBLE else View.GONE
         bookmarkBtn.visibility = if (obj.kind == PageItemKind.STICKY_NOTE) View.VISIBLE else View.GONE
@@ -349,7 +349,7 @@ class InlineTextEditorOverlay(
             }
         })
         formatBarRow.addView(stickyBgRow)
-        bookmarkBtn = barBtn("Bookmark") {
+        bookmarkBtn = barBtn(context.getString(R.string.action_bookmark)) {
             workingObj?.let { cur ->
                 val nextBm = !cur.isBookmark
                 val nextH = if (nextBm && cur.height > 120f) 76f else cur.height
@@ -367,7 +367,7 @@ class InlineTextEditorOverlay(
             onDelete(pIdx, obj.id, created)
         }.apply { setTextColor(Color.parseColor("#FFF87171")) })
 
-        formatBarRow.addView(barBtn("✓ Done") { commitAndClose() }.apply {
+        formatBarRow.addView(barBtn(context.getString(R.string.inline_done_btn)) { commitAndClose() }.apply {
             setTextColor(Color.parseColor("#FF60A5FA"))
         })
     }

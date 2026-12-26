@@ -233,10 +233,24 @@ object FreenotesImporter {
         return null
     }
 
+    /** Transitive chunk-by-chunk alphanumeric natural sort (satisfies TimSort strict weak ordering). */
     private fun naturalCompare(a: String, b: String): Int {
-        val na = Regex("\\d+").findAll(a).lastOrNull()?.value?.toIntOrNull()
-        val nb = Regex("\\d+").findAll(b).lastOrNull()?.value?.toIntOrNull()
-        if (na != null && nb != null && na != nb) return na.compareTo(nb)
-        return a.compareTo(b, ignoreCase = true)
+        var i = 0; var j = 0
+        while (i < a.length && j < b.length) {
+            val ca = a[i]; val cb = b[j]
+            if (ca.isDigit() && cb.isDigit()) {
+                val startA = i; while (i < a.length && a[i].isDigit()) i++
+                val startB = j; while (j < b.length && b[j].isDigit()) j++
+                val sa = a.substring(startA, i).trimStart('0')
+                val sb = b.substring(startB, j).trimStart('0')
+                val cmp = if (sa.length != sb.length) sa.length.compareTo(sb.length) else sa.compareTo(sb)
+                if (cmp != 0) return cmp
+            } else {
+                val cmp = ca.lowercaseChar().compareTo(cb.lowercaseChar())
+                if (cmp != 0) return cmp
+                i++; j++
+            }
+        }
+        return a.length.compareTo(b.length)
     }
 }

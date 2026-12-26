@@ -152,8 +152,9 @@ object Eraser {
         }
 
         // Catch long straight segments crossing without close endpoints (with segment AABB reject)
-        for (i in 0 until sPts.lastIndex) {
-            val a = sPts[i]; val b = sPts[i + 1]
+        val segCount = if (stroke.isRectTape && sPts.size >= 4) sPts.size else sPts.lastIndex
+        for (i in 0 until segCount) {
+            val a = sPts[i]; val b = sPts[(i + 1) % sPts.size]
             val segMinX = minOf(a.x, b.x); val segMaxX = maxOf(a.x, b.x)
             val segMinY = minOf(a.y, b.y); val segMaxY = maxOf(a.y, b.y)
             if (segMaxX < mMinX || segMinX > mMaxX || segMaxY < mMinY || segMinY > mMaxY) continue
@@ -265,7 +266,7 @@ object Eraser {
         return centerRatio >= 0.995f && totalRatio >= 0.985f
     }
 
-    /** True if precision [mask] intersects a [PageItemKind.SHAPE] object. */
+    /** True if precision [mask] intersects a [PageItemKind.SHAPE] object (including fast swipes across it). */
     fun doesMaskIntersectShape(obj: PageObject, mask: EraserMask): Boolean {
         if (obj.kind != PageItemKind.SHAPE || mask.points.isEmpty()) return false
         val radius = mask.width * 0.5f + obj.strokeWidth * 0.5f + 2f
@@ -275,27 +276,33 @@ object Eraser {
         val r = obj.x + obj.width + radius; val b = obj.y + obj.height + radius
         val rot = obj.rotation
         val hasRot = kotlin.math.abs(rot) > 0.05f
-        fun testXY(px: Float, py: Float): Boolean {
-            return if (hasRot) {
-                val lp = LassoSelector.rotatePoint(Point(px, py), cx, cy, -rot)
-                lp.x in l..r && lp.y in t..b
-            } else {
-                px in l..r && py in t..b
-            }
+        fun toLocal(p: Point): Point = if (hasRot) LassoSelector.rotatePoint(p, cx, cy, -rot) else p
+        fun segIntersectsBox(ax: Float, ay: Float, bx: Float, by: Float): Boolean {
+            if ((ax in l..r && ay in t..b) || (bx in l..r && by in t..b)) return true
+            if (maxOf(ax, bx) < l || minOf(ax, bx) > r || maxOf(ay, by) < t || minOf(ay, by) > b) return false
+            val pa = Point(ax, ay); val pb = Point(bx, by)
+            val tl = Point(l, t); val tr = Point(r, t); val br = Point(r, b); val bl = Point(l, b)
+            return segmentsIntersect(pa, pb, tl, tr) ||
+                segmentsIntersect(pa, pb, tr, br) ||
+                segmentsIntersect(pa, pb, br, bl) ||
+                segmentsIntersect(pa, pb, bl, tl)
         }
         val mPts = mask.points
-        for (i in mPts.indices) {
-            val a = mPts[i]
-            if (testXY(a.x, a.y)) return true
-            if (i + 1 < mPts.size) {
-                val bp = mPts[i + 1]
-                if (testXY((a.x + bp.x) * 0.5f, (a.y + bp.y) * 0.5f)) return true
-            }
+        if (mPts.size == 1) {
+            val lp = toLocal(mPts[0])
+            return lp.x in l..r && lp.y in t..b
+        }
+        var prev = toLocal(mPts[0])
+        if (prev.x in l..r && prev.y in t..b) return true
+        for (i in 1 until mPts.size) {
+            val cur = toLocal(mPts[i])
+            if (segIntersectsBox(prev.x, prev.y, cur.x, cur.y)) return true
+            prev = cur
         }
         return false
     }
 
-    /** True ONLY when [obj]'s accumulated masks cover virtually the entire visible shape. */
+    /** True ONLY when [obj]'s accumulated masks cover virtually the entire visible shape geometry. */
     fun isShapeFullyErased(obj: PageObject): Boolean {
         val masks = obj.masks
         if (obj.kind != PageItemKind.SHAPE || masks.isEmpty()) return false
@@ -303,6 +310,8 @@ object Eraser {
 
         val cx = obj.x + obj.width * 0.5f
         val cy = obj.y + obj.height * 0.5f
+        val rx = obj.width * 0.5f
+        val ry = obj.height * 0.5f
         val rot = obj.rotation
         val hasRot = kotlin.math.abs(rot) > 0.05f
         fun probeCovered(lx: Float, ly: Float): Boolean {
@@ -314,34 +323,108 @@ object Eraser {
             }
         }
 
-        val hasFill = obj.fillColor != 0 || obj.gradientEndColor != 0
+        val shapeType = (obj.shapeType ?: "rectangle").lowercase()
+        val hasFill = ((obj.fillColor ushr 24) > 0) || ((obj.gradientEndColor ushr 24) > 0)
+        val outlinePoly: List<Point>? = when (shapeType) {
+            "triangle" -> listOf(Point(cx, obj.y), Point(obj.x + obj.width, obj.y + obj.height), Point(obj.x, obj.y + obj.height))
+            "diamond" -> listOf(Point(cx, obj.y), Point(obj.x + obj.width, cy), Point(cx, obj.y + obj.height), Point(obj.x, cy))
+            "pentagon", "hexagon" -> {
+                val sides = if (shapeType == "pentagon") 5 else 6
+                (0 until sides).map { i ->
+                    val a = -kotlin.math.PI / 2.0 + i * (2.0 * kotlin.math.PI / sides)
+                    Point(cx + (rx * kotlin.math.cos(a)).toFloat(), cy + (ry * kotlin.math.sin(a)).toFloat())
+                }
+            }
+            "star" -> (0 until 10).map { i ->
+                val a = -kotlin.math.PI / 2.0 + i * (kotlin.math.PI / 5.0)
+                val f = if (i % 2 == 0) 1f else 0.40f
+                Point(cx + (rx * f * kotlin.math.cos(a)).toFloat(), cy + (ry * f * kotlin.math.sin(a)).toFloat())
+            }
+            "arrow" -> {
+                val st = cy - ry * 0.35f; val sb = cy + ry * 0.35f; val hx = obj.x + obj.width * 0.62f
+                listOf(
+                    Point(obj.x, st), Point(hx, st), Point(hx, obj.y),
+                    Point(obj.x + obj.width, cy), Point(hx, obj.y + obj.height),
+                    Point(hx, sb), Point(obj.x, sb)
+                )
+            }
+            else -> null
+        }
+
         if (hasFill) {
+            var total = 0
             var uncovered = 0
+            val radC = minOf(rx, ry).coerceAtLeast(1f)
+            val rxSafe = rx.coerceAtLeast(1f)
+            val rySafe = ry.coerceAtLeast(1f)
             for (iu in 0..9) {
                 val u = 0.05f + (iu / 9f) * 0.90f
                 val lx = obj.x + obj.width * u
                 for (iv in 0..9) {
                     val v = 0.05f + (iv / 9f) * 0.90f
-                    if (!probeCovered(lx, obj.y + obj.height * v)) {
+                    val ly = obj.y + obj.height * v
+                    val inside = when {
+                        shapeType == "circle" -> {
+                            val dx = lx - cx; val dy = ly - cy
+                            dx * dx + dy * dy <= radC * radC
+                        }
+                        shapeType == "ellipse" -> {
+                            val dx = (lx - cx) / rxSafe; val dy = (ly - cy) / rySafe
+                            dx * dx + dy * dy <= 1f
+                        }
+                        outlinePoly != null -> LassoSelector.containsPoint(Point(lx, ly), outlinePoly)
+                        else -> true
+                    }
+                    if (!inside) continue
+                    total++
+                    if (!probeCovered(lx, ly)) {
                         uncovered++
                         if (uncovered > 1) return false
                     }
                 }
             }
-            return uncovered <= 1
+            return total == 0 || uncovered <= 1
         } else {
-            // Unfilled shape: probe perimeter densely (52 probes -> must have 0 uncovered for >= 0.99)
-            val perimSteps = 12
-            for (k in 0..perimSteps) {
-                val t = k.toFloat() / perimSteps
-                val rx = obj.x + obj.width * t
-                val ry = obj.y + obj.height * t
-                if (!probeCovered(rx, obj.y)) return false
-                if (!probeCovered(rx, obj.y + obj.height)) return false
-                if (!probeCovered(obj.x, ry)) return false
-                if (!probeCovered(obj.x + obj.width, ry)) return false
+            // Unfilled shape: probe actual perimeter densely
+            when {
+                shapeType == "circle" || shapeType == "ellipse" -> {
+                    val radX = if (shapeType == "circle") minOf(rx, ry) else rx
+                    val radY = if (shapeType == "circle") minOf(rx, ry) else ry
+                    val samples = 48
+                    for (k in 0 until samples) {
+                        val a = (k.toDouble() / samples) * 2.0 * kotlin.math.PI
+                        val lx = cx + (radX * kotlin.math.cos(a)).toFloat()
+                        val ly = cy + (radY * kotlin.math.sin(a)).toFloat()
+                        if (!probeCovered(lx, ly)) return false
+                    }
+                    return true
+                }
+                outlinePoly != null -> {
+                    val edgeSteps = 8
+                    for (i in outlinePoly.indices) {
+                        val a = outlinePoly[i]
+                        val b = outlinePoly[(i + 1) % outlinePoly.size]
+                        for (k in 0..edgeSteps) {
+                            val t = k.toFloat() / edgeSteps
+                            if (!probeCovered(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)) return false
+                        }
+                    }
+                    return true
+                }
+                else -> {
+                    val perimSteps = 12
+                    for (k in 0..perimSteps) {
+                        val t = k.toFloat() / perimSteps
+                        val px = obj.x + obj.width * t
+                        val py = obj.y + obj.height * t
+                        if (!probeCovered(px, obj.y)) return false
+                        if (!probeCovered(px, obj.y + obj.height)) return false
+                        if (!probeCovered(obj.x, py)) return false
+                        if (!probeCovered(obj.x + obj.width, py)) return false
+                    }
+                    return true
+                }
             }
-            return true
         }
     }
 
@@ -550,7 +633,8 @@ object Eraser {
             }
 
             val hit = if (stroke.masks.isEmpty()) {
-                runHitByPath(pts, reachSq)
+                val effectivePts = if (stroke.isRectTape && pts.size >= 4) pts + pts.first() else pts
+                runHitByPath(effectivePts, reachSq)
             } else {
                 val runs = LassoSelector.visibleStrokeRuns(stroke)
                 runs.any { runHitByPath(it, reachSq) }

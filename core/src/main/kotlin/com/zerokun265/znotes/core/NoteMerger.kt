@@ -11,20 +11,56 @@ object NoteMerger {
         require(docs.none { it.kind == NoteKind.WHITEBOARD }) { "Whiteboards cannot be merged" }
         val mergedPages = mutableListOf<Page>()
         val mergedAssets = LinkedHashMap<String, ByteArray>()
+        val mergedOutlines = mutableListOf<OutlineEntry>()
+        val mergedAudio = mutableListOf<AudioClip>()
+
+        fun remapAsset(docIdx: Int, doc: NotebookDoc, oldPath: String?): String? {
+            if (oldPath == null) return null
+            val filePart = oldPath.removePrefix("assets/").replace('/', '_')
+            val remapped = "assets/m${docIdx}_$filePart"
+            if (remapped !in mergedAssets) {
+                doc.assets[oldPath]?.let { mergedAssets[remapped] = it }
+            }
+            return remapped
+        }
 
         docs.forEachIndexed { docIdx, doc ->
+            val pageOffset = mergedPages.size
+            val audioIdMap = HashMap<String, String>()
+            doc.audioClips.forEach { clip ->
+                val newClipId = "m${docIdx}_${clip.id}"
+                audioIdMap[clip.id] = newClipId
+                val newAudioPath = remapAsset(docIdx, doc, clip.assetPath) ?: clip.assetPath
+                mergedAudio.add(clip.copy(id = newClipId, assetPath = newAudioPath))
+            }
+            doc.outlines.forEach { entry ->
+                mergedOutlines.add(entry.copy(pageIndex = entry.pageIndex + pageOffset))
+            }
             doc.pages.forEach { page ->
-                val oldAsset = page.backgroundAsset
-                val newAsset = if (oldAsset != null) {
-                    val bytes = doc.assets[oldAsset]
-                    val filePart = oldAsset.removePrefix("assets/").replace('/', '_')
-                    val remapped = "assets/m${docIdx}_$filePart"
-                    if (bytes != null) mergedAssets[remapped] = bytes
-                    remapped
-                } else {
-                    null
+                val newBg = remapAsset(docIdx, doc, page.backgroundAsset)
+                val newPdf = remapAsset(docIdx, doc, page.pdfAssetPath)
+                val newObjects = page.objects.map { obj ->
+                    obj.copy(
+                        assetPath = remapAsset(docIdx, doc, obj.assetPath),
+                        linkPageIndex = obj.linkPageIndex?.let { it + pageOffset }
+                    )
                 }
-                mergedPages.add(page.copy(backgroundAsset = newAsset))
+                val newStrokes = if (audioIdMap.isEmpty()) {
+                    page.strokes
+                } else {
+                    page.strokes.map { s ->
+                        val mappedId = s.audioClipId?.let { audioIdMap[it] ?: it }
+                        if (mappedId == s.audioClipId) s else s.copy(audioClipId = mappedId)
+                    }
+                }
+                mergedPages.add(
+                    page.copy(
+                        backgroundAsset = newBg,
+                        pdfAssetPath = newPdf,
+                        objects = newObjects,
+                        strokes = newStrokes
+                    )
+                )
             }
         }
 
@@ -33,6 +69,8 @@ object NoteMerger {
             kind = NoteKind.NOTEBOOK,
             defaultTemplate = first.defaultTemplate,
             pages = mergedPages,
+            outlines = mergedOutlines,
+            audioClips = mergedAudio,
             assets = mergedAssets
         )
     }

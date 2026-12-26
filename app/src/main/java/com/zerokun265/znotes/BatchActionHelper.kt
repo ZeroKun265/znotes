@@ -32,8 +32,8 @@ object BatchActionHelper {
         val total = selectedFolders.size + selectedNotes.size
         if (total == 0) return
         val permanent = inTrash || retention == TrashRetention.INSTANT
-        val title = if (permanent) "Delete $total item(s) forever?" else "Move $total item(s) to Trash?"
-        val msg = if (permanent) "Selected items will be permanently deleted." else "Items can be restored from the Trash bin."
+        val title = context.getString(if (permanent) R.string.batch_delete_forever_title else R.string.batch_move_trash_title, total)
+        val msg = context.getString(if (permanent) R.string.batch_delete_forever_msg else R.string.batch_move_trash_msg)
         NotebookDialogs.showDeleteConfirm(context, title, msg) {
             val removedIds = mutableListOf<String>()
             if (permanent) {
@@ -99,9 +99,10 @@ object BatchActionHelper {
         if (selectedFolders.isEmpty() && selectedNotes.isEmpty()) return
         Thread {
             val copies = mutableListOf<Pair<Note, Note>>() // original to copy
+            val copySuffix = context.getString(R.string.copy_suffix)
             fun copyNote(orig: Note, targetFolderId: String?) {
                 val dup = library.createNote(
-                    title = "${orig.title} (Copy)",
+                    title = "${orig.title}$copySuffix",
                     folderId = targetFolderId,
                     tagIds = orig.tagIds,
                     kind = orig.kind,
@@ -127,7 +128,7 @@ object BatchActionHelper {
             }
 
             selectedNotes.forEach { copyNote(it, it.folderId) }
-            selectedFolders.forEach { copyFolderTree(it, it.parentId, " (Copy)") }
+            selectedFolders.forEach { copyFolderTree(it, it.parentId, copySuffix) }
 
             copies.forEach { (orig, dup) ->
                 val spec = TemplateSpec(

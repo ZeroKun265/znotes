@@ -105,6 +105,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     private lateinit var objOcrLatexBtn: MaterialButton
     private lateinit var objOcrMoreBtn: MaterialButton
     private lateinit var objCopyLatexBtn: MaterialButton
+    private lateinit var objRecolorBtn: MaterialButton
 
     private val presetSwitcher = ToolPresetSwitcher()
     private lateinit var stylusInputHandler: StylusInputHandler
@@ -116,15 +117,19 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     private var systemClipSigAtInternalCopy: String? = null
 
     private var library: Library = Library()
+    private val libraryLock = Any()
     private var noteId: String? = null
-    private var noteTitle = "Untitled"
+    private var noteTitle = ""
     private var doc: NotebookDoc = NotebookDoc()
     private var dirty = false
     private var unlocked = false
+    private var primaryLoadGen = 0L
+    private var splitLoadGen = 0L
+    private var activeOcrProgressDialog: androidx.appcompat.app.AlertDialog? = null
 
     // Split-screen secondary pane state & layout controls
     private var splitNoteId: String? = null
-    private var splitTitle = "Untitled"
+    private var splitTitle = ""
     private var splitDoc: NotebookDoc = NotebookDoc()
     private var splitDirty = false
     private var activePane: Int = 0 // 0 = primary, 1 = secondary
@@ -139,7 +144,13 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     private val autosaveRunnable = Runnable { flushAutosave(updateThumbnails = false) }
     private val settingsSaveRunnable = Runnable {
         val snap = appSettings
-        saveExecutor.execute { settingsStore.save(snap) }
+        executeSave { settingsStore.save(snap) }
+    }
+
+    private fun executeSave(block: () -> Unit) {
+        if (!saveExecutor.isShutdown) {
+            runCatching { saveExecutor.execute(block) }
+        }
     }
 
     private fun isSplitActive(): Boolean = ::paneSecondaryFrame.isInitialized && paneSecondaryFrame.visibility == View.VISIBLE && splitNoteId != null
@@ -584,9 +595,9 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
                 splitDirty = false
                 if (touchedFirstPage) primaryThumbDirty = true
                 if (paneIdx == 0) {
-                    splitInk.setDocument(updated, preserveViewport = true)
+                    splitInk.syncDocumentFromMirror(updated)
                 } else {
-                    ink.setDocument(updated, preserveViewport = true)
+                    ink.syncDocumentFromMirror(updated)
                 }
             } else if (paneIdx == 0) {
                 doc = updated
@@ -969,8 +980,27 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
                 OcrUiHelper.copyToClipboard(this, "LaTeX", lx.text, R.string.ocr_latex_copied)
             }
         }
+        objRecolorBtn = pillBtn(getString(R.string.action_color)) {
+            val cur = activeInk()
+            val sel = cur.selectedObject() ?: return@pillBtn
+            val pIdx = cur.selectedObjectPageIndex()
+            val pickerTitle = if (sel.kind == PageItemKind.LATEX) {
+                getString(R.string.ocr_latex_color_label)
+            } else {
+                getString(R.string.action_color)
+            }
+            ColorPickerDialog.showWithPalettes(
+                this,
+                pickerTitle,
+                sel.color,
+                appSettings.allGlobalPalettes()
+            ) { picked ->
+                cur.updateObjectOnPage(pIdx, sel.copy(color = picked))
+            }
+        }
         objRow.addView(objOpenLinkBtn)
         objRow.addView(objEditBtn)
+        objRow.addView(objRecolorBtn)
         objRow.addView(objCopyLatexBtn)
         objRow.addView(objOcrTextBtn)
         objRow.addView(objOcrLatexBtn)
@@ -1011,6 +1041,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         objEditBtn.text = if (obj.kind == PageItemKind.SHAPE) getString(R.string.action_style) else getString(R.string.action_edit)
         objOpenLinkBtn.visibility = if (obj.kind == PageItemKind.LINK) View.VISIBLE else View.GONE
         objCopyLatexBtn.visibility = if (obj.kind == PageItemKind.LATEX) View.VISIBLE else View.GONE
+        objRecolorBtn.visibility = if (obj.kind == PageItemKind.LATEX || (obj.kind == PageItemKind.STICKER && obj.assetPath == null)) View.VISIBLE else View.GONE
         objOcrTextBtn.visibility = if (obj.kind == PageItemKind.IMAGE) View.VISIBLE else View.GONE
         objOcrLatexBtn.visibility = if (obj.kind == PageItemKind.IMAGE) View.VISIBLE else View.GONE
         objOcrMoreBtn.visibility = if (obj.kind == PageItemKind.IMAGE) View.VISIBLE else View.GONE
@@ -1055,6 +1086,13 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             Toast.makeText(this, getString(if (forMath) R.string.ocr_no_math_detected else R.string.ocr_no_text_detected), Toast.LENGTH_SHORT).show()
             return
         }
+        // Preserve dominant ink color of selected handwriting when generating a LaTeX formula
+        val dominantInkColor = strokes
+            .filter { it.tool != com.zerokun265.znotes.core.Tool.ERASER && it.tool != com.zerokun265.znotes.core.Tool.HIGHLIGHTER && it.tool != com.zerokun265.znotes.core.Tool.TAPE }
+            .groupingBy { it.color }
+            .eachCount()
+            .maxByOrNull { it.value }?.key
+            ?: Color.parseColor("#FF111827")
         runOcrOnBitmap(
             bitmap = bmp,
             forMath = forMath,
@@ -1063,7 +1101,8 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             anchorY = bounds.bottom + 18f,
             replaceRect = bounds,
             allowReplaceHandwriting = true,
-            overrideModelId = overrideModelId
+            overrideModelId = overrideModelId,
+            defaultInkColor = dominantInkColor
         )
     }
 
@@ -1083,7 +1122,8 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             anchorY = obj.y + obj.height + 18f,
             replaceRect = android.graphics.RectF(obj.x, obj.y, obj.x + obj.width, obj.y + obj.height),
             allowReplaceHandwriting = false,
-            overrideModelId = overrideModelId
+            overrideModelId = overrideModelId,
+            defaultInkColor = Color.parseColor("#FF111827")
         )
     }
 
@@ -1095,13 +1135,24 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         anchorY: Float,
         replaceRect: android.graphics.RectF,
         allowReplaceHandwriting: Boolean,
-        overrideModelId: String? = null
+        overrideModelId: String? = null,
+        defaultInkColor: Int = Color.parseColor("#FF111827")
     ) {
+        val originInk = activeInk()
+        val originNoteId = activeNoteId()
         val modelId = overrideModelId ?: if (forMath) appSettings.ocrMathModelId else appSettings.ocrTextModelId
         val spec = OcrModelCatalog.byId(modelId)
             ?: (if (forMath) OcrModelCatalog.mathModels().first() else OcrModelCatalog.textModels().first())
 
-        OcrUiHelper.ensureModelReadyOrDownload(this, spec) {
+        OcrUiHelper.ensureModelReadyOrDownload(
+            context = this,
+            spec = spec,
+            onCancelled = { if (!bitmap.isRecycled) bitmap.recycle() }
+        ) {
+            if (isFinishing || isDestroyed) {
+                if (!bitmap.isRecycled) bitmap.recycle()
+                return@ensureModelReadyOrDownload
+            }
             val progressView = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -1114,10 +1165,12 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
                     setPadding(UiUtils.dp(context, 14), 0, 0, 0)
                 })
             }
+            activeOcrProgressDialog?.dismiss()
             val progDlg = MaterialAlertDialogBuilder(this)
                 .setView(progressView)
                 .setCancelable(false)
                 .show()
+            activeOcrProgressDialog = progDlg
 
             Thread {
                 val res = runCatching {
@@ -1139,9 +1192,13 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
                     }
                 }
                 runOnUiThread {
-                    if (progDlg.isShowing) progDlg.dismiss()
+                    if (activeOcrProgressDialog === progDlg) activeOcrProgressDialog = null
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    runCatching { if (progDlg.isShowing) progDlg.dismiss() }
+                    val stillSameNote = (originInk === ink && noteId == originNoteId) ||
+                        (originInk === splitInk && splitNoteId == originNoteId)
                     res.onFailure { err ->
-                        Toast.makeText(this, getString(R.string.ocr_failed, err.message ?: "error"), Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, getString(R.string.ocr_failed, err.message ?: getString(R.string.error_generic)), Toast.LENGTH_LONG).show()
                     }.onSuccess { out ->
                         if (out is TextOcrResult) {
                             if (out.rawText.isBlank()) {
@@ -1151,12 +1208,16 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
                             OcrUiHelper.showTextOcrResultDialog(
                                 context = this,
                                 result = out,
-                                allowReplaceHandwriting = allowReplaceHandwriting,
+                                allowReplaceHandwriting = allowReplaceHandwriting && stillSameNote,
                                 onInsertText = { txt ->
-                                    insertRecognizedTextBox(pageIdx, anchorX, anchorY, replaceRect.width(), txt, replaceLasso = false)
+                                    val dst = if (stillSameNote) originInk else activeInk()
+                                    val dstPage = pageIdx.coerceIn(0, (dst.getDocument().pages.size - 1).coerceAtLeast(0))
+                                    insertRecognizedTextBox(dst, dstPage, anchorX, anchorY, replaceRect.width(), txt, replaceLasso = false)
                                 },
                                 onReplaceHandwriting = { txt ->
-                                    insertRecognizedTextBox(pageIdx, replaceRect.left, replaceRect.top, replaceRect.width(), txt, replaceLasso = true)
+                                    val dst = if (stillSameNote) originInk else activeInk()
+                                    val dstPage = pageIdx.coerceIn(0, (dst.getDocument().pages.size - 1).coerceAtLeast(0))
+                                    insertRecognizedTextBox(dst, dstPage, replaceRect.left, replaceRect.top, replaceRect.width(), txt, replaceLasso = true)
                                 }
                             )
                         } else if (out is MathOcrResult) {
@@ -1168,15 +1229,18 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
                             OcrUiHelper.showLatexEditorDialog(
                                 context = this,
                                 initialLatex = out.latex,
-                                inkColor = Color.parseColor("#FF111827"),
+                                inkColor = defaultInkColor,
+                                palettes = appSettings.allGlobalPalettes(),
                                 isEditingExisting = false,
                                 perfSubtitle = badge,
-                                allowReplaceHandwriting = allowReplaceHandwriting
-                            ) { rendered, replace ->
+                                allowReplaceHandwriting = allowReplaceHandwriting && stillSameNote
+                            ) { rendered, chosenColor, replace ->
+                                val dst = if (stillSameNote) originInk else activeInk()
+                                val dstPage = pageIdx.coerceIn(0, (dst.getDocument().pages.size - 1).coerceAtLeast(0))
                                 val x = if (replace) replaceRect.left else anchorX
                                 val y = if (replace) replaceRect.top else anchorY
                                 val targetH = if (replace) replaceRect.height().coerceIn(58f, 220f) else 92f
-                                insertRenderedLatexObject(pageIdx, x, y, targetH, rendered, replaceLasso = replace)
+                                insertRenderedLatexObject(dst, dstPage, x, y, targetH, rendered, chosenColor, replaceLasso = replace)
                             }
                         }
                     }
@@ -1186,6 +1250,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     }
 
     private fun insertRecognizedTextBox(
+        cur: InkView,
         pageIdx: Int,
         x: Float,
         y: Float,
@@ -1193,7 +1258,6 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         text: String,
         replaceLasso: Boolean
     ) {
-        val cur = activeInk()
         val lineCount = text.lines().size.coerceAtLeast(1)
         val w = hintWidth.coerceIn(260f, 720f)
         val h = (lineCount * 42f + 28f).coerceIn(72f, 520f)
@@ -1217,52 +1281,64 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     }
 
     private fun openLatexEditorForNew(pageIdx: Int, pageX: Float, pageY: Float) {
+        val targetInk = activeInk()
         OcrUiHelper.showLatexEditorDialog(
             context = this,
             initialLatex = "",
-            inkColor = Color.parseColor("#FF111827"),
+            inkColor = targetInk.activePreset().color,
+            palettes = appSettings.allGlobalPalettes(),
             isEditingExisting = false,
             allowReplaceHandwriting = false
-        ) { rendered, _ ->
-            insertRenderedLatexObject(pageIdx, pageX, pageY, targetHeight = 88f, rendered = rendered, replaceLasso = false)
+        ) { rendered, chosenColor, _ ->
+            insertRenderedLatexObject(targetInk, pageIdx, pageX, pageY, targetHeight = 88f, rendered = rendered, color = chosenColor, replaceLasso = false)
         }
     }
 
     private fun openLatexEditorForExisting(pageIdx: Int, existing: PageObject) {
+        val targetInk = activeInk()
         OcrUiHelper.showLatexEditorDialog(
             context = this,
             initialLatex = existing.text,
             inkColor = existing.color,
+            palettes = appSettings.allGlobalPalettes(),
             isEditingExisting = true,
             allowReplaceHandwriting = false
-        ) { rendered, _ ->
-            val cur = activeInk()
+        ) { rendered, chosenColor, _ ->
+            if (rendered.latex == existing.text && existing.assetPath != null) {
+                // Only color changed: keep existing crisp asset and user-resized dimensions intact!
+                targetInk.updateObjectOnPage(pageIdx, existing.copy(color = chosenColor))
+                return@showLatexEditorDialog
+            }
+            val oldAsset = existing.assetPath
             val assetPath = "assets/latex_${UUID.randomUUID().toString().take(8)}.png"
-            cur.model.addAsset(assetPath, rendered.pngBytes)
-            val newH = existing.height.coerceIn(48f, 360f)
-            val newW = (newH * rendered.aspectRatio).coerceIn(72f, 920f)
-            cur.updateObjectOnPage(
+            targetInk.model.addAsset(assetPath, rendered.pngBytes)
+            val newH = existing.height.coerceAtLeast(48f)
+            val newW = (newH * rendered.aspectRatio).coerceAtLeast(72f)
+            targetInk.updateObjectOnPage(
                 pageIdx,
                 existing.copy(
                     text = rendered.latex,
+                    color = chosenColor,
                     assetPath = assetPath,
                     svgMarkup = rendered.svgMarkup,
                     width = newW,
                     height = newH
                 )
             )
+            targetInk.model.pruneAssetIfUnused(oldAsset)
         }
     }
 
     private fun insertRenderedLatexObject(
+        cur: InkView,
         pageIdx: Int,
         x: Float,
         y: Float,
         targetHeight: Float,
         rendered: RenderedLatex,
+        color: Int,
         replaceLasso: Boolean
     ) {
-        val cur = activeInk()
         val id = UUID.randomUUID().toString()
         val assetPath = "assets/latex_${id.take(8)}.png"
         val h = targetHeight.coerceIn(54f, 220f)
@@ -1275,7 +1351,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             width = w,
             height = h,
             text = rendered.latex,
-            color = Color.parseColor("#FF111827"),
+            color = color,
             assetPath = assetPath,
             svgMarkup = rendered.svgMarkup
         )
@@ -1316,7 +1392,8 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         val cur = activeInk()
         val curIdx = cur.currentPageIndex()
         val curDoc = cur.getDocument()
-        LayerSheet.show(this, curDoc.pages[curIdx]) { updatedPage ->
+        val targetPage = curDoc.pages.getOrNull(curIdx) ?: return
+        LayerSheet.show(this, targetPage) { updatedPage ->
             val pages = curDoc.pages.mapIndexed { i, p -> if (i == curIdx) updatedPage else p }
             applyUpdatedDoc(curDoc.copy(pages = pages), null, true)
         }
@@ -1361,6 +1438,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     }
 
     private fun loadNoteAsync(id: String) {
+        val reqGen = ++primaryLoadGen
         if (::audioWidget.isInitialized) audioWidget.onDocumentSwitched()
         val fastDoc = LibraryStore.takePendingOpenDoc(id)
         if (fastDoc != null) {
@@ -1368,9 +1446,9 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
                 val loadedLib = store.load()
                 val note = loadedLib.note(id)
                 runOnUiThread {
-                    if (isFinishing || isDestroyed) return@runOnUiThread
-                    library = loadedLib
-                    noteTitle = note?.title ?: "Untitled"
+                    if (isFinishing || isDestroyed || reqGen != primaryLoadGen || noteId != id) return@runOnUiThread
+                    synchronized(libraryLock) { library = loadedLib }
+                    noteTitle = note?.title ?: getString(R.string.untitled)
                     ensureTabOpen(id)
                     unlocked = true
                     presentDoc(fastDoc)
@@ -1392,14 +1470,18 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             } ?: TemplateSpec()
             val loadedDoc = store.loadDoc(id, note?.kind ?: NoteKind.NOTEBOOK, fallback)
             runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                library = loadedLib
-                noteTitle = note?.title ?: "Untitled"
+                if (isFinishing || isDestroyed || reqGen != primaryLoadGen || noteId != id) return@runOnUiThread
+                synchronized(libraryLock) { library = loadedLib }
+                noteTitle = note?.title ?: getString(R.string.untitled)
                 ensureTabOpen(id)
                 val pinHash = loadedDoc.lockPinHash
                 if (pinHash != null && !unlocked) {
                     NoteSecurityHelper.promptUnlock(this, pinHash,
-                        onSuccess = { unlocked = true; presentDoc(loadedDoc) },
+                        onSuccess = {
+                            if (reqGen == primaryLoadGen && noteId == id) {
+                                unlocked = true; presentDoc(loadedDoc)
+                            }
+                        },
                         onCancel = { finish() }
                     )
                 } else {
@@ -1454,7 +1536,8 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     }
 
     private fun closeTab(id: String) {
-        rememberCurrentViewportPositions()
+        // Flush unsaved edits BEFORE changing noteId/splitNoteId so autosave can never overwrite the next note!
+        persistIfDirty()
         val updated = appSettings.openTabNoteIds.filterNot { it == id }.distinct()
         val nextGroups = appSettings.tabGroups.map { g -> g.copy(noteIds = g.noteIds.filterNot { it == id }) }
             .filter { it.noteIds.isNotEmpty() }
@@ -1467,8 +1550,12 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             }
             return
         }
-        if (id == noteId && updated.isNotEmpty()) {
-            noteId = updated.last(); unlocked = false; loadNoteAsync(updated.last())
+        if (id == noteId) {
+            if (updated.isNotEmpty()) {
+                noteId = updated.last(); unlocked = false; loadNoteAsync(updated.last())
+            } else {
+                finish()
+            }
         } else {
             tabsHelper.render(updated, activeNoteId(), library, nextGroups)
         }
@@ -1500,6 +1587,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     }
 
     private fun openSplitNote(targetId: String, makeActive: Boolean = true) {
+        val reqGen = ++splitLoadGen
         // Reading in Duplicate: share the EXACT live in-memory document with zero stale copies or extra tabs!
         if (targetId == noteId && ::ink.isInitialized) {
             val liveDoc = ink.getDocument()
@@ -1531,8 +1619,8 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             } ?: TemplateSpec()
             val sd = store.loadDoc(targetId, n?.kind ?: NoteKind.NOTEBOOK, fallback)
             runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                library = loadedLib
+                if (isFinishing || isDestroyed || reqGen != splitLoadGen) return@runOnUiThread
+                synchronized(libraryLock) { library = loadedLib }
                 splitNoteId = targetId
                 splitTitle = n?.title ?: getString(R.string.untitled)
                 splitDoc = sd
@@ -1690,13 +1778,33 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         pendingImageTarget = null
         Thread {
             val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@Thread
-            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@Thread
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+            val maxDim = 2048
+            var sample = 1
+            while (boundsOpts.outWidth / sample > maxDim || boundsOpts.outHeight / sample > maxDim) sample *= 2
+            val rawBmp = BitmapFactory.decodeByteArray(
+                bytes, 0, bytes.size,
+                BitmapFactory.Options().apply { inSampleSize = sample }
+            ) ?: return@Thread
+            val bmp = if (rawBmp.width > maxDim || rawBmp.height > maxDim) {
+                val scale = maxDim.toFloat() / maxOf(rawBmp.width, rawBmp.height)
+                val scaled = Bitmap.createScaledBitmap(
+                    rawBmp,
+                    (rawBmp.width * scale).toInt().coerceAtLeast(1),
+                    (rawBmp.height * scale).toInt().coerceAtLeast(1),
+                    true
+                )
+                if (scaled !== rawBmp) rawBmp.recycle()
+                scaled
+            } else rawBmp
             val assetPath = "assets/ins_${UUID.randomUUID().toString().take(8)}.png"
             val out = ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.PNG, 90, it) }.toByteArray()
             val w = 420f
             val h = w * bmp.height / bmp.width.coerceAtLeast(1)
             bmp.recycle()
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 val dstInk = activeInk()
                 dstInk.model.addAsset(assetPath, out)
                 if (target != null) {
@@ -1855,21 +1963,24 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         saveHandler.removeCallbacks(settingsSaveRunnable)
         rememberCurrentViewportPositions()
         val settingsSnap = appSettings
-        saveExecutor.execute { settingsStore.save(settingsSnap) }
+        executeSave { settingsStore.save(settingsSnap) }
         flushAutosave(updateThumbnails = true)
     }
 
     private fun saveAsync(targetId: String?, snapshot: NotebookDoc, updateThumbnail: Boolean = false) {
         val id = targetId ?: return
-        saveExecutor.execute {
+        executeSave {
             store.saveDoc(id, snapshot)
             if (updateThumbnail) {
                 ThumbnailCache.renderAndSave(this, id, snapshot)
             }
-            if (library.note(id) != null) {
-                library.updateNoteMeta(id, snapshot.pages.size)
-                store.save(library)
+            val libSnap = synchronized(libraryLock) {
+                if (library.note(id) != null) {
+                    library.updateNoteMeta(id, snapshot.pages.size)
+                    Library(library.folders.toList(), library.notes.toList(), library.tags.toList())
+                } else null
             }
+            if (libSnap != null) store.save(libSnap)
         }
     }
 
@@ -1877,19 +1988,28 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         Thread {
             val res = runCatching { action() }
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 res.onSuccess { Toast.makeText(this, doneMessage, Toast.LENGTH_SHORT).show() }
                     .onFailure { Toast.makeText(this, it.message ?: getString(R.string.export_failed), Toast.LENGTH_LONG).show() }
             }
         }.start()
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::videoContainer.isInitialized) VideoStudyDialog.resumeInside(videoContainer)
+    }
+
     override fun onPause() {
         if (::inlineTextOverlay.isInitialized) inlineTextOverlay.commitAndClose()
+        if (::videoContainer.isInitialized) VideoStudyDialog.pauseInside(videoContainer)
         super.onPause()
         persistIfDirty()
     }
 
     override fun onDestroy() {
+        activeOcrProgressDialog?.dismiss()
+        activeOcrProgressDialog = null
         saveHandler.removeCallbacksAndMessages(null)
         if (::audioWidget.isInitialized) audioWidget.release()
         if (::timerWidget.isInitialized) timerWidget.release()
@@ -1973,11 +2093,13 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     }
     override fun onCopyCurrentPage() {
         val cur = activeInk().getDocument(); val idx = activeInk().currentPageIndex()
-        val list = cur.pages.toMutableList(); list.add(idx + 1, cur.pages[idx].copy(isCover = false))
+        val srcPage = cur.pages.getOrNull(idx) ?: return
+        val list = cur.pages.toMutableList(); list.add(idx + 1, srcPage.copy(isCover = false))
         applyUpdatedDoc(cur.copy(pages = list), idx + 1, false)
     }
     override fun onExpandCurrentPage() {
         val cur = activeInk().getDocument(); val idx = activeInk().currentPageIndex()
+        if (idx !in cur.pages.indices) return
         StudyToolsHelper.showExpandPageDialog(this) { dw, dh ->
             val pages = cur.pages.mapIndexed { i, p -> if (i == idx) p.expandBy(dw, dh) else p }
             applyUpdatedDoc(cur.copy(pages = pages), null, true)
@@ -1985,6 +2107,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     }
     override fun onRotateCurrentPage() {
         val cur = activeInk().getDocument(); val idx = activeInk().currentPageIndex()
+        if (idx !in cur.pages.indices) return
         val pages = cur.pages.mapIndexed { i, p -> if (i == idx) p.rotate90() else p }
         applyUpdatedDoc(cur.copy(pages = pages), null, true)
     }
@@ -2006,7 +2129,13 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         val cur = activeInk().getDocument()
         NoteSecurityHelper.configureLockDialog(this, cur.lockPinHash != null) { newHash ->
             applyUpdatedDoc(cur.copy(lockPinHash = newHash), null, true)
-            activeNoteId()?.let { id -> library.setNoteLocked(id, newHash != null); Thread { store.save(library) }.start() }
+            activeNoteId()?.let { id ->
+                val libSnap = synchronized(libraryLock) {
+                    library.setNoteLocked(id, newHash != null)
+                    Library(library.folders.toList(), library.notes.toList(), library.tags.toList())
+                }
+                executeSave { store.save(libSnap) }
+            }
         }
     }
     override fun onSaveHistoryVersion() {

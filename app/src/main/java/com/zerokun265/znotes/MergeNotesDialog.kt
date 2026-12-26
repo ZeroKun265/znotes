@@ -44,7 +44,7 @@ object MergeNotesDialog {
         val nameInput = EditText(context).apply {
             hint = context.getString(R.string.merged_name_hint)
             setSingleLine(true)
-            setText("Merged Notebook")
+            setText(context.getString(R.string.merged_notebook_default))
             selectAll()
         }
 
@@ -120,10 +120,10 @@ object MergeNotesDialog {
         }
 
         MaterialAlertDialogBuilder(context)
-            .setTitle("Merge ${notes.size} Notes")
+            .setTitle(context.getString(R.string.merge_notes_title, notes.size))
             .setView(body)
-            .setPositiveButton("Merge") { _, _ ->
-                val title = nameInput.text.toString().trim().ifEmpty { "Merged Notebook" }
+            .setPositiveButton(context.getString(R.string.action_merge)) { _, _ ->
+                val title = nameInput.text.toString().trim().ifEmpty { context.getString(R.string.merged_notebook_default) }
                 onMerge(ordered.toList(), title, targetFolderId)
             }
             .setNegativeButton(context.getString(R.string.cancel), null)
@@ -181,8 +181,9 @@ object MergeNotesDialog {
         @SuppressLint("ClickableViewAccessibility")
         override fun onBindViewHolder(holder: Holder, position: Int) {
             val note = items[position]
+            val ctx = holder.card.context
             holder.title.text = note.title
-            holder.meta.text = if (note.pageCount == 1) "1 pg" else "${note.pageCount} pgs"
+            holder.meta.text = if (note.pageCount == 1) ctx.getString(R.string.page_count_short_one) else ctx.getString(R.string.page_count_short_many, note.pageCount)
             holder.handle.setOnTouchListener { _, event ->
                 if (event.actionMasked == MotionEvent.ACTION_DOWN) onStartDrag(holder)
                 false

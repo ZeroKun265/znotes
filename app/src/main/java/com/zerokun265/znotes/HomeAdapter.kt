@@ -94,6 +94,7 @@ class HomeAdapter(
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val item = items[position]
+        holder.card.setDropTargetHighlight(false)
         holder.card.applyLayoutStyle(viewStyle)
         holder.card.applyState(selectionMode, item.key in selectedKeys, showDragHandles, showBatchDrag = allowDragMove)
         when (item) {

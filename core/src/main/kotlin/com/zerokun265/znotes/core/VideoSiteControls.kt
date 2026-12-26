@@ -58,6 +58,7 @@ object VideoSiteControls {
         }
         val authority = afterScheme
             .substringBefore('/')
+            .substringBefore('\\')
             .substringBefore('?')
             .substringBefore('#')
             .substringAfterLast('@')
@@ -79,7 +80,7 @@ object VideoSiteControls {
     fun matchesHostPattern(host: String, pattern: String): Boolean {
         val normalizedHost = host.trim().trimEnd('.').lowercase(Locale.ROOT)
         val normalizedPattern = pattern.trim().trimEnd('.').lowercase(Locale.ROOT)
-        if (normalizedHost.isEmpty() || normalizedPattern.isEmpty()) return false
+        if (normalizedHost.isEmpty() || normalizedHost.startsWith('.') || normalizedPattern.isEmpty()) return false
         return if (normalizedPattern.startsWith("*.")) {
             val baseDomain = normalizedPattern.removePrefix("*.")
             normalizedHost == baseDomain || normalizedHost.endsWith(".$baseDomain")

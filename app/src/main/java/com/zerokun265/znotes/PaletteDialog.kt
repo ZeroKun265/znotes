@@ -71,8 +71,9 @@ object PaletteDialog {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                 }
+                val toolName = LocalizedLabels.toolSlot(context, activePreset.slot)
                 top.addView(TextView(context).apply {
-                    text = if (active) "${pal.name} · Active for ${activePreset.slot.label}" else pal.name
+                    text = if (active) context.getString(R.string.palette_active_for, pal.name, toolName) else pal.name
                     textSize = 13.5f
                     setTypeface(typeface, android.graphics.Typeface.BOLD)
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -111,7 +112,7 @@ object PaletteDialog {
                             marginEnd = UiUtils.dp(context, 6)
                         }
                         setOnClickListener {
-                            ColorPickerDialog.show(context, "Edit Swatch in ${pal.name}", c) { picked ->
+                            ColorPickerDialog.show(context, context.getString(R.string.edit_swatch_in, pal.name), c) { picked ->
                                 val nextCols = pal.colors.toMutableList().also { it[cIdx] = picked }
                                 commitPalettes(palettes.map { if (it.id == pal.id) it.copy(colors = nextCols) else it })
                                 rebuild()
@@ -139,7 +140,7 @@ object PaletteDialog {
                     }
                     layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 24), UiUtils.dp(context, 24))
                     setOnClickListener {
-                        ColorPickerDialog.show(context, "Add Color to ${pal.name}", activePreset.color) { picked ->
+                        ColorPickerDialog.show(context, context.getString(R.string.add_color_to_palette, pal.name), activePreset.color) { picked ->
                             if (picked !in pal.colors) {
                                 commitPalettes(palettes.map { if (it.id == pal.id) it.copy(colors = it.colors + picked) else it })
                                 rebuild()
@@ -154,12 +155,13 @@ object PaletteDialog {
         }
         rebuild()
 
+        val activeToolLabel = LocalizedLabels.toolSlot(context, activePreset.slot)
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             val p = UiUtils.dp(context, 16)
             setPadding(p, UiUtils.dp(context, 8), p, UiUtils.dp(context, 4))
             addView(TextView(context).apply {
-                text = "Tap a palette to assign it to ${activePreset.slot.label}. Tap any swatch to edit, long-press to remove."
+                text = context.getString(R.string.palette_picker_hint, activeToolLabel)
                 textSize = 12f
                 setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurfaceVariant, Color.GRAY))
                 setPadding(0, 0, 0, UiUtils.dp(context, 8))
@@ -172,7 +174,7 @@ object PaletteDialog {
                 addView(listCol)
             })
             addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
-                text = "+ Create New Global Palette"
+                text = context.getString(R.string.create_new_global_palette_btn)
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                     topMargin = UiUtils.dp(context, 8)
                 }
@@ -188,7 +190,7 @@ object PaletteDialog {
         }
 
         dialog = MaterialAlertDialogBuilder(context)
-            .setTitle(context.getString(R.string.global_palettes_title, activePreset.slot.label))
+            .setTitle(context.getString(R.string.global_palettes_title, activeToolLabel))
             .setView(root)
             .setNeutralButton(context.getString(R.string.reset_defaults)) { _, _ ->
                 val customOnly = palettes.filterNot { it.builtIn }
@@ -215,7 +217,7 @@ object PaletteDialog {
                         marginEnd = UiUtils.dp(context, 8)
                     }
                     setOnClickListener {
-                        ColorPickerDialog.show(context, "Edit Swatch", c) { picked ->
+                        ColorPickerDialog.show(context, context.getString(R.string.edit_swatch_title), c) { picked ->
                             colors[idx] = picked; rebuildDots()
                         }
                     }
@@ -230,7 +232,7 @@ object PaletteDialog {
                     }
                     layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 30), UiUtils.dp(context, 30))
                     setOnClickListener {
-                        ColorPickerDialog.show(context, "Add Swatch", Color.BLACK) { picked ->
+                        ColorPickerDialog.show(context, context.getString(R.string.add_swatch_title), Color.BLACK) { picked ->
                             colors.add(picked); rebuildDots()
                         }
                     }
@@ -251,7 +253,7 @@ object PaletteDialog {
             .setTitle(context.getString(R.string.new_global_palette_title))
             .setView(body)
             .setPositiveButton(context.getString(R.string.create)) { _, _ ->
-                val name = nameInput.text.toString().trim().ifEmpty { "My Palette" }
+                val name = nameInput.text.toString().trim().ifEmpty { context.getString(R.string.default_palette_name) }
                 onCreate(ColorPalette(UUID.randomUUID().toString(), name, colors.toList(), builtIn = false))
             }
             .setNegativeButton(context.getString(R.string.cancel), null)

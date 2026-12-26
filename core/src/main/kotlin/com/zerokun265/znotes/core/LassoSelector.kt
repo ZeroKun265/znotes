@@ -326,7 +326,7 @@ object LassoSelector {
         sx: Float,
         sy: Float
     ): Stroke {
-        val wScale = sqrt((sx * sy).toDouble()).toFloat()
+        val wScale = sqrt(kotlin.math.abs((sx * sy).toDouble())).toFloat()
         return stroke.copy(
             width = (stroke.width * wScale).coerceIn(1f, 96f),
             points = stroke.points.map { p ->
@@ -369,7 +369,7 @@ object LassoSelector {
         val oldH = obj.height.coerceAtLeast(1f)
         val sx = newW / oldW
         val sy = newH / oldH
-        val avgScale = sqrt((sx * sy).toDouble()).toFloat().coerceIn(0.2f, 5f)
+        val avgScale = sqrt(kotlin.math.abs((sx * sy).toDouble())).toFloat().coerceIn(0.2f, 5f)
         val oldCx = obj.x + oldW * 0.5f
         val oldCy = obj.y + oldH * 0.5f
         val newCx = newX + newW * 0.5f

@@ -26,6 +26,7 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.zerokun265.znotes.core.AppSettings
+import com.zerokun265.znotes.core.ColorPalette
 import com.zerokun265.znotes.core.OcrModelCatalog
 import com.zerokun265.znotes.core.OcrModelKind
 import com.zerokun265.znotes.core.OcrModelSpec
@@ -59,6 +60,11 @@ object OcrUiHelper {
         Toast.makeText(context, context.getString(toastRes), Toast.LENGTH_SHORT).show()
     }
 
+    private fun isContextAlive(context: Context): Boolean {
+        val act = context as? android.app.Activity ?: return true
+        return !act.isFinishing && !act.isDestroyed
+    }
+
     /**
      * Checks whether [spec] is downloaded locally; if not, prompts the user to download it
      * right away with a live progress bar, then invokes [onReady] once installed.
@@ -66,19 +72,29 @@ object OcrUiHelper {
     fun ensureModelReadyOrDownload(
         context: Context,
         spec: OcrModelSpec,
+        onCancelled: (() -> Unit)? = null,
         onReady: () -> Unit
     ) {
         if (OcrModelManager.isInstalled(context, spec.id)) {
             onReady()
             return
         }
+        if (!isContextAlive(context)) {
+            onCancelled?.invoke()
+            return
+        }
+        var started = false
         MaterialAlertDialogBuilder(context)
             .setTitle(context.getString(R.string.ocr_model_missing_title))
             .setMessage(context.getString(R.string.ocr_model_missing_msg, spec.displayName, spec.approxSizeMb, spec.license))
             .setPositiveButton(context.getString(R.string.ocr_download_now)) { _, _ ->
-                runModelDownloadWithProgress(context, spec) { onReady() }
+                started = true
+                runModelDownloadWithProgress(context, spec, onCancelled = onCancelled) { onReady() }
             }
             .setNegativeButton(context.getString(R.string.cancel), null)
+            .setOnDismissListener {
+                if (!started) onCancelled?.invoke()
+            }
             .show()
     }
 
@@ -86,8 +102,13 @@ object OcrUiHelper {
     fun runModelDownloadWithProgress(
         context: Context,
         spec: OcrModelSpec,
+        onCancelled: (() -> Unit)? = null,
         onSuccess: () -> Unit
     ) {
+        if (!isContextAlive(context)) {
+            onCancelled?.invoke()
+            return
+        }
         val cancelled = AtomicBoolean(false)
         val main = Handler(Looper.getMainLooper())
 
@@ -123,13 +144,18 @@ object OcrUiHelper {
                     val doneMb = done / (1024f * 1024f)
                     val totMb = total / (1024f * 1024f)
                     main.post {
+                        if (!isContextAlive(context)) return@post
                         progressBar.progress = pct
                         statusTxt.text = String.format(Locale.US, "%.1f / %.1f MB · %s", doneMb, totMb, file)
                     }
                 }
             }
             main.post {
-                if (dlg.isShowing) dlg.dismiss()
+                if (!isContextAlive(context)) {
+                    onCancelled?.invoke()
+                    return@post
+                }
+                runCatching { if (dlg.isShowing) dlg.dismiss() }
                 res.onSuccess {
                     Toast.makeText(context, context.getString(R.string.ocr_download_done), Toast.LENGTH_SHORT).show()
                     onSuccess()
@@ -137,10 +163,11 @@ object OcrUiHelper {
                     if (!cancelled.get()) {
                         Toast.makeText(
                             context,
-                            context.getString(R.string.ocr_download_failed, err.message ?: "error"),
+                            context.getString(R.string.ocr_download_failed, err.message ?: context.getString(R.string.error_generic)),
                             Toast.LENGTH_LONG
                         ).show()
                     }
+                    onCancelled?.invoke()
                 }
             }
         }.start()
@@ -483,7 +510,7 @@ object OcrUiHelper {
                     setPadding(0, UiUtils.dp(context, 4), 0, UiUtils.dp(context, 4))
                 }
                 row.addView(TextView(context).apply {
-                    text = if (k.equals(v, ignoreCase = true)) "$k  (protected)" else "$k  →  $v"
+                    text = if (k.equals(v, ignoreCase = true)) context.getString(R.string.ocr_shorthand_protected, k) else "$k  →  $v"
                     textSize = 13.5f
                     setTextColor(onSurface)
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -647,14 +674,17 @@ object OcrUiHelper {
         context: Context,
         initialLatex: String,
         inkColor: Int,
+        palettes: List<ColorPalette>,
         isEditingExisting: Boolean = false,
         perfSubtitle: String? = null,
         allowReplaceHandwriting: Boolean = false,
-        onCommit: (RenderedLatex, replaceHandwriting: Boolean) -> Unit
+        onCommit: (RenderedLatex, chosenColor: Int, replaceHandwriting: Boolean) -> Unit
     ) {
         val main = Handler(Looper.getMainLooper())
+        val onSurface = UiUtils.themeColor(context, MaterialR.attr.colorOnSurface, Color.BLACK)
         val muted = UiUtils.themeColor(context, MaterialR.attr.colorOnSurfaceVariant, Color.GRAY)
         val previewBg = Color.WHITE
+        var selectedColor = if (inkColor != 0) inkColor else Color.parseColor("#FF111827")
 
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -733,7 +763,13 @@ object OcrUiHelper {
 
         var latestRendered: RenderedLatex? = null
         var previewRunnable: Runnable? = null
-        val previewColor = Color.parseColor("#FF111827")
+
+        fun applyPreviewColor(bmp: android.graphics.Bitmap?) {
+            previewImage.setImageBitmap(bmp)
+            previewImage.colorFilter = if (bmp != null) {
+                android.graphics.PorterDuffColorFilter(selectedColor, android.graphics.PorterDuff.Mode.SRC_IN)
+            } else null
+        }
 
         fun schedulePreview(tex: String) {
             previewRunnable?.let { main.removeCallbacks(it) }
@@ -741,20 +777,63 @@ object OcrUiHelper {
                 val trimmed = tex.trim()
                 if (trimmed.isEmpty()) {
                     latestRendered = null
-                    previewImage.setImageDrawable(null)
+                    applyPreviewColor(null)
                     return@Runnable
                 }
-                LatexSvgRenderer.render(context, trimmed, previewColor) { rendered ->
+                LatexSvgRenderer.render(context, trimmed, Color.parseColor("#FF111827")) { rendered ->
                     if (rendered != null && editor.text.toString().trim() == trimmed) {
                         latestRendered = rendered
                         val bmp = BitmapFactory.decodeByteArray(rendered.pngBytes, 0, rendered.pngBytes.size)
-                        previewImage.setImageBitmap(bmp)
+                        applyPreviewColor(bmp)
                     }
                 }
             }
             previewRunnable = r
             main.postDelayed(r, 260L)
         }
+
+        // Formula color picker row (uses global palettes + custom color picker, updates preview live!)
+        val colorDot = View(context).apply {
+            val sz = UiUtils.dp(context, 22)
+            layoutParams = LinearLayout.LayoutParams(sz, sz).apply { marginEnd = UiUtils.dp(context, 10) }
+        }
+        fun refreshColorDot() {
+            colorDot.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(selectedColor)
+                setStroke(UiUtils.dp(context, 1), Color.argb(120, 128, 128, 128))
+            }
+        }
+        refreshColorDot()
+        val colorRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, UiUtils.dp(context, 2), 0, UiUtils.dp(context, 6))
+            addView(colorDot)
+            addView(TextView(context).apply {
+                text = context.getString(R.string.ocr_latex_color_label)
+                textSize = 13.5f
+                setTextColor(onSurface)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
+                text = context.getString(R.string.action_color)
+                textSize = 12f
+                setOnClickListener {
+                    ColorPickerDialog.showWithPalettes(
+                        context,
+                        context.getString(R.string.ocr_latex_color_label),
+                        selectedColor,
+                        palettes
+                    ) { picked ->
+                        selectedColor = picked
+                        refreshColorDot()
+                        previewImage.colorFilter = android.graphics.PorterDuffColorFilter(selectedColor, android.graphics.PorterDuff.Mode.SRC_IN)
+                    }
+                }
+            })
+        }
+        root.addView(colorRow)
 
         editor.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -766,19 +845,28 @@ object OcrUiHelper {
         if (initialLatex.isNotBlank()) schedulePreview(initialLatex)
 
         lateinit var dlg: androidx.appcompat.app.AlertDialog
+        var isCommitting = false
+        var dismissed = false
 
         fun finalizeAndCommit(replaceHandwriting: Boolean) {
+            if (isCommitting || dismissed) return
             val tex = editor.text.toString().trim()
             if (tex.isEmpty()) return
             val cached = latestRendered
-            if (cached != null && cached.latex == tex && inkColor == previewColor) {
+            if (cached != null && cached.latex == tex) {
+                isCommitting = true
                 dlg.dismiss()
-                onCommit(cached, replaceHandwriting)
+                onCommit(cached, selectedColor, replaceHandwriting)
             } else {
-                LatexSvgRenderer.render(context, tex, inkColor) { rendered ->
+                isCommitting = true
+                dlg.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)?.isEnabled = false
+                LatexSvgRenderer.render(context, tex, Color.parseColor("#FF111827")) { rendered ->
+                    isCommitting = false
+                    if (dismissed || !isContextAlive(context)) return@render
+                    dlg.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)?.isEnabled = true
                     if (rendered != null) {
                         dlg.dismiss()
-                        onCommit(rendered, replaceHandwriting)
+                        onCommit(rendered, selectedColor, replaceHandwriting)
                     } else {
                         Toast.makeText(context, context.getString(R.string.ocr_render_failed), Toast.LENGTH_SHORT).show()
                     }
@@ -836,6 +924,12 @@ object OcrUiHelper {
             )
             .setNegativeButton(context.getString(R.string.cancel), null)
             .show()
+
+        dlg.setOnDismissListener {
+            dismissed = true
+            previewRunnable?.let { main.removeCallbacks(it) }
+            previewRunnable = null
+        }
 
         // Override positive button so async MathJax render finishes cleanly before dismissing
         dlg.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {

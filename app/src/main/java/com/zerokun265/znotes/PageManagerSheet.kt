@@ -82,17 +82,17 @@ object PageManagerSheet {
             }
         }
         header.addView(TextView(context).apply {
-            text = "Pages (${doc.pages.size})"
+            text = context.getString(R.string.pages_header_count, doc.pages.size)
             textSize = 18f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
         header.addView(MaterialButton(context).apply {
-            text = "+ Page"
+            text = context.getString(R.string.add_page_chip)
             setOnClickListener {
                 MaterialAlertDialogBuilder(context)
-                    .setTitle("Add Page")
-                    .setItems(arrayOf("Current Template", "Pick Template...")) { _, which ->
+                    .setTitle(context.getString(R.string.add_page_title))
+                    .setItems(arrayOf(context.getString(R.string.current_template_opt), context.getString(R.string.pick_template_opt))) { _, which ->
                         dialog.dismiss()
                         if (which == 0) onAddPage() else onAddPageWithTemplate()
                     }
@@ -163,7 +163,7 @@ object PageManagerSheet {
                     }
                     if (indexed.isEmpty()) {
                         recycler.visibility = View.GONE; emptyMsg.visibility = View.VISIBLE
-                        emptyMsg.text = if (tab == BrowserTab.NOTES) "No pages with annotations yet." else "No pages."
+                        emptyMsg.text = context.getString(if (tab == BrowserTab.NOTES) R.string.no_annotated_pages else R.string.no_pages_msg)
                     } else {
                         recycler.visibility = View.VISIBLE; emptyMsg.visibility = View.GONE
                         val widthDp = context.resources.displayMetrics.widthPixels / context.resources.displayMetrics.density
@@ -186,10 +186,10 @@ object PageManagerSheet {
         }
 
         listOf(
-            BrowserTab.THUMBNAILS to "Thumbnails",
-            BrowserTab.BOOKMARKS to "Bookmarks",
-            BrowserTab.NOTES to "Notes",
-            BrowserTab.OUTLINES to "Outlines"
+            BrowserTab.THUMBNAILS to context.getString(R.string.tab_thumbnails),
+            BrowserTab.BOOKMARKS to context.getString(R.string.tab_bookmarks),
+            BrowserTab.NOTES to context.getString(R.string.tab_notes_annotated),
+            BrowserTab.OUTLINES to context.getString(R.string.tab_outlines)
         ).forEach { (bt, label) ->
             tabs.addView(Chip(context).apply {
                 id = View.generateViewId(); text = label; isCheckable = true; isChecked = bt == tab
@@ -278,8 +278,8 @@ object PageManagerSheet {
                         shape = GradientDrawable.RECTANGLE; cornerRadius = UiUtils.dpF(ctx, 8f)
                         setColor(bg); setStroke(UiUtils.dp(ctx, 1), Color.argb(90, 0, 0, 0))
                     }
-                    holder.title.text = item.obj.text.ifBlank { "Sticky Bookmark" }
-                    holder.sub.text = "Sticky Bookmark · Page ${item.pageIdx + 1}"
+                    holder.title.text = item.obj.text.ifBlank { ctx.getString(R.string.sticky_bookmark_label) }
+                    holder.sub.text = ctx.getString(R.string.sticky_bookmark_page_sub, item.pageIdx + 1)
                     holder.actionBtn.text = ctx.getString(R.string.jump)
                     holder.actionBtn.setOnClickListener { onTapSticky(item.pageIdx, item.obj) }
                     holder.card.setOnClickListener { onTapSticky(item.pageIdx, item.obj) }
@@ -445,7 +445,7 @@ object PageManagerSheet {
                     }
                 }
             }
-            val baseLabel = if (page.isCover) "Cover" else "Page ${pageIdx + 1}"
+            val baseLabel = if (page.isCover) ctx.getString(R.string.cover_label) else ctx.getString(R.string.page_number_label, pageIdx + 1)
             val bmCount = page.objects.count { it.kind == PageItemKind.STICKY_NOTE && it.isBookmark }
             holder.label.text = if (bmCount > 0) "$baseLabel ($bmCount)" else baseLabel
             holder.card.strokeWidth = UiUtils.dp(ctx, if (isCur) 2 else 1)
@@ -454,10 +454,10 @@ object PageManagerSheet {
 
             holder.moreBtn.setOnClickListener { anchor ->
                 val menu = PopupMenu(ctx, anchor)
-                menu.menu.add(0, 1, 0, if (page.bookmarked) "Remove Page Bookmark" else "Bookmark Page")
-                menu.menu.add(0, 2, 1, "Add to Outlines")
-                menu.menu.add(0, 3, 2, "Duplicate Page")
-                if (totalCount > 1) menu.menu.add(0, 4, 3, "Delete Page")
+                menu.menu.add(0, 1, 0, ctx.getString(if (page.bookmarked) R.string.menu_remove_page_bookmark else R.string.menu_bookmark_page))
+                menu.menu.add(0, 2, 1, ctx.getString(R.string.menu_add_to_outlines))
+                menu.menu.add(0, 3, 2, ctx.getString(R.string.menu_duplicate_page))
+                if (totalCount > 1) menu.menu.add(0, 4, 3, ctx.getString(R.string.menu_delete_page))
                 menu.setOnMenuItemClickListener { item ->
                     when (item.itemId) {
                         1 -> onBookmark(pageIdx)

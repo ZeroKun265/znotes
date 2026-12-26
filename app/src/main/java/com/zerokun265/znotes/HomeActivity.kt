@@ -63,7 +63,18 @@ class HomeActivity : AppCompatActivity() {
     private lateinit var dragHelper: ItemTouchHelper
 
     private var library: Library = Library()
+    private val ioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var initialLibraryLoaded = false
+    private var pendingIncomingImport: Pair<Uri, ImportType>? = null
     private val navStack = ArrayDeque<String>()
+
+    private fun saveLibraryAsync() {
+        val snap = Library(library.folders.toList(), library.notes.toList(), library.tags.toList())
+        if (!ioExecutor.isShutdown) runCatching { ioExecutor.execute { store.save(snap) } }
+    }
+
+    private fun currentCreationFolderId(): String? =
+        if (inUnfiledMode || inFavoritesMode) null else navStack.lastOrNull()
     private var pendingImportType: ImportType = ImportType.PDF
     private var progressDialog: AlertDialog? = null
     private var searchQuery: String = ""
@@ -267,8 +278,11 @@ class HomeActivity : AppCompatActivity() {
             mime.startsWith("image/") -> ImportType.IMAGE
             else -> ImportType.PDF
         }
-        // Delay slightly so initial library load finishes first
-        ui.recycler.postDelayed({ runImport(uri, type) }, 220L)
+        if (initialLibraryLoaded) {
+            runImport(uri, type)
+        } else {
+            pendingIncomingImport = uri to type
+        }
     }
 
     private fun setupRecyclerAndDrag() {
@@ -296,7 +310,7 @@ class HomeActivity : AppCompatActivity() {
                 super.clearView(rv, vh)
                 if (appSettings.sortMode == SortMode.CUSTOM) {
                     library.updateCustomOrder(adapter.currentOrderPairs())
-                    Thread { store.save(library) }.start()
+                    saveLibraryAsync()
                 }
             }
         })
@@ -531,7 +545,7 @@ class HomeActivity : AppCompatActivity() {
             getString(R.string.moved_items_to_toast, movedCount, destName)
         }
         Toast.makeText(this, toastMsg, Toast.LENGTH_SHORT).show()
-        Thread { store.save(library) }.start()
+        saveLibraryAsync()
         return true
     }
 
@@ -591,11 +605,19 @@ class HomeActivity : AppCompatActivity() {
                 }
             }
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 library = loaded
-                while (navStack.isNotEmpty() && library.folder(navStack.last())?.deletedAt != null) navStack.removeLast()
-                while (navStack.isNotEmpty() && library.folder(navStack.last()) == null) navStack.removeLast()
+                initialLibraryLoaded = true
+                while (navStack.isNotEmpty()) {
+                    val f = library.folder(navStack.last())
+                    if (f == null || f.deletedAt != null) navStack.removeLast() else break
+                }
                 selectedTagIds.retainAll(library.tags.map { it.id }.toSet())
                 render()
+                pendingIncomingImport?.let { (uri, type) ->
+                    pendingIncomingImport = null
+                    runImport(uri, type)
+                }
             }
         }.start()
     }
@@ -743,7 +765,10 @@ class HomeActivity : AppCompatActivity() {
         menu.show()
     }
 
-    private fun updateAppSettings(next: AppSettings) { appSettings = next; Thread { settingsStore.save(next) }.start() }
+    private fun updateAppSettings(next: AppSettings) {
+        appSettings = next
+        if (!ioExecutor.isShutdown) runCatching { ioExecutor.execute { settingsStore.save(next) } }
+    }
 
     private fun jumpToTreeFolder(folderId: String?) {
         inTrashMode = false
@@ -831,6 +856,7 @@ class HomeActivity : AppCompatActivity() {
         Thread {
             val res = runCatching { action() }
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 res.onSuccess { Toast.makeText(this, getString(R.string.exported_successfully), Toast.LENGTH_SHORT).show(); exitSelectionMode() }
                     .onFailure { Toast.makeText(this, it.message ?: getString(R.string.export_failed), Toast.LENGTH_LONG).show() }
             }
@@ -869,7 +895,7 @@ class HomeActivity : AppCompatActivity() {
         val spec = appSettings.defaultNotebookTemplate
         val fmt = java.text.SimpleDateFormat("yyyy-MM-dd - HH:mm", java.util.Locale.getDefault())
         val title = "${getString(R.string.quick_note_prefix)}: ${fmt.format(java.util.Date())}"
-        val targetFolder = if (inUnfiledMode) null else navStack.lastOrNull()
+        val targetFolder = currentCreationFolderId()
         val pages = listOf(Page.fromTemplate(spec))
         val note = library.createNote(
             title = title,
@@ -883,19 +909,25 @@ class HomeActivity : AppCompatActivity() {
             cover = com.zerokun265.znotes.core.CoverStyle.NONE
         )
         val doc = NotebookDoc(kind = NoteKind.NOTEBOOK, defaultTemplate = spec, cover = com.zerokun265.znotes.core.CoverStyle.NONE, pages = pages)
+        val libSnap = Library(library.folders.toList(), library.notes.toList(), library.tags.toList())
         render()
-        Thread {
-            store.saveDoc(note.id, doc)
-            ThumbnailCache.renderAndSave(this, note.id, doc)
-            store.save(library)
-            runOnUiThread { render(); openNote(note) }
-        }.start()
+        if (!ioExecutor.isShutdown) {
+            ioExecutor.execute {
+                store.saveDoc(note.id, doc)
+                ThumbnailCache.renderAndSave(this, note.id, doc)
+                store.save(libSnap)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    render(); openNote(note)
+                }
+            }
+        }
     }
 
     private fun createFolderPrompt() {
         NotebookDialogs.showFolderDialog(this) { name, color ->
-            library.createFolder(name, parentId = navStack.lastOrNull(), color = color)
-            render(); Thread { store.save(library) }.start()
+            library.createFolder(name, parentId = currentCreationFolderId(), color = color)
+            render(); saveLibraryAsync()
         }
     }
 
@@ -906,7 +938,7 @@ class HomeActivity : AppCompatActivity() {
             initialSpec = appSettings.defaultNotebookTemplate,
             initialCover = appSettings.defaultNotebookCover
         ) { title, spec, cover ->
-            val targetFolder = if (inUnfiledMode) null else navStack.lastOrNull()
+            val targetFolder = currentCreationFolderId()
             val pages = if (kind == NoteKind.NOTEBOOK && cover != com.zerokun265.znotes.core.CoverStyle.NONE) {
                 listOf(Page.coverPage(spec, cover), Page.fromTemplate(spec))
             } else {
@@ -919,19 +951,26 @@ class HomeActivity : AppCompatActivity() {
                 pageCount = pages.size, cover = cover
             )
             val doc = NotebookDoc(kind = kind, defaultTemplate = spec, cover = cover, pages = pages)
+            val libSnap = Library(library.folders.toList(), library.notes.toList(), library.tags.toList())
             render()
-            Thread {
-                store.saveDoc(note.id, doc)
-                ThumbnailCache.renderAndSave(this, note.id, doc)
-                store.save(library)
-                runOnUiThread { openNote(note) }
-            }.start()
+            if (!ioExecutor.isShutdown) {
+                ioExecutor.execute {
+                    store.saveDoc(note.id, doc)
+                    ThumbnailCache.renderAndSave(this, note.id, doc)
+                    store.save(libSnap)
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        openNote(note)
+                    }
+                }
+            }
         }
     }
 
     private fun runImport(uri: Uri, type: ImportType) {
         progressDialog?.dismiss()
-        HomeItemActions.runImport(this, ui, library, store, uri, type, navStack.lastOrNull(), { progressDialog = it }) { note ->
+        HomeItemActions.runImport(this, ui, library, store, uri, type, currentCreationFolderId(), { progressDialog = it }) { note ->
+            if (isFinishing || isDestroyed) return@runImport
             render(); openNote(note)
         }
     }
@@ -975,8 +1014,14 @@ class HomeActivity : AppCompatActivity() {
             105 -> enterSelectionMode(null)
             106 -> NotebookDialogs.showDeleteConfirm(this, getString(R.string.empty_trash_title), getString(R.string.empty_trash_msg)) {
                 val ids = library.emptyTrash()
+                val libSnap = Library(library.folders.toList(), library.notes.toList(), library.tags.toList())
                 render()
-                Thread { ids.forEach { store.deleteNoteFile(it); ThumbnailCache.invalidate(this, it) }; store.save(library) }.start()
+                if (!ioExecutor.isShutdown) {
+                    ioExecutor.execute {
+                        ids.forEach { store.deleteNoteFile(it); ThumbnailCache.invalidate(this, it) }
+                        store.save(libSnap)
+                    }
+                }
             }
             107 -> openTrashBin()
             else -> return super.onOptionsItemSelected(item)
@@ -984,7 +1029,17 @@ class HomeActivity : AppCompatActivity() {
         return true
     }
 
-    override fun onDestroy() { progressDialog?.dismiss(); progressDialog = null; super.onDestroy() }
+    override fun onDestroy() {
+        if (::adapter.isInitialized) adapter.clearDragHover()
+        if (::ui.isInitialized) {
+            ui.folderTree.clearDragHover()
+            ui.clearBreadcrumbHover()
+        }
+        progressDialog?.dismiss()
+        progressDialog = null
+        ioExecutor.shutdown()
+        super.onDestroy()
+    }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)

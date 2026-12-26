@@ -19,6 +19,7 @@ object NoteCodec {
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
+        coerceInputValues = true
     }
 
     fun write(pages: List<Page>, out: OutputStream) =
@@ -90,8 +91,10 @@ object NoteCodec {
                     name == "manifest.json" ->
                         manifest = json.decodeFromString(ManifestDto.serializer(), raw.toString(Charsets.UTF_8))
                     name.startsWith("pages/") && name.endsWith(".json") -> {
-                        val num = name.removePrefix("pages/").removeSuffix(".json").toInt()
-                        byIndex[num] = json.decodeFromString(PageDto.serializer(), raw.toString(Charsets.UTF_8))
+                        val num = name.removePrefix("pages/").removeSuffix(".json").toIntOrNull()
+                        if (num != null) {
+                            byIndex[num] = json.decodeFromString(PageDto.serializer(), raw.toString(Charsets.UTF_8))
+                        }
                     }
                     name.startsWith("assets/") && !entry.isDirectory ->
                         assets[name] = raw
@@ -227,7 +230,8 @@ object NoteCodec {
             pdfPageIndex = pdfPageIndex,
             objects = objects.map { it.toModel() },
             layers = modelLayers,
-            activeLayerId = activeLayerId.ifBlank { modelLayers.first().id },
+            activeLayerId = activeLayerId.takeIf { id -> id.isNotBlank() && modelLayers.any { it.id == id } }
+                ?: modelLayers.first().id,
             bookmarked = bookmarked,
             extractedText = extractedText,
             isCover = isCover,
@@ -237,7 +241,7 @@ object NoteCodec {
 
     private fun StrokeDto.toModel() = Stroke(
         points = points.map { Point(it.x, it.y, it.pressure) },
-        color = ColorHex.parse(color),
+        color = runCatching { ColorHex.parse(color) }.getOrDefault(0xFF111827.toInt()),
         width = width,
         tool = parseEnum(tool, Tool.PEN),
         layerId = layerId.ifBlank { DEFAULT_LAYER_ID },

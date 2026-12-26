@@ -40,13 +40,13 @@ object StudyToolsHelper {
             addView(input)
         }
         MaterialAlertDialogBuilder(context)
-            .setTitle("Go to Page (1–$totalPages)")
+            .setTitle(context.getString(R.string.go_to_page_title, totalPages))
             .setView(box)
-            .setPositiveButton("Go") { _, _ ->
+            .setPositiveButton(context.getString(R.string.go)) { _, _ ->
                 val num = input.text.toString().trim().toIntOrNull()
                 if (num != null && num in 1..totalPages) onGo(num - 1)
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(context.getString(R.string.cancel), null)
             .show()
     }
 
@@ -61,7 +61,7 @@ object StudyToolsHelper {
             if (query.isEmpty()) return
             val matches = mutableListOf<Pair<Int, String>>()
             doc.outlines.filter { it.title.contains(query, ignoreCase = true) }.forEach {
-                matches.add(it.pageIndex to "Outline: ${it.title}")
+                matches.add(it.pageIndex to context.getString(R.string.search_match_outline, it.title))
             }
             doc.pages.forEachIndexed { idx, p ->
                 p.objects.filter {
@@ -69,10 +69,10 @@ object StudyToolsHelper {
                         it.text.contains(query, ignoreCase = true)
                 }.forEach {
                     val tag = when (it.kind) {
-                        PageItemKind.STICKY_NOTE -> "Sticky"
-                        PageItemKind.LINK -> "Link"
+                        PageItemKind.STICKY_NOTE -> context.getString(R.string.tag_sticky)
+                        PageItemKind.LINK -> context.getString(R.string.tag_link)
                         PageItemKind.LATEX -> "LaTeX"
-                        else -> "Text"
+                        else -> context.getString(R.string.tag_text)
                     }
                     matches.add(idx to "$tag: ${it.text.take(60)}")
                 }
@@ -91,7 +91,7 @@ object StudyToolsHelper {
             } else {
                 matches.take(25).forEach { (pageIdx, snippet) ->
                     resultsCol.addView(TextView(context).apply {
-                        text = "Page ${pageIdx + 1}: $snippet"
+                        text = context.getString(R.string.search_match_page, pageIdx + 1, snippet)
                         textSize = 13f
                         setPadding(0, UiUtils.dp(context, 8), 0, UiUtils.dp(context, 8))
                         setTextColor(UiUtils.colorPrimary(context))
@@ -119,9 +119,9 @@ object StudyToolsHelper {
             })
         }
         dialog = MaterialAlertDialogBuilder(context)
-            .setTitle("Search in Notebook")
+            .setTitle(context.getString(R.string.search_in_notebook_title))
             .setView(body)
-            .setNegativeButton("Close", null)
+            .setNegativeButton(context.getString(R.string.close), null)
             .show()
     }
 
@@ -348,7 +348,7 @@ object StudyToolsHelper {
             setSingleLine(true)
         }
         val pageInput = EditText(context).apply {
-            hint = "OR jump to Page (1–$totalPages)"
+            hint = context.getString(R.string.link_or_page_hint, totalPages)
             inputType = InputType.TYPE_CLASS_NUMBER
             existing?.linkPageIndex?.let { setText((it + 1).toString()) }
         }
@@ -362,15 +362,15 @@ object StudyToolsHelper {
         }
 
         MaterialAlertDialogBuilder(context)
-            .setTitle(if (existing == null) "Add Hyperlink" else "Edit Hyperlink")
+            .setTitle(context.getString(if (existing == null) R.string.add_hyperlink_title else R.string.edit_hyperlink_title))
             .setView(body)
-            .setPositiveButton("Save") { _, _ ->
+            .setPositiveButton(context.getString(R.string.save)) { _, _ ->
                 val url = urlInput.text.toString().trim().takeIf { it.isNotEmpty() }
                 val pageNum = pageInput.text.toString().trim().toIntOrNull()?.takeIf { it in 1..totalPages }
                 val pageIdx = if (url == null && pageNum != null) pageNum - 1 else null
                 if (url == null && pageIdx == null) return@setPositiveButton
                 val lbl = labelInput.text.toString().trim().ifEmpty {
-                    if (pageIdx != null) "Go to Page ${pageIdx + 1}" else url!!
+                    if (pageIdx != null) context.getString(R.string.go_to_page_label, pageIdx + 1) else url!!
                 }
                 val obj = (existing ?: PageObject(
                     id = UUID.randomUUID().toString(),
@@ -384,18 +384,18 @@ object StudyToolsHelper {
                 )).copy(text = lbl, linkUrl = url, linkPageIndex = pageIdx)
                 onSave(obj)
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(context.getString(R.string.cancel), null)
             .show()
     }
 
     fun showExpandPageDialog(context: Context, onExpand: (extraW: Float, extraH: Float) -> Unit) {
         val options = arrayOf(
-            "Add height (+500 pt)",
-            "Add width (+500 pt)",
-            "Expand both (+400 × +400 pt)"
+            context.getString(R.string.expand_add_height),
+            context.getString(R.string.expand_add_width),
+            context.getString(R.string.expand_both)
         )
         MaterialAlertDialogBuilder(context)
-            .setTitle("Expand Page")
+            .setTitle(context.getString(R.string.expand_page_title))
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> onExpand(0f, 500f)
@@ -403,7 +403,7 @@ object StudyToolsHelper {
                     2 -> onExpand(400f, 400f)
                 }
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(context.getString(R.string.cancel), null)
             .show()
     }
 

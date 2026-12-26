@@ -108,7 +108,7 @@ object CoverPickerDialog {
             holder.preview.style = style
             holder.preview.isSelectedCover = isSel
             holder.preview.invalidate()
-            holder.label.text = if (style == CoverStyle.NONE) "No Cover" else style.label
+            holder.label.text = LocalizedLabels.coverStyle(ctx, style)
             holder.label.setTypeface(null, if (isSel) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
             holder.label.setTextColor(
                 if (isSel) UiUtils.colorPrimary(ctx)

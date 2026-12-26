@@ -68,24 +68,34 @@ object OcrTextEngine {
         }
         val env = OrtEnvironment.getEnvironment()
         val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
-        val opts = OrtSession.SessionOptions().apply {
-            setIntraOpNumThreads(threads)
-            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+        var det: OrtSession? = null
+        var rec: OrtSession? = null
+        try {
+            OrtSession.SessionOptions().use { opts ->
+                opts.setIntraOpNumThreads(threads)
+                opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                det = env.createSession(detFile.absolutePath, opts)
+                rec = env.createSession(recFile.absolutePath, opts)
+            }
+        } catch (t: Throwable) {
+            runCatching { det?.close() }
+            runCatching { rec?.close() }
+            throw t
         }
-        val det = env.createSession(detFile.absolutePath, opts)
-        val rec = env.createSession(recFile.absolutePath, opts)
         val dict = dictFile.readLines(Charsets.UTF_8)
         detSession = det
         recSession = rec
         cachedDict = dict
         cachedModelId = modelId
-        return Triple(det, rec, dict)
+        return Triple(det!!, rec!!, dict)
     }
 
     /**
      * Recognizes text inside [sourceBitmap] (expected white-background RGB bitmap).
-     * Must be called from a background thread.
+     * Must be called from a background thread. Synchronized with [release] / [releaseIfModel]
+     * so deleting or switching models can never close an active native OrtSession mid-run.
      */
+    @Synchronized
     fun recognize(
         context: Context,
         sourceBitmap: Bitmap,

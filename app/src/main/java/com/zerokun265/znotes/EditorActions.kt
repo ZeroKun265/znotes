@@ -70,7 +70,11 @@ object EditorActions {
         pageIdx: Int,
         onUpdateDoc: (updated: NotebookDoc, scrollTo: Int?, preserveViewport: Boolean) -> Unit
     ) {
-        NotebookDialogs.showRenameDialog(context, "Add Page ${pageIdx + 1} to Outline", "Section p.${pageIdx + 1}") { title ->
+        NotebookDialogs.showRenameDialog(
+            context,
+            context.getString(R.string.add_page_outline_title, pageIdx + 1),
+            context.getString(R.string.section_page_default, pageIdx + 1)
+        ) { title ->
             val updated = currentDoc.copy(outlines = currentDoc.outlines + OutlineEntry(title, pageIdx, 0))
             onUpdateDoc(updated, null, true)
             Toast.makeText(context, context.getString(R.string.added_to_outline), Toast.LENGTH_SHORT).show()
@@ -114,7 +118,7 @@ object EditorActions {
 
         CoverPickerDialog.show(
             context = context,
-            title = if (hasCover) "Change or Remove Cover" else "Add Cover Page",
+            title = context.getString(if (hasCover) R.string.change_remove_cover else R.string.add_cover),
             current = currentStyle,
             includeNone = hasCover
         ) { chosen ->
@@ -151,13 +155,16 @@ object EditorActions {
         MaterialAlertDialogBuilder(context)
             .setTitle(title)
             .setMessage(
-                "Type: ${doc.kind.name.lowercase().replaceFirstChar { it.uppercase() }}\n" +
-                    "Pages: ${doc.pages.size}\n" +
-                    "Strokes: $totalStrokes\n" +
-                    "Embedded items: $totalObjects\n" +
-                    "Audio clips: ${doc.audioClips.size}\n" +
-                    "Outlines: ${doc.outlines.size}\n" +
-                    "Locked: ${if (doc.lockPinHash != null) "Yes" else "No"}"
+                context.getString(
+                    R.string.basic_info_body,
+                    LocalizedLabels.noteKind(context, doc.kind),
+                    doc.pages.size,
+                    totalStrokes,
+                    totalObjects,
+                    doc.audioClips.size,
+                    doc.outlines.size,
+                    context.getString(if (doc.lockPinHash != null) R.string.yes_label else R.string.no_label)
+                )
             )
             .setPositiveButton(context.getString(R.string.ok), null)
             .show()

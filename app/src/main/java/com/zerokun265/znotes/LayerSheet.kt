@@ -49,36 +49,39 @@ object LayerSheet {
                     setPadding(UiUtils.dp(context, 12), UiUtils.dp(context, 10), UiUtils.dp(context, 8), UiUtils.dp(context, 10))
                 }
                 row.addView(TextView(context).apply {
-                    text = if (isActive) "${layer.name} (Active)" else layer.name
+                    text = if (isActive) context.getString(R.string.layer_active_suffix, layer.name) else layer.name
                     textSize = 14f
                     setTypeface(typeface, if (isActive) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 })
-                row.addView(chipAction(context, if (layer.visible) "Hide" else "Show") {
+                row.addView(chipAction(context, context.getString(if (layer.visible) R.string.layer_hide else R.string.layer_show)) {
                     val updated = cur.layers.map { if (it.id == layer.id) it.copy(visible = !it.visible) else it }
                     cur = cur.copy(layers = updated)
                     onUpdatePage(cur)
                     rebuild()
                 })
-                row.addView(chipAction(context, if (layer.locked) "Unlock" else "Lock") {
+                row.addView(chipAction(context, context.getString(if (layer.locked) R.string.unlock else R.string.layer_lock)) {
                     val updated = cur.layers.map { if (it.id == layer.id) it.copy(locked = !it.locked) else it }
                     cur = cur.copy(layers = updated)
                     onUpdatePage(cur)
                     rebuild()
                 })
                 row.addView(chipAction(context, "•••") {
-                    val items = mutableListOf("Rename")
-                    if (idx > 0) items.add("Merge down")
-                    if (cur.layers.size > 1) items.add("Delete")
+                    val renameLbl = context.getString(R.string.rename)
+                    val mergeLbl = context.getString(R.string.layer_merge_down)
+                    val delLbl = context.getString(R.string.action_delete)
+                    val items = mutableListOf(renameLbl)
+                    if (idx > 0) items.add(mergeLbl)
+                    if (cur.layers.size > 1) items.add(delLbl)
                     MaterialAlertDialogBuilder(context)
                         .setTitle(layer.name)
                         .setItems(items.toTypedArray()) { _, which ->
                             when (items[which]) {
-                                "Rename" -> NotebookDialogs.showRenameDialog(context, "Rename Layer", layer.name) { newName ->
+                                renameLbl -> NotebookDialogs.showRenameDialog(context, context.getString(R.string.rename_layer_title), layer.name) { newName ->
                                     cur = cur.copy(layers = cur.layers.map { if (it.id == layer.id) it.copy(name = newName) else it })
                                     onUpdatePage(cur); rebuild()
                                 }
-                                "Merge down" -> {
+                                mergeLbl -> {
                                     val belowId = cur.layers[idx - 1].id
                                     val movedStrokes = cur.strokes.map { if (it.layerId == layer.id) it.copy(layerId = belowId) else it }
                                     val movedObjects = cur.objects.map { if (it.layerId == layer.id) it.copy(layerId = belowId) else it }
@@ -91,7 +94,7 @@ object LayerSheet {
                                     )
                                     onUpdatePage(cur); rebuild()
                                 }
-                                "Delete" -> {
+                                delLbl -> {
                                     val remLayers = cur.layers.filterNot { it.id == layer.id }
                                     cur = cur.copy(
                                         strokes = cur.strokes.filterNot { it.layerId == layer.id },
@@ -130,10 +133,10 @@ object LayerSheet {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
         header.addView(MaterialButton(context).apply {
-            text = "+ Add Layer"
+            text = context.getString(R.string.add_layer_btn)
             setOnClickListener {
                 val nextNum = cur.layers.size + 1
-                val added = PageLayer(id = "layer_${UUID.randomUUID().toString().take(6)}", name = "Layer $nextNum")
+                val added = PageLayer(id = "layer_${UUID.randomUUID().toString().take(6)}", name = context.getString(R.string.layer_default_name, nextNum))
                 cur = cur.copy(layers = cur.layers + added, activeLayerId = added.id)
                 onUpdatePage(cur)
                 rebuild()

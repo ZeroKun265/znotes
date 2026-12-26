@@ -624,6 +624,7 @@
     <string name="ocr_insert_text_box">Insert Text Box</string>
     <string name="ocr_replace_handwriting">Replace Handwriting</string>
     <string name="ocr_latex_editor_title">LaTeX Formula (SVG)</string>
+    <string name="ocr_latex_color_label">Formula Color</string>
     <string name="ocr_latex_input_hint">Enter LaTeX, e.g. \\frac{\\partial F}{\\partial x}</string>
     <string name="ocr_insert_formula">Insert Formula</string>
     <string name="ocr_update_formula">Update Formula</string>
@@ -664,4 +665,219 @@
     <string name="ocr_desc_unimernet_cons">Largest download (~350 MB with KV-cache decoder) and higher RAM usage than Pix2Text.</string>
     <string name="ocr_desc_texlet_pros">Ultra-light (~21.6 MB) with fast KV-cached decoding for older devices or clean printed screenshots.</string>
     <string name="ocr_desc_texlet_cons">Much lower accuracy on messy handwriting (often misreads ∂ or complex symbols).</string>
+
+    <!-- Full UI Localization Pass (v0.3) -->
+    <string name="error_generic">error</string>
+    <string name="yes_label">Yes</string>
+    <string name="no_label">No</string>
+    <string name="add_label">Add</string>
+    <string name="off_label">Off</string>
+    <string name="none_label">None</string>
+    <string name="kind_notebook">Notebook</string>
+    <string name="folder_label">Folder</string>
+    <string name="folder_list_sub_one">Folder · 1 item</string>
+    <string name="folder_list_sub_many">Folder · %1$d items</string>
+    <string name="page_count_one">1 page</string>
+    <string name="page_count_many">%1$d pages</string>
+    <string name="page_count_short_one">1 pg</string>
+    <string name="page_count_short_many">%1$d pgs</string>
+    <string name="deleted_relative">Deleted %1$s</string>
+    <string name="badge_new">New</string>
+
+    <!-- Tool Slots -->
+    <string name="tool_fountain_pen">Fountain Pen</string>
+    <string name="tool_ballpoint_pen">Ballpoint Pen</string>
+    <string name="tool_pencil">Pencil</string>
+    <string name="tool_highlighter">Highlighter</string>
+    <string name="tool_study_tape">Study Tape</string>
+    <string name="tool_eraser">Eraser</string>
+    <string name="tool_lasso">Lasso</string>
+    <string name="tool_laser_pointer">Laser Pointer</string>
+    <string name="tool_shapes">Shapes</string>
+    <string name="tool_text_box">Text Box</string>
+    <string name="tool_sticky_note">Sticky Note</string>
+    <string name="tool_insert_image">Insert Image</string>
+    <string name="tool_stickers">Stickers</string>
+    <string name="tool_hyperlink">Hyperlink</string>
+    <string name="tool_ruler">Ruler</string>
+    <string name="tool_hand_pan">Hand / Pan</string>
+
+    <!-- Paper Templates, Stroke Styles, Tape Patterns & Covers -->
+    <string name="tpl_plain">Plain</string>
+    <string name="tpl_dots">Dots</string>
+    <string name="tpl_grid">Grid</string>
+    <string name="tpl_rule">Rule</string>
+    <string name="tpl_cornell_rule">Cornell Rule</string>
+    <string name="tpl_cornell_grid">Cornell Grid</string>
+    <string name="tpl_staff">Staff</string>
+    <string name="tpl_weekly">Weekly</string>
+    <string name="stroke_style_solid">Solid</string>
+    <string name="stroke_style_dashed">Dashed</string>
+    <string name="stroke_style_dotted">Dotted</string>
+    <string name="stroke_style_wavy">Wavy</string>
+    <string name="stroke_style_zigzag">Zigzag</string>
+    <string name="stroke_style_double">Double</string>
+    <string name="tape_pat_solid">Solid</string>
+    <string name="tape_pat_striped">Striped</string>
+    <string name="tape_pat_dots">Polka Dots</string>
+    <string name="tape_pat_grid">Grid</string>
+    <string name="tape_pat_checker">Checker</string>
+    <string name="tape_pat_wavy">Waves</string>
+    <string name="cover_none">No Cover</string>
+    <string name="cover_classic_navy">Classic Navy</string>
+    <string name="cover_kraft">Kraft Paper</string>
+    <string name="cover_sky_blue">Sky Blue</string>
+    <string name="cover_sage">Sage Green</string>
+    <string name="cover_terracotta">Terracotta</string>
+    <string name="cover_graphite">Graphite</string>
+    <string name="cover_rose_pastel">Rose Pastel</string>
+
+    <!-- Import Types -->
+    <string name="import_type_pdf">PDF</string>
+    <string name="import_type_epub">EPUB</string>
+    <string name="import_type_image">image</string>
+    <string name="import_type_svg">SVG</string>
+    <string name="import_type_freenotes">FreeNotes</string>
+    <string name="import_type_onote">ZNotes (.onote)</string>
+
+    <!-- Page Manager Sheet -->
+    <string name="pages_header_count">Pages (%1$d)</string>
+    <string name="add_page_chip">+ Page</string>
+    <string name="add_page_title">Add Page</string>
+    <string name="current_template_opt">Current Template</string>
+    <string name="pick_template_opt">Pick Template…</string>
+    <string name="no_annotated_pages">No pages with annotations yet.</string>
+    <string name="no_pages_msg">No pages.</string>
+    <string name="tab_thumbnails">Thumbnails</string>
+    <string name="tab_bookmarks">Bookmarks</string>
+    <string name="tab_notes_annotated">Notes</string>
+    <string name="tab_outlines">Outlines</string>
+    <string name="sticky_bookmark_label">Sticky Bookmark</string>
+    <string name="sticky_bookmark_page_sub">Sticky Bookmark · Page %1$d</string>
+    <string name="page_number_label">Page %1$d</string>
+    <string name="menu_remove_page_bookmark">Remove Page Bookmark</string>
+    <string name="menu_bookmark_page">Bookmark Page</string>
+    <string name="menu_add_to_outlines">Add to Outlines</string>
+    <string name="menu_duplicate_page">Duplicate Page</string>
+    <string name="menu_delete_page">Delete Page</string>
+
+    <!-- Toolbar, Brush Config, Palette & Color Picker -->
+    <string name="tooltip_add_tool_instance">Add another tool instance</string>
+    <string name="tooltip_palette_named">Palette: %1$s</string>
+    <string name="remove_color_from_palette_q">Remove color from %1$s?</string>
+    <string name="add_color_to_palette">Add color to %1$s</string>
+    <string name="added_to_palette_toast">Added to %1$s</string>
+    <string name="tooltip_size_edit">%1$.1f pt (tap again or hold to edit)</string>
+    <string name="tooltip_add_global_size">Add global size</string>
+    <string name="customize_global_size_title">Customize Global Size</string>
+    <string name="add_global_size_title">Add Global Size</string>
+    <string name="add_tool_to_toolbar_title">Add Tool to Toolbar</string>
+    <string name="tooltip_tool_tap_settings">%1$s (tap again for settings)</string>
+    <string name="tool_settings_header">%1$s Settings</string>
+    <string name="default_font_size_label">Default Font Size</string>
+    <string name="laser_mode_label">Laser Mode (beam color comes from toolbar palette)</string>
+    <string name="laser_mode_tail">Tail (Persist while held)</string>
+    <string name="laser_mode_dot">No Tail (Dot)</string>
+    <string name="laser_beam_size">Beam Size</string>
+    <string name="laser_fade_duration">Fade Duration (After Lift)</string>
+    <string name="opacity_pct">Opacity: %1$d%%</string>
+    <string name="color_none_transparent">✕ None (Transparent)</string>
+    <string name="hex_alpha_hint">#AARRGGBB or #RRGGBB</string>
+    <string name="palette_active_for">%1$s · Active for %2$s</string>
+    <string name="edit_swatch_in">Edit Swatch in %1$s</string>
+    <string name="palette_picker_hint">Tap a palette to assign it to %1$s. Tap any swatch to edit, long-press to remove.</string>
+    <string name="create_new_global_palette_btn">+ Create New Global Palette</string>
+    <string name="edit_swatch_title">Edit Swatch</string>
+    <string name="add_swatch_title">Add Swatch</string>
+    <string name="default_palette_name">My Palette</string>
+
+    <!-- Template Picker & Notebook Dialogs -->
+    <string name="template_section_label">Template</string>
+    <string name="pattern_spacing_label">Pattern spacing</string>
+    <string name="pattern_color_label">Pattern color</string>
+    <string name="paper_color_label">Paper color</string>
+    <string name="size_labeled">Size: %1$s</string>
+    <string name="orientation_horizontal">Horizontal</string>
+    <string name="orientation_vertical">Vertical</string>
+    <string name="cover_labeled">Cover: %1$s</string>
+    <string name="whiteboard_title_hint">Whiteboard title</string>
+    <string name="notebook_title_hint">Notebook title</string>
+
+    <!-- Batch, Merge, Tags, Layers & Inline Text -->
+    <string name="batch_delete_forever_title">Delete %1$d item(s) forever?</string>
+    <string name="batch_move_trash_title">Move %1$d item(s) to Trash?</string>
+    <string name="batch_delete_forever_msg">Selected items will be permanently deleted.</string>
+    <string name="batch_move_trash_msg">Items can be restored from the Trash bin.</string>
+    <string name="copy_suffix"> (Copy)</string>
+    <string name="merged_notebook_default">Merged Notebook</string>
+    <string name="merge_notes_title">Merge %1$d Notes</string>
+    <string name="new_tag_btn">+ New Tag</string>
+    <string name="tags_single_title">Tags: %1$s</string>
+    <string name="tags_multi_title">Tags (%1$d notes)</string>
+    <string name="tag_color_title">Tag color</string>
+    <string name="new_tag_title">New Tag</string>
+    <string name="layer_active_suffix">%1$s (Active)</string>
+    <string name="layer_hide">Hide</string>
+    <string name="layer_show">Show</string>
+    <string name="layer_lock">Lock</string>
+    <string name="layer_merge_down">Merge down</string>
+    <string name="rename_layer_title">Rename Layer</string>
+    <string name="add_layer_btn">+ Add Layer</string>
+    <string name="layer_default_name">Layer %1$d</string>
+    <string name="inline_sticky_hint">Sticky note…</string>
+    <string name="inline_text_hint">Type here…</string>
+    <string name="inline_done_btn">✓ Done</string>
+
+    <!-- Editor Actions, Study Tools, Audio, Timer, Stickers & Stylus -->
+    <string name="add_page_outline_title">Add Page %1$d to Outline</string>
+    <string name="section_page_default">Section p.%1$d</string>
+    <string name="basic_info_body">Type: %1$s\nPages: %2$d\nStrokes: %3$d\nEmbedded items: %4$d\nAudio clips: %5$d\nOutlines: %6$d\nLocked: %7$s</string>
+    <string name="go_to_page_title">Go to Page (1–%1$d)</string>
+    <string name="search_in_notebook_title">Search in Notebook</string>
+    <string name="search_match_outline">Outline: %1$s</string>
+    <string name="search_match_page">Page %1$d: %2$s</string>
+    <string name="tag_sticky">Sticky</string>
+    <string name="tag_link">Link</string>
+    <string name="tag_text">Text</string>
+    <string name="link_or_page_hint">OR jump to Page (1–%1$d)</string>
+    <string name="add_hyperlink_title">Add Hyperlink</string>
+    <string name="edit_hyperlink_title">Edit Hyperlink</string>
+    <string name="go_to_page_label">Go to Page %1$d</string>
+    <string name="expand_page_title">Expand Page</string>
+    <string name="expand_add_height">Add height (+500 pt)</string>
+    <string name="expand_add_width">Add width (+500 pt)</string>
+    <string name="expand_both">Expand both (+400 × +400 pt)</string>
+    <string name="audio_rec_btn">● Rec</string>
+    <string name="audio_stop_btn">■ Stop</string>
+    <string name="audio_no_clips_picker">No clips ▾</string>
+    <string name="audio_tag_on">✎ Tag: ON</string>
+    <string name="audio_tag_off">✎ Tag: OFF</string>
+    <string name="audio_sync_on">▶ Sync: ON</string>
+    <string name="audio_sync_off">▶ Sync: OFF</string>
+    <string name="audio_recording_default">Recording %1$d</string>
+    <string name="audio_delete_clip">Delete “%1$s”</string>
+    <string name="audio_mic_unavailable">Mic unavailable: %1$s</string>
+    <string name="audio_no_recordings_hint">No recordings yet — tap Rec first</string>
+    <string name="audio_data_missing">Audio data missing for %1$s</string>
+    <string name="audio_playback_error">Audio playback error (%1$d/%2$d)</string>
+    <string name="audio_cannot_play">Cannot play audio: %1$s</string>
+    <string name="audio_none_in_note">No recordings in this note yet</string>
+    <string name="timer_lap_value">Lap: %1$s</string>
+    <string name="ocr_shorthand_protected">%1$s  (protected)</string>
+    <string name="stylus_trigger_button">Stylus Button</string>
+    <string name="stylus_trigger_custom">Detected Stylus Button</string>
+
+    <!-- Built-in Sticker Labels -->
+    <string name="sticker_done">Done</string>
+    <string name="sticker_star">Star</string>
+    <string name="sticker_alert">Alert !</string>
+    <string name="sticker_question">Question ?</string>
+    <string name="sticker_idea">Idea</string>
+    <string name="sticker_flag">Flag</string>
+    <string name="sticker_arrow_right">Arrow →</string>
+    <string name="sticker_arrow_down">Arrow ↓</string>
+    <string name="sticker_formula_box">Formula Box</string>
+    <string name="sticker_xy_axes">XY Axes</string>
+    <string name="sticker_heart">Heart</string>
+    <string name="sticker_pin">Pin</string>
 </resources>

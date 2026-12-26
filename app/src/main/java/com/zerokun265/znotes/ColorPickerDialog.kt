@@ -62,7 +62,7 @@ object ColorPickerDialog {
         if (allowAlpha) {
             val pct = ((alphaByte / 255f) * 100f).roundToInt()
             val alphaLabel = TextView(context).apply {
-                text = "Opacity: $pct%"
+                text = context.getString(R.string.opacity_pct, pct)
                 textSize = 12.5f
                 setTextColor(muted)
             }
@@ -76,7 +76,7 @@ object ColorPickerDialog {
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
                         alphaByte = p
-                        alphaLabel.text = "Opacity: ${((p / 255f) * 100f).roundToInt()}%"
+                        alphaLabel.text = context.getString(R.string.opacity_pct, ((p / 255f) * 100f).roundToInt())
                     }
                     override fun onStartTrackingTouch(sb: SeekBar?) = Unit
                     override fun onStopTrackingTouch(sb: SeekBar?) = Unit
@@ -86,7 +86,7 @@ object ColorPickerDialog {
 
         if (allowNone) {
             col.addView(TextView(context).apply {
-                text = "✕ None (Transparent)"
+                text = context.getString(R.string.color_none_transparent)
                 textSize = 13f
                 setPadding(UiUtils.dp(context, 12), UiUtils.dp(context, 8), UiUtils.dp(context, 12), UiUtils.dp(context, 8))
                 background = GradientDrawable().apply {
@@ -181,7 +181,7 @@ object ColorPickerDialog {
         val hexInput = EditText(context).apply {
             setSingleLine(true)
             typeface = android.graphics.Typeface.MONOSPACE
-            hint = if (allowAlpha) "#AARRGGBB or #RRGGBB" else "#RRGGBB"
+            hint = if (allowAlpha) context.getString(R.string.hex_alpha_hint) else "#RRGGBB"
         }
 
         lateinit var svBox: SvBoxView
@@ -201,7 +201,7 @@ object ColorPickerDialog {
             }
             svBox.setHsv(hue, sat, value)
             hueBar.hue = hue
-            alphaLabel?.text = "Opacity: ${((alpha / 255f) * 100f).roundToInt()}%"
+            alphaLabel?.text = context.getString(R.string.opacity_pct, ((alpha / 255f) * 100f).roundToInt())
             if (updateHex) {
                 updatingText = true
                 val formatted = if (allowAlpha) String.format("#%08X", c) else String.format("#%06X", c and 0xFFFFFF)
@@ -256,7 +256,7 @@ object ColorPickerDialog {
             addView(hueBar)
             if (allowAlpha) {
                 alphaLabel = TextView(context).apply {
-                    text = "Opacity: ${((alpha / 255f) * 100f).roundToInt()}%"
+                    text = context.getString(R.string.opacity_pct, ((alpha / 255f) * 100f).roundToInt())
                     textSize = 12.5f
                 }
                 alphaSeek = SeekBar(context).apply {

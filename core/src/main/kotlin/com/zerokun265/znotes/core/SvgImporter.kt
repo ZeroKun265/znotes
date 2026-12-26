@@ -7,8 +7,12 @@ import java.util.Base64
 import java.util.UUID
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Pure-Kotlin SVG importer supporting ZNotes SVGs, FreeNotes exported SVGs
@@ -54,8 +58,36 @@ object SvgImporter {
             if (maskStrokes.isNotEmpty()) masks[id] = maskStrokes
         }
 
-                // Pass 2: Walk visible content nodes in document order
-        fun walk(node: Node, inheritedOpacity: Float = 1f, inheritedRotation: Float = 0f) {
+        // Pass 2: Walk visible content nodes in document order
+        fun applyTransform(pts: List<Point>, tx: Float, ty: Float, rotDeg: Float, rotCx: Float?, rotCy: Float?): List<Point> {
+            val hasRot = abs(rotDeg) > 0.05f
+            val hasTrans = abs(tx) > 0.01f || abs(ty) > 0.01f
+            if (!hasRot && !hasTrans) return pts
+            val rad = Math.toRadians(rotDeg.toDouble())
+            val c = cos(rad).toFloat()
+            val s = sin(rad).toFloat()
+            val cx = rotCx ?: 0f
+            val cy = rotCy ?: 0f
+            return pts.map { p ->
+                var px = p.x
+                var py = p.y
+                if (hasRot) {
+                    val dx = px - cx
+                    val dy = py - cy
+                    px = cx + dx * c - dy * s
+                    py = cy + dx * s + dy * c
+                }
+                Point(px + tx, py + ty, p.pressure)
+            }
+        }
+
+        fun walk(
+            node: Node,
+            inheritedOpacity: Float = 1f,
+            inheritedRotation: Float = 0f,
+            inheritedTx: Float = 0f,
+            inheritedTy: Float = 0f
+        ) {
             val children = node.childNodes
             for (i in 0 until children.length) {
                 val child = children.item(i) as? Element ?: continue
@@ -64,7 +96,7 @@ object SvgImporter {
                     continue
                 }
                 val idAttr = child.getAttribute("id")
-                if (tag == "g" && idAttr.equals("background", ignoreCase = true)) {
+                if (tag == "g" && (idAttr.equals("background", ignoreCase = true) || Regex("^p\\d+_background$", RegexOption.IGNORE_CASE).matches(idAttr))) {
                     // Extract paper fill color from unified background group without importing pattern grid as strokes
                     val rects = child.getElementsByTagName("rect")
                     for (r in 0 until rects.length) {
@@ -78,26 +110,36 @@ object SvgImporter {
                 }
 
                 val elemOpacity = (styleOrAttr(child, "opacity").toFloatOrNull() ?: 1f) * inheritedOpacity
-                val elemRotation = inheritedRotation + parseRotateDeg(child.getAttribute("transform"))
+                val tfAttr = child.getAttribute("transform")
+                val (localTx, localTy) = parseTranslate(tfAttr)
+                val (localRot, localRotCx, localRotCy) = parseRotate(tfAttr)
+                val elemTx = inheritedTx + localTx
+                val elemTy = inheritedTy + localTy
+                val elemRotation = inheritedRotation + localRot
                 val maskId = extractUrlId(styleOrAttr(child, "mask"))
                 val startStrokeIdx = strokes.size
 
                 when (tag) {
-                    "g", "svg" -> walk(child, elemOpacity, elemRotation)
+                    "g", "svg" -> walk(child, elemOpacity, elemRotation, elemTx, elemTy)
                     "path" -> {
                         val subPaths = parsePathData(child.getAttribute("d"))
                         subPaths.forEach { pts ->
-                            strokeFromElement(child, pts, elemOpacity)?.let { strokes.add(it) }
+                            val xformed = applyTransform(pts, elemTx, elemTy, elemRotation, localRotCx, localRotCy)
+                            strokeFromElement(child, xformed, elemOpacity)?.let { strokes.add(it) }
                         }
                     }
                     "polyline", "polygon" -> {
                         val pts = parsePointsAttr(child.getAttribute("points"), close = (tag == "polygon"))
-                        if (pts.size >= 2) strokeFromElement(child, pts, elemOpacity)?.let { strokes.add(it) }
+                        if (pts.size >= 2) {
+                            val xformed = applyTransform(pts, elemTx, elemTy, elemRotation, localRotCx, localRotCy)
+                            strokeFromElement(child, xformed, elemOpacity)?.let { strokes.add(it) }
+                        }
                     }
                     "line" -> {
                         val x1 = attrFloat(child, "x1"); val y1 = attrFloat(child, "y1")
                         val x2 = attrFloat(child, "x2"); val y2 = attrFloat(child, "y2")
-                        strokeFromElement(child, listOf(Point(x1, y1), Point(x2, y2)), elemOpacity)?.let { strokes.add(it) }
+                        val xformed = applyTransform(listOf(Point(x1, y1), Point(x2, y2)), elemTx, elemTy, elemRotation, localRotCx, localRotCy)
+                        strokeFromElement(child, xformed, elemOpacity)?.let { strokes.add(it) }
                     }
                     "rect" -> {
                         val x = attrFloat(child, "x"); val y = attrFloat(child, "y")
@@ -108,7 +150,8 @@ object SvgImporter {
                                 parseCssColor(styleOrAttr(child, "fill"))?.let { paperColor = it }
                             } else {
                                 val pts = listOf(Point(x, y), Point(x + rw, y), Point(x + rw, y + rh), Point(x, y + rh), Point(x, y))
-                                strokeFromElement(child, pts, elemOpacity)?.let { strokes.add(it) }
+                                val xformed = applyTransform(pts, elemTx, elemTy, elemRotation, localRotCx, localRotCy)
+                                strokeFromElement(child, xformed, elemOpacity)?.let { strokes.add(it) }
                             }
                         }
                     }
@@ -119,7 +162,8 @@ object SvgImporter {
                                 val a = (k / 36.0) * 2.0 * PI
                                 Point(cx + (r * cos(a)).toFloat(), cy + (r * sin(a)).toFloat())
                             }
-                            strokeFromElement(child, pts, elemOpacity)?.let { strokes.add(it) }
+                            val xformed = applyTransform(pts, elemTx, elemTy, elemRotation, localRotCx, localRotCy)
+                            strokeFromElement(child, xformed, elemOpacity)?.let { strokes.add(it) }
                         }
                     }
                     "ellipse" -> {
@@ -130,15 +174,16 @@ object SvgImporter {
                                 val a = (k / 36.0) * 2.0 * PI
                                 Point(cx + (rx * cos(a)).toFloat(), cy + (ry * sin(a)).toFloat())
                             }
-                            strokeFromElement(child, pts, elemOpacity)?.let { strokes.add(it) }
+                            val xformed = applyTransform(pts, elemTx, elemTy, elemRotation, localRotCx, localRotCy)
+                            strokeFromElement(child, xformed, elemOpacity)?.let { strokes.add(it) }
                         }
                     }
                     "text" -> {
                         val txt = child.textContent.orEmpty().trim()
                         if (txt.isNotEmpty()) {
                             val fontSize = styleOrAttr(child, "font-size").removeSuffix("px").removeSuffix("pt").toFloatOrNull() ?: 28f
-                            val x = attrFloat(child, "x")
-                            val y = (attrFloat(child, "y") - fontSize).coerceAtLeast(0f)
+                            val x = attrFloat(child, "x") + elemTx
+                            val y = (attrFloat(child, "y") + elemTy - fontSize).coerceAtLeast(0f)
                             val color = parseCssColor(styleOrAttr(child, "fill")) ?: 0xFF111827.toInt()
                             val bold = styleOrAttr(child, "font-weight").contains("bold", true)
                             val italic = styleOrAttr(child, "font-style").contains("italic", true)
@@ -171,8 +216,8 @@ object SvgImporter {
                                     PageObject(
                                         id = UUID.randomUUID().toString(),
                                         kind = PageItemKind.IMAGE,
-                                        x = attrFloat(child, "x"),
-                                        y = attrFloat(child, "y"),
+                                        x = attrFloat(child, "x") + elemTx,
+                                        y = attrFloat(child, "y") + elemTy,
                                         width = attrFloat(child, "width").takeIf { it > 0f } ?: 320f,
                                         height = attrFloat(child, "height").takeIf { it > 0f } ?: 240f,
                                         assetPath = path,
@@ -210,10 +255,22 @@ object SvgImporter {
         return page to assets
     }
 
-    private fun parseRotateDeg(transform: String): Float {
-        if (transform.isBlank()) return 0f
-        val m = Regex("""rotate\(\s*([-+]?\d*\.?\d+)""").find(transform) ?: return 0f
-        return m.groupValues[1].toFloatOrNull() ?: 0f
+    private fun parseTranslate(transform: String): Pair<Float, Float> {
+        if (transform.isBlank()) return 0f to 0f
+        val m = Regex("""translate\(\s*([-+]?\d*\.?\d+)(?:[\s,]+([-+]?\d*\.?\d+))?""").find(transform) ?: return 0f to 0f
+        val tx = m.groupValues[1].toFloatOrNull() ?: 0f
+        val ty = m.groupValues.getOrNull(2)?.toFloatOrNull() ?: 0f
+        return tx to ty
+    }
+
+    private fun parseRotate(transform: String): Triple<Float, Float?, Float?> {
+        if (transform.isBlank()) return Triple(0f, null, null)
+        val m = Regex("""rotate\(\s*([-+]?\d*\.?\d+)(?:[\s,]+([-+]?\d*\.?\d+)[\s,]+([-+]?\d*\.?\d+))?""").find(transform)
+            ?: return Triple(0f, null, null)
+        val deg = m.groupValues[1].toFloatOrNull() ?: 0f
+        val cx = m.groupValues.getOrNull(2)?.toFloatOrNull()
+        val cy = m.groupValues.getOrNull(3)?.toFloatOrNull()
+        return Triple(deg, cx, cy)
     }
 
     private fun collectMaskCutouts(maskEl: Element, out: MutableList<Stroke>) {
@@ -297,10 +354,10 @@ object SvgImporter {
         return w.coerceAtLeast(100f) to h.coerceAtLeast(100f)
     }
 
-    /** Full SVG path data parser supporting M/L/H/V/Q/T/C/S/Z (absolute & relative). */
+    /** Full SVG path data parser supporting M/L/H/V/Q/T/C/S/A/Z (absolute & relative). */
     fun parsePathData(d: String): List<List<Point>> {
         if (d.isBlank()) return emptyList()
-        val tokens = Regex("[MmLlHhVvQqTtCcSsZz]|[-+]?(?:\\d*\\.\\d+|\\d+)(?:[eE][-+]?\\d+)?")
+        val tokens = Regex("[MmLlHhVvQqTtCcSsAaZz]|[-+]?(?:\\d*\\.\\d+|\\d+)(?:[eE][-+]?\\d+)?")
             .findAll(d).map { it.value }.toList()
         val result = mutableListOf<List<Point>>()
         var cur = mutableListOf<Point>()
@@ -311,16 +368,22 @@ object SvgImporter {
         var idx = 0
 
         fun nextF(): Float? = tokens.getOrNull(idx)?.toFloatOrNull()?.also { idx++ }
-        fun isNum(): Boolean = tokens.getOrNull(idx)?.toFloatOrNull() != null
 
         while (idx < tokens.size) {
+            val startIdx = idx
             val tok = tokens[idx]
-            val cmd = if (tok.length == 1 && tok[0].isLetter()) {
+            val isExplicitCmd = tok.length == 1 && tok[0].isLetter()
+            val cmd = if (isExplicitCmd) {
                 idx++; tok[0]
             } else {
                 when (lastCmd) {
                     'M' -> 'L'
                     'm' -> 'l'
+                    'Z', 'z', ' ' -> {
+                        // Unexpected leading/post-Z numeric token: skip safely to prevent infinite loop
+                        idx++
+                        continue
+                    }
                     else -> lastCmd
                 }
             }
@@ -392,15 +455,91 @@ object SvgImporter {
                     lastCtrlX = ax2; lastCtrlY = ay2
                     cx = ax; cy = ay
                 }
+                'A', 'a' -> {
+                    val rx = nextF() ?: break; val ry = nextF() ?: break
+                    val xAxisRot = nextF() ?: break
+                    val largeArc = (nextF() ?: break) != 0f
+                    val sweep = (nextF() ?: break) != 0f
+                    val x = nextF() ?: break; val y = nextF() ?: break
+                    val ax = if (cmd == 'a') cx + x else x
+                    val ay = if (cmd == 'a') cy + y else y
+                    sampleArc(cx, cy, rx, ry, xAxisRot, largeArc, sweep, ax, ay, cur)
+                    cx = ax; cy = ay
+                }
                 'Z', 'z' -> {
                     if (cur.isNotEmpty()) { cur.add(Point(sx, sy)); cx = sx; cy = sy }
                 }
-                else -> if (!isNum()) idx++
+                else -> if (idx == startIdx) idx++
             }
+            if (idx == startIdx) idx++
             lastCmd = cmd
         }
         if (cur.isNotEmpty()) result.add(cur)
         return result
+    }
+
+    /** Standard SVG F.6.5 endpoint-to-center elliptical arc parameterization. */
+    private fun sampleArc(
+        x1: Float, y1: Float,
+        rawRx: Float, rawRy: Float,
+        phiDeg: Float,
+        largeArc: Boolean, sweep: Boolean,
+        x2: Float, y2: Float,
+        out: MutableList<Point>
+    ) {
+        var rx = abs(rawRx).toDouble()
+        var ry = abs(rawRy).toDouble()
+        if (rx < 1e-4 || ry < 1e-4 || (abs(x1 - x2) < 1e-4f && abs(y1 - y2) < 1e-4f)) {
+            out.add(Point(x2, y2))
+            return
+        }
+        val phi = Math.toRadians(phiDeg.toDouble())
+        val cosP = cos(phi); val sinP = sin(phi)
+        val dx2 = (x1 - x2) * 0.5
+        val dy2 = (y1 - y2) * 0.5
+        val x1p = cosP * dx2 + sinP * dy2
+        val y1p = -sinP * dx2 + cosP * dy2
+
+        val lambda = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry)
+        if (lambda > 1.0) {
+            val scale = sqrt(lambda)
+            rx *= scale
+            ry *= scale
+        }
+
+        val rxSq = rx * rx; val rySq = ry * ry
+        val x1pSq = x1p * x1p; val y1pSq = y1p * y1p
+        val num = (rxSq * rySq - rxSq * y1pSq - rySq * x1pSq).coerceAtLeast(0.0)
+        val den = (rxSq * y1pSq + rySq * x1pSq).coerceAtLeast(1e-12)
+        val coef = (if (largeArc == sweep) -1.0 else 1.0) * sqrt(num / den)
+        val cxp = coef * (rx * y1p / ry)
+        val cyp = coef * (-ry * x1p / rx)
+
+        val cx = cosP * cxp - sinP * cyp + (x1 + x2) * 0.5
+        val cy = sinP * cxp + cosP * cyp + (y1 + y2) * 0.5
+
+        fun vecAngle(ux: Double, uy: Double, vx: Double, vy: Double): Double {
+            val dot = ux * vx + uy * vy
+            val len = (sqrt(ux * ux + uy * uy) * sqrt(vx * vx + vy * vy)).coerceAtLeast(1e-12)
+            val ang = acos((dot / len).coerceIn(-1.0, 1.0))
+            return if (ux * vy - uy * vx < 0.0) -ang else ang
+        }
+
+        val ux = (x1p - cxp) / rx; val uy = (y1p - cyp) / ry
+        val vx = (-x1p - cxp) / rx; val vy = (-y1p - cyp) / ry
+        val theta1 = vecAngle(1.0, 0.0, ux, uy)
+        var dTheta = vecAngle(ux, uy, vx, vy)
+        if (!sweep && dTheta > 0.0) dTheta -= 2.0 * PI
+        else if (sweep && dTheta < 0.0) dTheta += 2.0 * PI
+
+        val steps = ceil(abs(dTheta) / (PI / 18.0)).toInt().coerceIn(4, 72)
+        for (i in 1..steps) {
+            val t = theta1 + dTheta * (i.toDouble() / steps)
+            val ct = cos(t); val st = sin(t)
+            val px = cx + cosP * (rx * ct) - sinP * (ry * st)
+            val py = cy + sinP * (rx * ct) + cosP * (ry * st)
+            out.add(Point(px.toFloat(), py.toFloat()))
+        }
     }
 
     private fun sampleQuad(x0: Float, y0: Float, x1: Float, y1: Float, x2: Float, y2: Float, out: MutableList<Point>) {
@@ -472,7 +611,9 @@ object SvgImporter {
                     val b = hex[2].toString().repeat(2)
                     runCatching { ColorHex.parse("#FF$r$g$b") }.getOrNull()
                 }
-                6, 8 -> runCatching { ColorHex.parse("#$hex") }.getOrNull()
+                6 -> runCatching { ColorHex.parse("#$hex") }.getOrNull()
+                // CSS 8-digit hex is #RRGGBBAA -> convert to Android/ColorHex #AARRGGBB
+                8 -> runCatching { ColorHex.parse("#${hex.substring(6, 8)}${hex.substring(0, 6)}") }.getOrNull()
                 else -> null
             }
         }

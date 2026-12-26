@@ -10,6 +10,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.graphics.RenderNode
@@ -118,9 +119,36 @@ object PageRenderer {
     private val textLayoutCache = object : LruCache<TextLayoutKey, StaticLayout>(128) {}
     private val dashEffectCache = object : LruCache<Long, DashPathEffect>(64) {}
     private val tapeDashEffect = DashPathEffect(floatArrayOf(10f, 7f), 0f)
-    private val fountainScratchPath = Path()
-    private val bgRectTmp = RectF()
-    private var patternPtsBuf = FloatArray(4096)
+
+    private class RenderScratch {
+        val fountainScratchPath = Path()
+        val bgRectTmp = RectF()
+        var patternPtsBuf = FloatArray(4096)
+        val layerBlendPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val maskCutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            color = Color.BLACK
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
+        }
+        var lastLatexColor: Int = 0
+        var lastLatexFilter: PorterDuffColorFilter? = null
+
+        fun latexColorFilter(color: Int): PorterDuffColorFilter {
+            val cached = lastLatexFilter
+            if (cached != null && lastLatexColor == color) return cached
+            val f = PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN)
+            lastLatexColor = color
+            lastLatexFilter = f
+            return f
+        }
+    }
+
+    private val threadScratch = object : ThreadLocal<RenderScratch>() {
+        override fun initialValue(): RenderScratch = RenderScratch()
+    }
+    private fun scratch(): RenderScratch = threadScratch.get()!!
 
     private data class PageNodeKey(
         val pageIdentity: Int,
@@ -135,18 +163,9 @@ object PageRenderer {
     )
     private val pageRenderNodeCache = object : LruCache<PageNodeKey, PageNodeEntry>(16) {}
 
-    private val tapeShaderMatrix = Matrix()
     private val multiplyXfermode = PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)
     private val screenXfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
     private val dstOutXfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
-    private val layerBlendPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val maskCutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-        color = Color.BLACK
-        xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
-    }
     private val stampPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
     fun drawPage(
@@ -178,8 +197,9 @@ object PageRenderer {
             canvas.drawRect(0f, 0f, page.width, page.height, patternPaint)
 
             if (bgBitmap != null && !bgBitmap.isRecycled) {
-                bgRectTmp.set(0f, 0f, page.width, page.height)
-                canvas.drawBitmap(bgBitmap, null, bgRectTmp, bitmapPaint)
+                val bgRect = scratch().bgRectTmp
+                bgRect.set(0f, 0f, page.width, page.height)
+                canvas.drawBitmap(bgBitmap, null, bgRect, bitmapPaint)
             }
             if (pdfDetailTile != null && !pdfDetailTile.bitmap.isRecycled) {
                 canvas.drawBitmap(pdfDetailTile.bitmap, null, pdfDetailTile.pageRect, bitmapPaint)
@@ -560,7 +580,7 @@ object PageRenderer {
                 drawStroke(canvas, s, strokePaint, smartDarkInversion, allTapeRevealed, highlighterBlendMode)
             } else {
                 val savePaint = if (s.tool == Tool.HIGHLIGHTER && highlighterBlendMode != HighlighterBlendMode.NORMAL) {
-                    layerBlendPaint.apply {
+                    scratch().layerBlendPaint.apply {
                         xfermode = if (highlighterBlendMode == HighlighterBlendMode.MULTIPLY) multiplyXfermode else screenXfermode
                     }
                 } else null
@@ -584,23 +604,25 @@ object PageRenderer {
 
     private fun drawEraserMaskCutout(canvas: Canvas, mask: EraserMask, cacheable: Boolean = true) {
         if (mask.points.isEmpty()) return
-        maskCutPaint.strokeWidth = mask.width.coerceAtLeast(4f)
-        maskCutPaint.xfermode = dstOutXfermode
+        val mcp = scratch().maskCutPaint
+        mcp.strokeWidth = mask.width.coerceAtLeast(4f)
+        mcp.xfermode = dstOutXfermode
         if (mask.points.size == 1) {
-            canvas.drawPoint(mask.points[0].x, mask.points[0].y, maskCutPaint)
+            canvas.drawPoint(mask.points[0].x, mask.points[0].y, mcp)
         } else {
-            canvas.drawPath(buildSmoothPath(mask.points, cacheable = cacheable), maskCutPaint)
+            canvas.drawPath(buildSmoothPath(mask.points, cacheable = cacheable), mcp)
         }
     }
 
     private fun drawEraserMaskCutoutPrebuilt(canvas: Canvas, mask: EraserMask, prebuiltPath: Path?) {
         if (mask.points.isEmpty()) return
-        maskCutPaint.strokeWidth = mask.width.coerceAtLeast(4f)
-        maskCutPaint.xfermode = dstOutXfermode
+        val mcp = scratch().maskCutPaint
+        mcp.strokeWidth = mask.width.coerceAtLeast(4f)
+        mcp.xfermode = dstOutXfermode
         if (mask.points.size == 1 || prebuiltPath == null) {
-            canvas.drawPoint(mask.points[0].x, mask.points[0].y, maskCutPaint)
+            canvas.drawPoint(mask.points[0].x, mask.points[0].y, mcp)
         } else {
-            canvas.drawPath(prebuiltPath, maskCutPaint)
+            canvas.drawPath(prebuiltPath, mcp)
         }
     }
 
@@ -695,8 +717,9 @@ object PageRenderer {
                 val rows = if (startY <= bottom) ((bottom - startY) / effectiveStep).toInt() + 1 else 0
                 val needed = cols * rows * 2
                 if (needed > 0) {
-                    if (patternPtsBuf.size < needed) patternPtsBuf = FloatArray(needed.coerceAtLeast(patternPtsBuf.size * 2))
-                    val buf = patternPtsBuf
+                    val sc = scratch()
+                    if (sc.patternPtsBuf.size < needed) sc.patternPtsBuf = FloatArray(needed.coerceAtLeast(sc.patternPtsBuf.size * 2))
+                    val buf = sc.patternPtsBuf
                     var idx = 0
                     var y = startY
                     while (y <= bottom && idx + 1 < buf.size) {
@@ -739,18 +762,19 @@ object PageRenderer {
                 paint.style = Paint.Style.STROKE
                 val lineGap = (effectiveStep * 0.38f).coerceAtLeast(8f)
                 val staffGap = lineGap * 8.5f
+                val sc = scratch()
                 var idx = 0
                 var y = top + staffGap * 0.55f
                 while (y + lineGap * 4 <= bottom - 20f) {
-                    if (patternPtsBuf.size < idx + 20) patternPtsBuf = patternPtsBuf.copyOf(patternPtsBuf.size * 2)
+                    if (sc.patternPtsBuf.size < idx + 20) sc.patternPtsBuf = sc.patternPtsBuf.copyOf(sc.patternPtsBuf.size * 2)
                     for (s in 0 until 5) {
                         val ly = y + s * lineGap
-                        patternPtsBuf[idx++] = left + 32f; patternPtsBuf[idx++] = ly
-                        patternPtsBuf[idx++] = right - 32f; patternPtsBuf[idx++] = ly
+                        sc.patternPtsBuf[idx++] = left + 32f; sc.patternPtsBuf[idx++] = ly
+                        sc.patternPtsBuf[idx++] = right - 32f; sc.patternPtsBuf[idx++] = ly
                     }
                     y += staffGap
                 }
-                if (idx > 0) canvas.drawLines(patternPtsBuf, 0, idx, paint)
+                if (idx > 0) canvas.drawLines(sc.patternPtsBuf, 0, idx, paint)
             }
             PageTemplate.WEEKLY -> {
                 paint.style = Paint.Style.STROKE
@@ -773,8 +797,9 @@ object PageRenderer {
         val hCount = if (startY <= bottom) ((bottom - startY) / step).toInt() + 1 else 0
         val needed = (vCount + hCount) * 4
         if (needed <= 0) return
-        if (patternPtsBuf.size < needed) patternPtsBuf = FloatArray(needed.coerceAtLeast(patternPtsBuf.size * 2))
-        val buf = patternPtsBuf
+        val sc = scratch()
+        if (sc.patternPtsBuf.size < needed) sc.patternPtsBuf = FloatArray(needed.coerceAtLeast(sc.patternPtsBuf.size * 2))
+        val buf = sc.patternPtsBuf
         var idx = 0
         var x = startX
         while (x <= right && idx + 3 < buf.size) {
@@ -796,8 +821,9 @@ object PageRenderer {
         val hCount = if (startY <= bottom) ((bottom - startY) / step).toInt() + 1 else 0
         val needed = hCount * 4
         if (needed <= 0) return
-        if (patternPtsBuf.size < needed) patternPtsBuf = FloatArray(needed.coerceAtLeast(patternPtsBuf.size * 2))
-        val buf = patternPtsBuf
+        val sc = scratch()
+        if (sc.patternPtsBuf.size < needed) sc.patternPtsBuf = FloatArray(needed.coerceAtLeast(sc.patternPtsBuf.size * 2))
+        val buf = sc.patternPtsBuf
         var idx = 0
         var y = startY
         while (y <= bottom && idx + 3 < buf.size) {
@@ -940,19 +966,19 @@ object PageRenderer {
             }
             PageItemKind.LATEX -> {
                 val bmp = obj.assetPath?.let(assetLookup)
+                val drawColor = if (smartDarkInversion) SmartDarkColors.invertInk(obj.color) else obj.color
                 if (bmp != null && !bmp.isRecycled) {
-                    if (smartDarkInversion) {
-                        val inv = SmartDarkColors.invertInk(obj.color)
+                    val preserveMultiColor = !smartDarkInversion && obj.text.contains("\\color")
+                    if (preserveMultiColor) {
+                        canvas.drawBitmap(bmp, null, rect, bitmapPaint)
+                    } else {
                         val prevFilter = bitmapPaint.colorFilter
-                        bitmapPaint.colorFilter = android.graphics.PorterDuffColorFilter(inv, PorterDuff.Mode.SRC_IN)
+                        bitmapPaint.colorFilter = scratch().latexColorFilter(drawColor)
                         canvas.drawBitmap(bmp, null, rect, bitmapPaint)
                         bitmapPaint.colorFilter = prevFilter
-                    } else {
-                        canvas.drawBitmap(bmp, null, rect, bitmapPaint)
                     }
                 } else if (obj.text.isNotBlank()) {
-                    val c = if (smartDarkInversion) SmartDarkColors.invertInk(obj.color) else obj.color
-                    val layout = getOrBuildTextLayout(obj.text, c, obj.fontSize.coerceIn(16f, 34f), false, false, false, false, ew.toInt().coerceAtLeast(40))
+                    val layout = getOrBuildTextLayout(obj.text, drawColor, obj.fontSize.coerceIn(16f, 34f), false, false, false, false, ew.toInt().coerceAtLeast(40))
                     canvas.save()
                     canvas.translate(rect.left, rect.top)
                     layout.draw(canvas)
@@ -1304,10 +1330,10 @@ object PageRenderer {
         }
 
         // Fountain pen: pressure-sensitive smooth segments batched into quantized width runs
-        // using reusable scratch Path (zero Path allocations per stroke!).
+        // using per-thread reusable scratch Path (zero Path allocations & thread-safe!).
         var prevMidX = points[0].x
         var prevMidY = points[0].y
-        val batch = fountainScratchPath
+        val batch = scratch().fountainScratchPath
         batch.rewind()
         var currentBucket = -1
         var currentWidth = width
@@ -1779,13 +1805,9 @@ object PageRenderer {
                 paint.color = Color.argb(38, 0, 0, 0)
                 canvas.drawRoundRect(RectF(0.2f, 1.4f, w + 1.1f, h + 2.8f), cornerR + 0.4f, cornerR + 0.4f, paint)
 
-                // Crisp 4x-supersampled upright tiled pattern
+                // Crisp 4x-supersampled upright tiled pattern (0.25f scale baked once in getTapeShader)
                 paint.color = Color.rgb(Color.red(color), Color.green(color), Color.blue(color))
-                val shader = getTapeShader(color, tapePattern)
-                tapeShaderMatrix.reset()
-                tapeShaderMatrix.setScale(0.25f, 0.25f)
-                shader.setLocalMatrix(tapeShaderMatrix)
-                paint.shader = shader
+                paint.shader = getTapeShader(color, tapePattern)
                 canvas.drawRoundRect(localRect, cornerR, cornerR, paint)
             }
             canvas.restore()
@@ -1841,14 +1863,9 @@ object PageRenderer {
         }
         canvas.restore()
 
-        // Crisp 4x-supersampled page-aligned pattern (never rotates with stroke direction!)
-        val shader = getTapeShader(color, tapePattern)
-        tapeShaderMatrix.reset()
-        tapeShaderMatrix.setScale(0.25f, 0.25f)
-        shader.setLocalMatrix(tapeShaderMatrix)
-
+        // Crisp 4x-supersampled page-aligned pattern (0.25f scale baked once in getTapeShader!)
         paint.color = Color.rgb(Color.red(color), Color.green(color), Color.blue(color))
-        paint.shader = shader
+        paint.shader = getTapeShader(color, tapePattern)
         paint.strokeWidth = tapeW
         if (points.size == 1) {
             paint.style = Paint.Style.FILL
@@ -2138,8 +2155,11 @@ object PageRenderer {
                 }
             }
         }
-        return BitmapShader(bmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).also {
-            tapeShaderCache.put(key, it)
+        return BitmapShader(bmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).also { shader ->
+            val m = Matrix()
+            m.setScale(0.25f, 0.25f)
+            shader.setLocalMatrix(m)
+            tapeShaderCache.put(key, shader)
         }
     }
 

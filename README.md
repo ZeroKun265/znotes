@@ -4,7 +4,7 @@ ZNotes is a free, open-source handwriting and PDF note-taking app for Android ta
 
 I started building it because I wanted an offline Android note app with tablet features (proper stylus/palm rejection, infinite whiteboards, good PDF annotation, study tape, split screen, etc.) without subscriptions, accounts, or locked-in proprietary file formats. It takes a lot of feature inspiration from FreeNotes while sticking to Material You and staying completely FOSS.
 
-> **Status:** Alpha / Release Candidate (`v0.3-rc8`). The app is usable day-to-day, things are still actively changing, and bug reports are welcome.
+> **Status:** `v0.3` release. The app is usable day-to-day, offline-first, and bug reports/feedback are welcome.
 
 ## What it does
 
@@ -17,10 +17,15 @@ I started building it because I wanted an offline Android note app with tablet f
   - Multiple presets per tool with custom icon colors, global shared color palettes, stroke stabilization, shape recognition (lines, arcs, circles, ellipses, polygons, stars), and a calibrated rotatable ruler.
   - Non-destructive precision eraser (works on ink, highlighters, study tape, and shapes) plus whole-stroke erasing and target filters.
   - Layers per page (show/hide, lock, merge, layer-scoped editing).
+- **Offline OCR & Math → LaTeX**
+  - Recognize handwritten notes or imported images into editable text using downloadable local ONNX models (PP-OCRv5 Mobile/Server Latin, Full Multilingual, English) with configurable fuzzy STEM cleanup and custom shorthand/abbreviation rules.
+  - Convert handwritten or image math formulas into crisp high-DPI **LaTeX (SVG)** objects via downloadable local ONNX models (Pix2Text MFR 1.5, UniMERNet Small INT8, TeXlet INT8) rendered 100% offline with bundled MathJax 3 — with live formula editing, customizable formula color & recoloring, and one-tap copy for raw LaTeX or Obsidian `$$...$$`.
+  - Quick **More OCR** selector on Lasso & Image selections to test or run any installed model on the fly without changing your default.
 - **Text, Objects & Study Tools**
-  - Direct on-canvas rich text boxes (with an optional fit-to-page mode), collapsible sticky notes (which can also act as exact-position bookmarks), images, vector stickers, internal/external links, and a screen eyedropper color picker.
+  - Direct on-canvas rich text boxes (with an optional fit-to-page mode), collapsible sticky notes (which can also act as exact-position bookmarks), images, built-in vector stickers & custom imported SVG/image stickers, internal/external links, and a screen eyedropper color picker.
   - Floating, draggable **Audio Recorder/Player** with waveform display and optional stroke-to-audio time sync.
   - Floating, draggable **Study Timer** with customizable Pomodoro, countdown timer presets, and a stopwatch with laps.
+  - Floating, movable & resizable **Study Browser / Video Panel** with favorites and WebEx playback speed controls.
 - **Multitasking & Navigation**
   - Top tab bar with drag-to-reorder and collapsible color-coded tab groups.
   - Built-in split screen (horizontal or vertical, resizable, flippable), including live-synced "reading in duplicate" when viewing two parts of the same note at once.
@@ -45,7 +50,7 @@ Grab the latest APK from the [GitHub Releases](https://github.com/ZeroKun265/zno
 
 ## Building from source
 
-ZNotes has very few dependencies (Kotlin, `kotlinx-serialization-json`, and Android Material Components — no Jetpack Compose and no third-party native SDKs).
+ZNotes keeps its dependency footprint lean and 100% FOSS: Kotlin, `kotlinx-serialization-json`, Android Material Components, Microsoft ONNX Runtime (`onnxruntime-android`) for on-device offline OCR, and bundled MathJax 3 (`tex-svg.js`, Apache-2.0) for offline LaTeX rendering — with zero Jetpack Compose and zero telemetry/cloud SDKs.
 
 Requirements:
 - JDK 17 or 21

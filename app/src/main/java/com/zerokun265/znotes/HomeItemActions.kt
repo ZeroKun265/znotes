@@ -283,7 +283,7 @@ object HomeItemActions {
         onProgressDialog: (AlertDialog?) -> Unit,
         onImported: (Note) -> Unit
     ) {
-        val progress = ui.showProgressDialog(activity.getString(R.string.importing_type, type.name.lowercase()))
+        val progress = ui.showProgressDialog(activity.getString(R.string.importing_type, LocalizedLabels.importType(activity, type)))
         onProgressDialog(progress)
         Thread {
             val result = runCatching { DocumentImporter.importUri(activity, uri, type) }

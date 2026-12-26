@@ -478,7 +478,8 @@ object SvgExporter {
                 val svg = obj.svgMarkup?.trim()
                 if (!svg.isNullOrEmpty() && svg.contains("<svg", ignoreCase = true)) {
                     val vbMatch = Regex("""viewBox\s*=\s*"([^"]+)"""").find(svg)
-                    val innerStart = svg.indexOf('>')
+                    val svgTagStart = svg.indexOf("<svg", ignoreCase = true)
+                    val innerStart = if (svgTagStart >= 0) svg.indexOf('>', svgTagStart) else -1
                     val innerEnd = svg.lastIndexOf("</svg>", ignoreCase = true)
                     if (innerStart in 0 until innerEnd) {
                         val inner = svg.substring(innerStart + 1, innerEnd)
@@ -753,7 +754,31 @@ object SvgExporter {
             }
             return
         }
+        if (stroke.style == StrokeStyle.DOUBLE && !isTape && stroke.points.size >= 2) {
+            val offset = stroke.width * 0.55f
+            val leftPts = offsetPolyline(stroke.points, offset)
+            val rightPts = offsetPolyline(stroke.points, -offset)
+            val subW = fmt((stroke.width * 0.45f).coerceAtLeast(1.2f))
+            sb.append("""    <path d="${buildSmoothPathData(leftPts)}" fill="none" stroke="$strokeAttr" stroke-width="$subW" stroke-opacity="${fmt(opacity)}" stroke-linecap="$cap" stroke-linejoin="round"$blendStyle$maskAttr/>""").append('\n')
+            sb.append("""    <path d="${buildSmoothPathData(rightPts)}" fill="none" stroke="$strokeAttr" stroke-width="$subW" stroke-opacity="${fmt(opacity)}" stroke-linecap="$cap" stroke-linejoin="round"$blendStyle$maskAttr/>""").append('\n')
+            return
+        }
         sb.append("""    <path d="$d" fill="none" stroke="$strokeAttr" stroke-width="${fmt(stroke.width)}" stroke-opacity="${fmt(opacity)}" stroke-linecap="$cap" stroke-linejoin="round"$dash$blendStyle$maskAttr/>""").append('\n')
+    }
+
+    private fun offsetPolyline(points: List<Point>, offset: Float): List<Point> {
+        val out = ArrayList<Point>(points.size)
+        for (i in points.indices) {
+            val prev = points[(i - 1).coerceAtLeast(0)]
+            val next = points[(i + 1).coerceAtMost(points.lastIndex)]
+            val dx = next.x - prev.x
+            val dy = next.y - prev.y
+            val len = hypot(dx, dy).coerceAtLeast(1e-3f)
+            val nx = -dy / len
+            val ny = dx / len
+            out.add(Point(points[i].x + nx * offset, points[i].y + ny * offset, points[i].pressure))
+        }
+        return out
     }
 
     private fun buildSmoothPathData(points: List<Point>): String {

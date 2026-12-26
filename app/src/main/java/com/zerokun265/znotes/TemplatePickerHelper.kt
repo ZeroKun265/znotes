@@ -121,22 +121,13 @@ class TemplatePickerHelper(
             view.addView(buildCoverRow())
         }
 
-        view.addView(label("Template"))
+        view.addView(label(context.getString(R.string.template_section_label)))
         val chips = ChipGroup(context).apply {
             isSingleSelection = true
             isSelectionRequired = true
             chipSpacingHorizontal = UiUtils.dp(context, 6)
         }
-        val tplMap = listOf(
-            PageTemplate.PLAIN to "Plain",
-            PageTemplate.DOTS to "Dots",
-            PageTemplate.GRID to "Grid",
-            PageTemplate.RULE to "Rule",
-            PageTemplate.CORNELL_RULE to "Cornell Rule",
-            PageTemplate.CORNELL_GRID to "Cornell Grid",
-            PageTemplate.STAFF to "Staff",
-            PageTemplate.WEEKLY to "Weekly"
-        )
+        val tplMap = PageTemplate.entries.map { it to LocalizedLabels.template(context, it) }
         tplMap.forEach { (tpl, title) ->
             chips.addView(Chip(context).apply {
                 id = View.generateViewId()
@@ -157,26 +148,26 @@ class TemplatePickerHelper(
                 topMargin = UiUtils.dp(context, 8)
             }
         }
-        spacingHeader.addView(label("Pattern spacing").apply { layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) })
+        spacingHeader.addView(label(context.getString(R.string.pattern_spacing_label)).apply { layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) })
         spacingHeader.addView(spacingValueLabel)
         view.addView(spacingHeader)
         spacingSlider.addOnChangeListener { _, value, _ -> spec = spec.copy(spacing = value); refreshState() }
         view.addView(spacingSlider)
 
-        view.addView(label("Pattern color"))
+        view.addView(label(context.getString(R.string.pattern_color_label)))
         view.addView(buildSwatchRow(UiUtils.PATTERN_COLORS, patternSwatchViews, { color ->
             spec = spec.copy(patternColor = color); refreshState()
         }) {
             if (spec.template != PageTemplate.PLAIN) {
-                ColorPickerDialog.showWithPalettes(context, "Pattern color", spec.patternColor) { spec = spec.copy(patternColor = it); refreshState() }
+                ColorPickerDialog.showWithPalettes(context, context.getString(R.string.pattern_color_label), spec.patternColor) { spec = spec.copy(patternColor = it); refreshState() }
             }
         })
 
-        view.addView(label("Paper color").apply { setPadding(0, UiUtils.dp(context, 6), 0, 0) })
+        view.addView(label(context.getString(R.string.paper_color_label)).apply { setPadding(0, UiUtils.dp(context, 6), 0, 0) })
         view.addView(buildSwatchRow(UiUtils.PAPER_COLORS, paperSwatchViews, { color ->
             spec = spec.copy(paperColor = color); refreshState()
         }) {
-            ColorPickerDialog.showWithPalettes(context, "Paper color", spec.paperColor) { spec = spec.copy(paperColor = it); refreshState() }
+            ColorPickerDialog.showWithPalettes(context, context.getString(R.string.paper_color_label), spec.paperColor) { spec = spec.copy(paperColor = it); refreshState() }
         })
 
         refreshState()
@@ -214,7 +205,7 @@ class TemplatePickerHelper(
         }
         CoverStyle.entries.forEach { cs ->
             val v = TextView(context).apply {
-                text = if (cs == CoverStyle.NONE) "None" else ""
+                text = if (cs == CoverStyle.NONE) context.getString(R.string.none_label) else ""
                 textSize = 10f
                 gravity = Gravity.CENTER
                 setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurfaceVariant, Color.GRAY))
@@ -270,12 +261,12 @@ class TemplatePickerHelper(
             width = UiUtils.dp(context, if (isLand) 132 else 92)
             height = UiUtils.dp(context, if (isLand) 92 else 128)
         }
-        sizeBtn.text = "Size: ${spec.pageSize.label}"
-        orientBtn.text = if (isLand) "Horizontal" else "Vertical"
+        sizeBtn.text = context.getString(R.string.size_labeled, spec.pageSize.label)
+        orientBtn.text = context.getString(if (isLand) R.string.orientation_horizontal else R.string.orientation_vertical)
 
         val hasPattern = spec.template != PageTemplate.PLAIN
         spacingSlider.isEnabled = hasPattern
-        spacingValueLabel.text = if (hasPattern) "${spec.spacing.toInt()} pt" else "Off"
+        spacingValueLabel.text = if (hasPattern) "${spec.spacing.toInt()} pt" else context.getString(R.string.off_label)
 
         val ring = UiUtils.colorPrimary(context)
         patternSwatchViews.forEach { (c, v) ->
@@ -286,7 +277,7 @@ class TemplatePickerHelper(
         paperSwatchViews.forEach { (c, v) -> styleSwatch(v, c, c == spec.paperColor, ring) }
 
         if (showSizeAndCover) {
-            coverLabel.text = "Cover: ${cover.label}"
+            coverLabel.text = context.getString(R.string.cover_labeled, LocalizedLabels.coverStyle(context, cover))
             val cColor = runCatching { ColorHex.parse(cover.colorHex) }.getOrDefault(Color.TRANSPARENT)
             val aColor = runCatching { ColorHex.parse(cover.accentHex) }.getOrDefault(Color.GRAY)
             coverPreview.visibility = if (cover == CoverStyle.NONE) View.GONE else View.VISIBLE

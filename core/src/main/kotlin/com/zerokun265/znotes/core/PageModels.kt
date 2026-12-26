@@ -159,7 +159,10 @@ data class Page(
             o.copy(
                 x = ncx - o.width * 0.5f,
                 y = ncy - o.height * 0.5f,
-                rotation = (o.rotation + 90f) % 360f
+                rotation = (o.rotation + 90f) % 360f,
+                masks = o.masks.map { m ->
+                    m.copy(points = m.points.map { p -> Point(height - p.y, p.x, p.pressure) })
+                }
             )
         }
         return copy(width = height, height = width, strokes = rotStrokes, objects = rotObjects)

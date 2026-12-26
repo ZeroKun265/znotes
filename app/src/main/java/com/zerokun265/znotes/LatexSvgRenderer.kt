@@ -9,8 +9,10 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import kotlin.math.ceil
 
@@ -37,8 +39,11 @@ object LatexSvgRenderer {
     private var ready = false
     private val queue = ArrayDeque<RenderJob>()
     private var activeJob: RenderJob? = null
+    private var activeTimeoutRunnable: Runnable? = null
+    private var jobCounter = 0L
 
     private data class RenderJob(
+        val id: Long,
         val context: Context,
         val latex: String,
         val colorInt: Int,
@@ -57,9 +62,29 @@ object LatexSvgRenderer {
             return
         }
         mainHandler.post {
-            queue.addLast(RenderJob(context.applicationContext, clean, colorInt, onResult))
+            queue.addLast(RenderJob(++jobCounter, context.applicationContext, clean, colorInt, onResult))
             ensureWebView(context.applicationContext)
             pumpNext()
+        }
+    }
+
+    private fun resetWebViewAndFailActive(appCtx: Context?) {
+        activeTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        activeTimeoutRunnable = null
+        val failed = activeJob
+        activeJob = null
+        ready = false
+        val old = sharedWebView
+        sharedWebView = null
+        if (old != null) {
+            runCatching {
+                old.stopLoading()
+                old.destroy()
+            }
+        }
+        failed?.onResult(null)
+        if (queue.isNotEmpty() && appCtx != null) {
+            ensureWebView(appCtx)
         }
     }
 
@@ -95,6 +120,8 @@ object LatexSvgRenderer {
             @JavascriptInterface
             fun onRenderError(err: String) {
                 mainHandler.post {
+                    activeTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+                    activeTimeoutRunnable = null
                     val finished = activeJob
                     activeJob = null
                     finished?.onResult(null)
@@ -103,7 +130,14 @@ object LatexSvgRenderer {
             }
         }, "ZNotesMathBridge")
 
-        wv.webViewClient = object : WebViewClient() {}
+        wv.webViewClient = object : WebViewClient() {
+            override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                mainHandler.post {
+                    resetWebViewAndFailActive(appCtx)
+                }
+                return true
+            }
+        }
         val html = """
             <!DOCTYPE html>
             <html>
@@ -186,9 +220,21 @@ object LatexSvgRenderer {
         val wv = sharedWebView ?: return
         activeJob = next
 
+        val timeout = Runnable {
+            if (activeJob?.id == next.id) {
+                activeTimeoutRunnable = null
+                activeJob = null
+                next.onResult(null)
+                pumpNext()
+            }
+        }
+        activeTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        activeTimeoutRunnable = timeout
+        mainHandler.postDelayed(timeout, 6500L)
+
         val hexColor = String.format("#%06X", next.colorInt and 0xFFFFFF)
-        val escaped = escapeJsString(next.latex)
-        wv.evaluateJavascript("renderFormula('$escaped', '$hexColor');", null)
+        val jsLiteral = JSONObject.quote(next.latex)
+        wv.evaluateJavascript("renderFormula($jsLiteral, '$hexColor');", null)
     }
 
     private fun captureRenderedSvg(wv: WebView, svg: String, cssW: Float, cssH: Float, dpr: Float) {
@@ -208,6 +254,9 @@ object LatexSvgRenderer {
         wv.layout(0, 0, pxW, pxH)
 
         mainHandler.postDelayed({
+            if (activeJob?.id != job.id) return@postDelayed
+            activeTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+            activeTimeoutRunnable = null
             try {
                 val rawBmp = Bitmap.createBitmap(pxW, pxH, Bitmap.Config.ARGB_8888)
                 val canvas = Canvas(rawBmp)

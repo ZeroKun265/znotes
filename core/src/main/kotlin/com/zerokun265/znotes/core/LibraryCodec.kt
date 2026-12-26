@@ -14,14 +14,15 @@ object LibraryCodec {
     @Serializable
     private class LibraryFile(
         val version: Int = 0,
-        val folders: List<Folder>,
-        val notes: List<Note>,
-        val tags: List<Tag>
+        val folders: List<Folder> = emptyList(),
+        val notes: List<Note> = emptyList(),
+        val tags: List<Tag> = emptyList()
     )
 
     private val json = Json {
         prettyPrint = true
         ignoreUnknownKeys = true
+        coerceInputValues = true
     }
 
     fun write(library: Library, out: java.io.OutputStream) {

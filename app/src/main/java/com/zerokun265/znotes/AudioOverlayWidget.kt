@@ -164,7 +164,7 @@ class AudioOverlayWidget(
         UiUtils.attachDragToMove(view, view)
 
         recBtn.apply {
-            text = "● Rec"
+            text = context.getString(R.string.audio_rec_btn)
             styleChip(this, Color.parseColor("#FFDC2626"), Color.WHITE)
             setOnClickListener { toggleRecording() }
         }
@@ -336,7 +336,7 @@ class AudioOverlayWidget(
             runCatching { r?.release() }
             runCatching { outFile.delete() }
             recorder = null
-            Toast.makeText(context, "Mic unavailable: ${it.message}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(R.string.audio_mic_unavailable, it.message ?: context.getString(R.string.error_generic)), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -360,7 +360,7 @@ class AudioOverlayWidget(
             val clipNum = getDoc().audioClips.size + 1
             val clip = AudioClip(
                 id = id,
-                title = "Recording $clipNum",
+                title = context.getString(R.string.audio_recording_default, clipNum),
                 assetPath = "assets/audio_$id.m4a",
                 durationMs = durMs,
                 created = recordStartWallMs,
@@ -382,7 +382,7 @@ class AudioOverlayWidget(
         val doc = getDoc()
         val clip = doc.audioClips.firstOrNull { it.id == selectedClipId } ?: doc.audioClips.lastOrNull()
         if (clip == null) {
-            Toast.makeText(context, "No recordings yet — tap Rec first", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(R.string.audio_no_recordings_hint), Toast.LENGTH_SHORT).show()
             return
         }
         selectedClipId = clip.id
@@ -412,7 +412,7 @@ class AudioOverlayWidget(
         stopPlayback()
         val bytes = doc.assets[clip.assetPath]
         if (bytes == null || bytes.isEmpty()) {
-            Toast.makeText(context, "Audio data missing for ${clip.title}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(R.string.audio_data_missing, clip.title), Toast.LENGTH_SHORT).show()
             return
         }
         runCatching {
@@ -429,7 +429,7 @@ class AudioOverlayWidget(
                     stopPlayback()
                 }
                 setOnErrorListener { _, what, extra ->
-                    Toast.makeText(context, "Audio playback error ($what/$extra)", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, context.getString(R.string.audio_playback_error, what, extra), Toast.LENGTH_SHORT).show()
                     stopPlayback()
                     true
                 }
@@ -445,7 +445,7 @@ class AudioOverlayWidget(
             handler.removeCallbacks(pollRunnable)
             handler.post(pollRunnable)
         }.onFailure {
-            Toast.makeText(context, "Cannot play audio: ${it.message}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(R.string.audio_cannot_play, it.message ?: context.getString(R.string.error_generic)), Toast.LENGTH_SHORT).show()
             stopPlayback()
         }
     }
@@ -480,7 +480,7 @@ class AudioOverlayWidget(
     private fun showClipMenu() {
         val clips = getDoc().audioClips
         if (clips.isEmpty()) {
-            Toast.makeText(context, "No recordings in this note yet", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(R.string.audio_none_in_note), Toast.LENGTH_SHORT).show()
             return
         }
         val popup = PopupMenu(context, clipPickerBtn)
@@ -490,7 +490,7 @@ class AudioOverlayWidget(
         }
         val sel = clips.firstOrNull { it.id == selectedClipId }
         if (sel != null) {
-            popup.menu.add(1, 9999, 9999, "Delete \"${sel.title}\"")
+            popup.menu.add(1, 9999, 9999, context.getString(R.string.audio_delete_clip, sel.title))
         }
         popup.setOnMenuItemClickListener { item ->
             if (item.itemId == 9999 && sel != null) {
@@ -516,7 +516,7 @@ class AudioOverlayWidget(
         val chipOffBg = UiUtils.themeColor(context, MaterialR.attr.colorSurfaceContainerHighest, Color.GRAY)
         val chipOffFg = UiUtils.themeColor(context, MaterialR.attr.colorOnSurfaceVariant, Color.LTGRAY)
 
-        recBtn.text = if (isRecording) "■ Stop" else "● Rec"
+        recBtn.text = context.getString(if (isRecording) R.string.audio_stop_btn else R.string.audio_rec_btn)
         (recBtn.background as? GradientDrawable)?.setColor(
             if (isRecording) Color.parseColor("#FFB91C1C") else Color.parseColor("#FFDC2626")
         )
@@ -526,9 +526,9 @@ class AudioOverlayWidget(
 
         val clips = getDoc().audioClips
         val sel = clips.firstOrNull { it.id == selectedClipId } ?: clips.lastOrNull()
-        clipPickerBtn.text = if (sel != null) "${sel.title} (${clips.size}) ▾" else "No clips ▾"
+        clipPickerBtn.text = if (sel != null) "${sel.title} (${clips.size}) ▾" else context.getString(R.string.audio_no_clips_picker)
 
-        tagToggleBtn.text = if (tagStrokesDuringRecord) "✎ Tag: ON" else "✎ Tag: OFF"
+        tagToggleBtn.text = context.getString(if (tagStrokesDuringRecord) R.string.audio_tag_on else R.string.audio_tag_off)
         tagToggleBtn.textSize = 10.5f
         tagToggleBtn.setPadding(UiUtils.dp(context, 7), UiUtils.dp(context, 3), UiUtils.dp(context, 7), UiUtils.dp(context, 3))
         tagToggleBtn.setTextColor(if (tagStrokesDuringRecord) Color.WHITE else chipOffFg)
@@ -538,7 +538,7 @@ class AudioOverlayWidget(
             setColor(if (tagStrokesDuringRecord) primary else chipOffBg)
         }
 
-        syncReplayBtn.text = if (replayStrokesDuringPlay) "▶ Sync: ON" else "▶ Sync: OFF"
+        syncReplayBtn.text = context.getString(if (replayStrokesDuringPlay) R.string.audio_sync_on else R.string.audio_sync_off)
         syncReplayBtn.textSize = 10.5f
         syncReplayBtn.setPadding(UiUtils.dp(context, 7), UiUtils.dp(context, 3), UiUtils.dp(context, 7), UiUtils.dp(context, 3))
         syncReplayBtn.setTextColor(if (replayStrokesDuringPlay) Color.WHITE else chipOffFg)

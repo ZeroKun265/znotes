@@ -129,7 +129,7 @@ object StickerPickerDialog {
             override fun onBindViewHolder(holder: BuiltInHolder, position: Int) {
                 val def = StickerRenderer.CATALOG[position]
                 holder.preview.def = def
-                holder.label.text = def.label
+                holder.label.text = LocalizedLabels.stickerLabel(holder.label.context, def.id, def.label)
                 holder.card.setOnClickListener {
                     dialog.dismiss()
                     onPickBuiltIn(def)

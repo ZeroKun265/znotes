@@ -186,9 +186,10 @@ Each page file describes dimensions, background/PDF link, layers, embedded objec
 - **`style`**: `solid`, `dashed`, `dotted`, `wavy`, `zigzag`, `double`
 - **`tapePattern`**: `solid`, `striped`, `dots`, `grid`, `checker`, `wavy`
 - **`eraserTarget`**: `all`, `highlighter`, `tape`, `shapes`
-- **`objects[].kind`**: `image`, `text`, `sticker`, `sticky_note`, `link`, `shape`
+- **`objects[].kind`**: `image`, `text`, `sticker`, `sticky_note`, `link`, `shape`, `latex`
 - **`objects[].shapeType`**: `rectangle`, `rounded_rect`, `circle`, `ellipse`, `triangle`, `diamond`, `pentagon`, `hexagon`, `star`, `arrow`
 - **`objects[].masks` *(added in v0.3-rc4, optional)***: Array of non-destructive `EraserMask` cutouts (`{ "width": Float, "points": [...] }`) in page coordinates applied to `shape` objects. Defaults to `[]` if absent.
+- **`objects[].svgMarkup` *(added in v0.3-rc7, optional)***: Standalone MathJax `<svg>...</svg>` vector markup for `latex` formula objects (raw LaTeX source is stored in `text`, crisp raster preview PNG in `assetPath`, ink color in `color`). Defaults to `null` if absent.
 
 ---
 

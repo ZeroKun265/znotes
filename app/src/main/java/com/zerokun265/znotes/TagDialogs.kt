@@ -85,7 +85,7 @@ object TagDialogs {
         rebuildList()
 
         val newTagBtn = MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
-            text = "+ New Tag"
+            text = context.getString(R.string.new_tag_btn)
             setOnClickListener {
                 showCreateTagDialog(context) { name, colorHex ->
                     val created = library.createTag(name, colorHex)
@@ -113,7 +113,7 @@ object TagDialogs {
             })
         }
 
-        val title = if (notes.size == 1) "Tags: ${notes.first().title}" else "Tags (${notes.size} notes)"
+        val title = if (notes.size == 1) context.getString(R.string.tags_single_title, notes.first().title) else context.getString(R.string.tags_multi_title, notes.size)
         MaterialAlertDialogBuilder(context)
             .setTitle(title)
             .setView(root)
@@ -171,7 +171,7 @@ object TagDialogs {
             }
             layoutParams = LinearLayout.LayoutParams(size, size)
             setOnClickListener {
-                ColorPickerDialog.show(context, "Tag color", ColorHex.parse(selectedColor)) { picked ->
+                ColorPickerDialog.show(context, context.getString(R.string.tag_color_title), ColorHex.parse(selectedColor)) { picked ->
                     selectedColor = ColorHex.format(picked)
                     refresh()
                 }
@@ -188,9 +188,9 @@ object TagDialogs {
         }
 
         MaterialAlertDialogBuilder(context)
-            .setTitle("New Tag")
+            .setTitle(context.getString(R.string.new_tag_title))
             .setView(body)
-            .setPositiveButton("Create") { _, _ ->
+            .setPositiveButton(context.getString(R.string.create)) { _, _ ->
                 val name = input.text.toString().trim()
                 if (name.isNotEmpty()) onCreate(name, selectedColor)
             }

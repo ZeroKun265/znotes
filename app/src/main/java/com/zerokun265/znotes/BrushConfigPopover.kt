@@ -79,7 +79,7 @@ object BrushConfigPopover {
             setPadding(0, 0, 0, UiUtils.dp(context, 8))
         }
         headerRow.addView(TextView(context).apply {
-            text = "${preset.slot.label} Settings"
+            text = context.getString(R.string.tool_settings_header, LocalizedLabels.toolSlot(context, preset.slot))
             textSize = 18f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -170,7 +170,7 @@ object BrushConfigPopover {
                 col.addView(sectionLabel(context, context.getString(R.string.brush_line_style)))
                 col.addView(chipChoiceRow(
                     context = context,
-                    items = StrokeStyle.entries.map { it to it.name.lowercase().replaceFirstChar { ch -> ch.uppercase() } },
+                    items = StrokeStyle.entries.map { it to LocalizedLabels.strokeStyle(context, it) },
                     selected = preset.style
                 ) { st -> emit(preset.copy(style = st)) })
 
@@ -196,7 +196,7 @@ object BrushConfigPopover {
                 col.addView(sectionLabel(context, context.getString(R.string.brush_tape_pattern)))
                 col.addView(chipChoiceRow(
                     context = context,
-                    items = TapePattern.entries.map { it to it.label },
+                    items = TapePattern.entries.map { it to LocalizedLabels.tapePattern(context, it) },
                     selected = preset.tapePattern
                 ) { pat -> emit(preset.copy(tapePattern = pat)) })
 
@@ -359,7 +359,7 @@ object BrushConfigPopover {
 
             EditorToolSlot.TEXT -> {
                 val fs = preset.textFontSize.roundToInt().coerceIn(14, 64)
-                col.addView(sliderRow(context, "Default Font Size", "${fs}pt", 50, fs - 14) { v ->
+                col.addView(sliderRow(context, context.getString(R.string.default_font_size_label), "${fs}pt", 50, fs - 14) { v ->
                     emit(preset.copy(textFontSize = (14 + v).toFloat()))
                     "${14 + v}pt"
                 })
@@ -378,21 +378,24 @@ object BrushConfigPopover {
             }
 
             EditorToolSlot.LASER -> {
-                col.addView(sectionLabel(context, "Laser Mode (beam color comes from toolbar palette)"))
+                col.addView(sectionLabel(context, context.getString(R.string.laser_mode_label)))
                 col.addView(chipChoiceRow(
                     context = context,
-                    items = listOf(true to "Tail (Persist while held)", false to "No Tail (Dot)"),
+                    items = listOf(
+                        true to context.getString(R.string.laser_mode_tail),
+                        false to context.getString(R.string.laser_mode_dot)
+                    ),
                     selected = preset.laserTail
                 ) { tail -> emit(preset.copy(laserTail = tail)) })
 
                 val curW = preset.width.roundToInt().coerceIn(3, 16)
-                col.addView(sliderRow(context, "Beam Size", "${curW}pt", 13, curW - 3) { v ->
+                col.addView(sliderRow(context, context.getString(R.string.laser_beam_size), "${curW}pt", 13, curW - 3) { v ->
                     emit(preset.copy(width = (3 + v).toFloat()))
                     "${3 + v}pt"
                 })
 
                 val curTenths = ((preset.laserDurationMs / 100L).toInt()).coerceIn(10, 50)
-                col.addView(sliderRow(context, "Fade Duration (After Lift)", "${curTenths / 10f}s", 40, curTenths - 10) { v ->
+                col.addView(sliderRow(context, context.getString(R.string.laser_fade_duration), "${curTenths / 10f}s", 40, curTenths - 10) { v ->
                     val ms = (10 + v) * 100L
                     emit(preset.copy(laserDurationMs = ms))
                     "${(10 + v) / 10f}s"

@@ -250,15 +250,15 @@ class HomeItemView(context: Context, private val settings: AppSettings = AppSett
 
         if (currentStyle == LibraryViewStyle.GRID) {
             badge.visibility = View.VISIBLE
-            badge.text = if (itemCount == 1) "1 item" else "$itemCount items"
+            badge.text = if (itemCount == 1) context.getString(R.string.folder_item_count_one) else context.getString(R.string.folder_item_count_many, itemCount)
             styleBadge(tint, Color.WHITE)
         }
         titleView.text = folder.name
         val delAt = folder.deletedAt
         subtitleView.text = when {
-            delAt != null -> "Deleted ${DateUtils.getRelativeTimeSpanString(delAt, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)}"
-            currentStyle == LibraryViewStyle.LIST -> if (itemCount == 1) "Folder · 1 item" else "Folder · $itemCount items"
-            else -> "Folder"
+            delAt != null -> context.getString(R.string.deleted_relative, DateUtils.getRelativeTimeSpanString(delAt, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS))
+            currentStyle == LibraryViewStyle.LIST -> if (itemCount == 1) context.getString(R.string.folder_list_sub_one) else context.getString(R.string.folder_list_sub_many, itemCount)
+            else -> context.getString(R.string.folder_label)
         }
     }
 
@@ -301,13 +301,13 @@ class HomeItemView(context: Context, private val settings: AppSettings = AppSett
         if (currentStyle == LibraryViewStyle.GRID) {
             badge.visibility = View.VISIBLE
             if (note.kind == NoteKind.WHITEBOARD) {
-                badge.text = "∞ Whiteboard"
+                badge.text = "∞ ${context.getString(R.string.kind_whiteboard)}"
                 styleBadge(
                     UiUtils.themeColor(this, MaterialR.attr.colorPrimaryContainer, Color.DKGRAY),
                     UiUtils.themeColor(this, MaterialR.attr.colorOnPrimaryContainer, Color.WHITE)
                 )
             } else {
-                badge.text = if (note.pageCount == 1) "1 page" else "${note.pageCount} pages"
+                badge.text = if (note.pageCount == 1) context.getString(R.string.page_count_one) else context.getString(R.string.page_count_many, note.pageCount)
                 styleBadge(Color.argb(180, 30, 41, 59), Color.WHITE)
             }
         }
@@ -316,13 +316,13 @@ class HomeItemView(context: Context, private val settings: AppSettings = AppSett
             if (note.locked) append("🔒 ")
         }
         titleView.text = prefix + note.title
-        val tplName = note.template.name.lowercase().replaceFirstChar { it.uppercase() }
+        val tplName = LocalizedLabels.template(context, note.template)
         val delAt = note.deletedAt
         val whenText = if (delAt != null) {
-            "Deleted ${DateUtils.getRelativeTimeSpanString(delAt, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)}"
+            context.getString(R.string.deleted_relative, DateUtils.getRelativeTimeSpanString(delAt, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS))
         } else if (note.modified > 0L) {
             DateUtils.getRelativeTimeSpanString(note.modified, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
-        } else "New"
+        } else context.getString(R.string.badge_new)
         subtitleView.text = if (delAt != null) {
             whenText
         } else if (currentStyle == LibraryViewStyle.LIST) {

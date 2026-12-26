@@ -194,13 +194,22 @@ class Library(
         return removedNoteIds
     }
 
-    /** Permanently deletes trashed items older than [maxAgeMs]; returns removed note IDs. */
+    /** Permanently deletes trashed items older than [maxAgeMs]; returns ALL removed note IDs. */
     fun purgeExpiredTrash(maxAgeMs: Long, now: Long = System.currentTimeMillis()): List<String> {
-        val expiredNoteIds = notes.filter { it.deletedAt != null && (now - it.deletedAt) >= maxAgeMs }.map { it.id }
-        val expiredFolderIds = folders.filter { it.deletedAt != null && (now - it.deletedAt) >= maxAgeMs }.map { it.id }.toSet()
-        notes = notes.filterNot { it.id in expiredNoteIds.toSet() || (it.folderId != null && it.folderId in expiredFolderIds) }
+        val expiredFolderIds = LinkedHashSet<String>()
+        for (f in folders) {
+            if (f.deletedAt != null && (now - f.deletedAt) >= maxAgeMs) {
+                expiredFolderIds.addAll(collectFolderSubtree(f.id))
+            }
+        }
+        val removedNoteIds = notes.filter { n ->
+            (n.deletedAt != null && (now - n.deletedAt) >= maxAgeMs) ||
+                (n.folderId != null && n.folderId in expiredFolderIds)
+        }.map { it.id }
+        val removedNoteSet = removedNoteIds.toHashSet()
+        notes = notes.filterNot { it.id in removedNoteSet }
         folders = folders.filterNot { it.id in expiredFolderIds }
-        return expiredNoteIds
+        return removedNoteIds
     }
 
     fun emptyTrash(): List<String> = purgeExpiredTrash(0L, Long.MAX_VALUE)
@@ -338,7 +347,8 @@ class Library(
 
     private fun isDescendant(ancestorId: String, folderId: String?): Boolean {
         var cur = folderIndex[folderId] ?: return false
-        while (cur.parentId != null) {
+        val seen = HashSet<String>()
+        while (cur.parentId != null && seen.add(cur.id)) {
             if (cur.parentId == ancestorId) return true
             cur = folderIndex[cur.parentId] ?: break
         }

@@ -49,7 +49,10 @@ class CanvasDocumentModel {
     private val currentPages = mutableListOf<Page>()
     private val undoStack = mutableListOf<HistoryEntry>()
     private val redoStack = mutableListOf<HistoryEntry>()
-    private val assetCache = object : LruCache<String, Bitmap>(16) {}
+    // Byte-sized cache (~40 MB) so 16 high-res imported images cannot trigger OOM
+    private val assetCache = object : LruCache<String, Bitmap>(40 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
+    }
 
     // Memoized page layout rects so 120Hz onDraw/onTouchEvent never re-allocates N RectFs per frame!
     private var cachedLayoutRects: List<RectF>? = null
@@ -82,6 +85,25 @@ class CanvasDocumentModel {
         clearSelection()
         clearObjectSelection()
         assetCache.evictAll()
+    }
+
+    /**
+     * Synchronizes document updates from a mirrored duplicate split-screen pane WITHOUT
+     * clearing undo/redo stacks or evicting decoded image/LaTeX bitmaps from [assetCache].
+     */
+    fun syncDocumentFromMirror(newDoc: NotebookDoc) {
+        val oldAssets = doc.assets
+        doc = newDoc
+        currentPages.clear()
+        currentPages.addAll(newDoc.pages)
+        // Only evict assets whose bytes actually changed or were removed
+        for (key in oldAssets.keys) {
+            if (newDoc.assets[key] !== oldAssets[key]) {
+                assetCache.remove(key)
+            }
+        }
+        clearSelection()
+        clearObjectSelection()
     }
 
     fun pages(): List<Page> = currentPages
@@ -121,10 +143,13 @@ class CanvasDocumentModel {
         return true
     }
 
-    fun isActiveLayerLocked(pageIdx: Int): Boolean {
+    fun isActiveLayerEditable(pageIdx: Int): Boolean {
         val p = currentPages.getOrNull(pageIdx) ?: return false
-        return p.layers.firstOrNull { it.id == p.activeLayerId }?.locked == true
+        val layer = p.layers.firstOrNull { it.id == p.activeLayerId } ?: return true
+        return layer.visible && !layer.locked
     }
+
+    fun isActiveLayerLocked(pageIdx: Int): Boolean = !isActiveLayerEditable(pageIdx)
 
     fun commitGesture(
         pageIdx: Int,
@@ -560,6 +585,11 @@ class CanvasDocumentModel {
 
     // ---- Filtered Lasso Selection ----
 
+    private fun identityStrokeSet(list: List<Stroke>): java.util.IdentityHashMap<Stroke, Boolean> =
+        java.util.IdentityHashMap<Stroke, Boolean>(list.size).apply {
+            for (s in list) put(s, java.lang.Boolean.TRUE)
+        }
+
     fun selectByLasso(
         pageIdx: Int,
         loop: List<Point>,
@@ -570,6 +600,10 @@ class CanvasDocumentModel {
     ): Boolean {
         clearObjectSelection()
         val page = currentPages.getOrNull(pageIdx) ?: return false
+        if (!isActiveLayerEditable(pageIdx)) {
+            clearSelection()
+            return false
+        }
         val eligibleStrokes = page.strokes.filter { s ->
             s.tool != Tool.ERASER && when (s.tool) {
                 Tool.HIGHLIGHTER -> selectHighlighter
@@ -632,15 +666,16 @@ class CanvasDocumentModel {
     fun moveSelection(dx: Float, dy: Float): Boolean {
         val idx = lassoPageIdx
         val page = currentPages.getOrNull(idx) ?: return false
+        if (!isActiveLayerEditable(idx)) return false
         if (selectedStrokes.isEmpty() && selectedObjects.isEmpty()) return false
         val before = PageSnapshot(page.strokes, page.objects)
 
-        val strokeSet = selectedStrokes.toHashSet()
+        val strokeSet = identityStrokeSet(selectedStrokes)
         val objIds = selectedObjects.map { it.id }.toHashSet()
         val newSelectedStrokes = selectedStrokes.map { LassoSelector.translateStroke(it, dx, dy) }
         val newSelectedObjects = selectedObjects.map { LassoSelector.translateObject(it, dx, dy) }
 
-        val remStrokes = page.strokes.filterNot { it in strokeSet } + newSelectedStrokes
+        val remStrokes = page.strokes.filterNot { strokeSet.containsKey(it) } + newSelectedStrokes
         val remObjects = page.objects.filterNot { it.id in objIds } + newSelectedObjects
         val updated = page.copy(strokes = remStrokes, objects = remObjects)
         currentPages[idx] = updated
@@ -657,18 +692,18 @@ class CanvasDocumentModel {
         val srcPage = currentPages.getOrNull(srcIdx) ?: return false
         val dstPage = currentPages.getOrNull(targetPageIdx) ?: return false
         if (selectedStrokes.isEmpty() && selectedObjects.isEmpty()) return false
-        if (isActiveLayerLocked(targetPageIdx)) return false
+        if (!isActiveLayerEditable(srcIdx) || !isActiveLayerEditable(targetPageIdx)) return false
 
         val srcBefore = PageSnapshot(srcPage.strokes, srcPage.objects)
         val dstBefore = PageSnapshot(dstPage.strokes, dstPage.objects)
-        val strokeSet = selectedStrokes.toHashSet()
+        val strokeSet = identityStrokeSet(selectedStrokes)
         val objIds = selectedObjects.map { it.id }.toHashSet()
         val dstLayer = dstPage.activeLayerId
         val movedStrokes = selectedStrokes.map { LassoSelector.translateStroke(it, dx, dy).copy(layerId = dstLayer) }
         val movedObjects = selectedObjects.map { LassoSelector.translateObject(it, dx, dy).copy(layerId = dstLayer) }
 
         val srcAfter = srcPage.copy(
-            strokes = srcPage.strokes.filterNot { it in strokeSet },
+            strokes = srcPage.strokes.filterNot { strokeSet.containsKey(it) },
             objects = srcPage.objects.filterNot { it.id in objIds }
         )
         val dstAfter = dstPage.copy(
@@ -697,6 +732,7 @@ class CanvasDocumentModel {
     fun transformSelection(origBounds: RectF, targetBounds: RectF): Boolean {
         val idx = lassoPageIdx
         val page = currentPages.getOrNull(idx) ?: return false
+        if (!isActiveLayerEditable(idx)) return false
         if (selectedStrokes.isEmpty() && selectedObjects.isEmpty()) return false
         val ow = origBounds.width().coerceAtLeast(1f)
         val oh = origBounds.height().coerceAtLeast(1f)
@@ -704,7 +740,7 @@ class CanvasDocumentModel {
         val sy = targetBounds.height().coerceAtLeast(16f) / oh
 
         val before = PageSnapshot(page.strokes, page.objects)
-        val strokeSet = selectedStrokes.toHashSet()
+        val strokeSet = identityStrokeSet(selectedStrokes)
         val objIds = selectedObjects.map { it.id }.toHashSet()
 
         val nextStrokes = selectedStrokes.map { s ->
@@ -714,7 +750,7 @@ class CanvasDocumentModel {
             LassoSelector.transformObject(o, origBounds.left, origBounds.top, targetBounds.left, targetBounds.top, sx, sy)
         }
         val updated = page.copy(
-            strokes = page.strokes.filterNot { it in strokeSet } + nextStrokes,
+            strokes = page.strokes.filterNot { strokeSet.containsKey(it) } + nextStrokes,
             objects = page.objects.filterNot { it.id in objIds } + nextObjects
         )
         currentPages[idx] = updated
@@ -727,11 +763,12 @@ class CanvasDocumentModel {
     fun rotateSelection(cx: Float, cy: Float, deltaDeg: Float): Boolean {
         val idx = lassoPageIdx
         val page = currentPages.getOrNull(idx) ?: return false
+        if (!isActiveLayerEditable(idx)) return false
         if (selectedStrokes.isEmpty() && selectedObjects.isEmpty()) return false
         if (kotlin.math.abs(deltaDeg) < 0.05f) return false
 
         val before = PageSnapshot(page.strokes, page.objects)
-        val strokeSet = selectedStrokes.toHashSet()
+        val strokeSet = identityStrokeSet(selectedStrokes)
         val objIds = selectedObjects.map { it.id }.toHashSet()
 
         val rotatedStrokes = selectedStrokes.map { LassoSelector.rotateStroke(it, cx, cy, deltaDeg) }
@@ -739,7 +776,7 @@ class CanvasDocumentModel {
             LassoSelector.rotateObject(o, cx, cy, deltaDeg)
         }
         val updated = page.copy(
-            strokes = page.strokes.filterNot { it in strokeSet } + rotatedStrokes,
+            strokes = page.strokes.filterNot { strokeSet.containsKey(it) } + rotatedStrokes,
             objects = page.objects.filterNot { it.id in objIds } + rotatedObjects
         )
         currentPages[idx] = updated
@@ -752,18 +789,19 @@ class CanvasDocumentModel {
     fun scaleSelection(factor: Float): Boolean {
         val idx = lassoPageIdx
         val page = currentPages.getOrNull(idx) ?: return false
+        if (!isActiveLayerEditable(idx)) return false
         val bounds = selectionBounds() ?: return false
         val cx = bounds.centerX(); val cy = bounds.centerY()
         val before = PageSnapshot(page.strokes, page.objects)
 
-        val strokeSet = selectedStrokes.toHashSet()
+        val strokeSet = identityStrokeSet(selectedStrokes)
         val objIds = selectedObjects.map { it.id }.toHashSet()
         val scaledStrokes = selectedStrokes.map { LassoSelector.scaleStroke(it, cx, cy, factor) }
         val scaledObjects = selectedObjects.map { o ->
             LassoSelector.scaleObject(o, cx, cy, factor)
         }
         val updated = page.copy(
-            strokes = page.strokes.filterNot { it in strokeSet } + scaledStrokes,
+            strokes = page.strokes.filterNot { strokeSet.containsKey(it) } + scaledStrokes,
             objects = page.objects.filterNot { it.id in objIds } + scaledObjects
         )
         currentPages[idx] = updated
@@ -847,12 +885,13 @@ class CanvasDocumentModel {
     fun deleteSelection(): Boolean {
         val idx = lassoPageIdx
         val page = currentPages.getOrNull(idx) ?: return false
+        if (!isActiveLayerEditable(idx)) return false
         if (selectedStrokes.isEmpty() && selectedObjects.isEmpty()) return false
         val before = PageSnapshot(page.strokes, page.objects)
-        val strokeSet = selectedStrokes.toHashSet()
+        val strokeSet = identityStrokeSet(selectedStrokes)
         val objIds = selectedObjects.map { it.id }.toHashSet()
         val updated = page.copy(
-            strokes = page.strokes.filterNot { it in strokeSet },
+            strokes = page.strokes.filterNot { strokeSet.containsKey(it) },
             objects = page.objects.filterNot { it.id in objIds }
         )
         currentPages[idx] = updated
@@ -861,17 +900,37 @@ class CanvasDocumentModel {
         return true
     }
 
+    /** Atomically replaces the current Lasso selection with [obj] in a SINGLE undo step. */
+    fun replaceSelectionWithObject(targetPageIdx: Int, obj: PageObject): Boolean {
+        val page = currentPages.getOrNull(targetPageIdx) ?: return false
+        if (!isActiveLayerEditable(targetPageIdx)) return false
+        val hasLassoOnPage = lassoPageIdx == targetPageIdx && (selectedStrokes.isNotEmpty() || selectedObjects.isNotEmpty())
+        val before = PageSnapshot(page.strokes, page.objects)
+        val strokeSet = if (hasLassoOnPage) identityStrokeSet(selectedStrokes) else null
+        val objIds = if (hasLassoOnPage) selectedObjects.map { it.id }.toHashSet() else null
+        val placed = obj.copy(layerId = page.activeLayerId)
+        val nextStrokes = if (strokeSet != null) page.strokes.filterNot { strokeSet.containsKey(it) } else page.strokes
+        val nextObjects = (if (objIds != null) page.objects.filterNot { it.id in objIds } else page.objects) + placed
+        val updated = page.copy(strokes = nextStrokes, objects = nextObjects)
+        currentPages[targetPageIdx] = updated
+        clearSelection()
+        selectObject(targetPageIdx, placed)
+        recordHistory(targetPageIdx, before, PageSnapshot(updated.strokes, updated.objects))
+        return true
+    }
+
     fun recolorSelection(color: Int): Boolean {
         val idx = lassoPageIdx
         val page = currentPages.getOrNull(idx) ?: return false
+        if (!isActiveLayerEditable(idx)) return false
         if (selectedStrokes.isEmpty() && selectedObjects.isEmpty()) return false
         val before = PageSnapshot(page.strokes, page.objects)
-        val strokeSet = selectedStrokes.toHashSet()
+        val strokeSet = identityStrokeSet(selectedStrokes)
         val objIds = selectedObjects.map { it.id }.toHashSet()
         val recoloredStrokes = selectedStrokes.map { it.copy(color = color) }
         val recoloredObjs = selectedObjects.map { it.copy(color = color) }
         val updated = page.copy(
-            strokes = page.strokes.filterNot { it in strokeSet } + recoloredStrokes,
+            strokes = page.strokes.filterNot { strokeSet.containsKey(it) } + recoloredStrokes,
             objects = page.objects.filterNot { it.id in objIds } + recoloredObjs
         )
         currentPages[idx] = updated
@@ -908,19 +967,34 @@ class CanvasDocumentModel {
 
     fun clearPage(pageIdx: Int): Boolean {
         val page = currentPages.getOrNull(pageIdx) ?: return false
-        if (page.strokes.isEmpty() && page.objects.isEmpty()) return false
+        val editableLayerIds = page.layers.filter { it.visible && !it.locked }.map { it.id }.toHashSet()
+        val remainingStrokes = page.strokes.filterNot { it.layerId in editableLayerIds }
+        val remainingObjects = page.objects.filterNot { it.layerId in editableLayerIds }
+        if (remainingStrokes.size == page.strokes.size && remainingObjects.size == page.objects.size) return false
         val before = PageSnapshot(page.strokes, page.objects)
-        val updated = page.copy(strokes = emptyList(), objects = emptyList())
+        val updated = page.copy(strokes = remainingStrokes, objects = remainingObjects)
         currentPages[pageIdx] = updated
         clearSelection()
         clearObjectSelection()
-        recordHistory(pageIdx, before, PageSnapshot(emptyList(), emptyList()))
+        recordHistory(pageIdx, before, PageSnapshot(updated.strokes, updated.objects))
         return true
     }
 
     fun addAsset(path: String, bytes: ByteArray) {
         doc = doc.copy(assets = doc.assets + (path to bytes))
         assetCache.remove(path)
+    }
+
+    /** Removes [path] from [doc.assets] only if no page/object references it anywhere in the notebook. */
+    fun pruneAssetIfUnused(path: String?) {
+        if (path == null || path !in doc.assets) return
+        val stillUsed = currentPages.any { p ->
+            p.backgroundAsset == path || p.pdfAssetPath == path || p.objects.any { it.assetPath == path }
+        } || doc.audioClips.any { it.assetPath == path }
+        if (!stillUsed) {
+            doc = doc.copy(assets = doc.assets - path)
+            assetCache.remove(path)
+        }
     }
 
     private fun maybeAutoAppendPage(writtenPageIdx: Int) {

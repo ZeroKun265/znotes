@@ -113,8 +113,8 @@ object DocumentExtractor {
             val idref = (itemrefs.item(i) as? Element)?.getAttribute("idref") ?: continue
             val (href, media) = manifest[idref] ?: continue
             if (media.isEmpty() || media.contains("html") || media.contains("xml")) {
-                val resolved = if (opfDir.isEmpty()) href else "$opfDir/$href"
-                spinePaths.add(resolved.removePrefix("/"))
+                val resolved = resolveZipPath(opfDir, href)
+                if (resolved.isNotEmpty()) spinePaths.add(resolved)
             }
         }
         if (spinePaths.isEmpty()) {
@@ -178,8 +178,22 @@ object DocumentExtractor {
         return sb.toString().replace(Regex("\\s+"), " ").trim()
     }
 
+    private fun resolveZipPath(baseDir: String, href: String): String {
+        val clean = href.substringBefore('#').substringBefore('?').replace('\\', '/')
+        val joined = if (baseDir.isEmpty() || clean.startsWith('/')) clean else "$baseDir/$clean"
+        val stack = ArrayDeque<String>()
+        for (part in joined.split('/')) {
+            when (part) {
+                "", "." -> Unit
+                ".." -> if (stack.isNotEmpty()) stack.removeLast()
+                else -> stack.addLast(part)
+            }
+        }
+        return stack.joinToString("/")
+    }
+
     private fun decodeHref(href: String): String =
-        runCatching { URLDecoder.decode(href, "UTF-8") }.getOrDefault(href)
+        runCatching { URLDecoder.decode(href.replace("+", "%2B"), "UTF-8") }.getOrDefault(href)
 
     private fun extractPrintableRuns(raw: ByteArray, utf16: Boolean): List<String> {
         val out = mutableListOf<String>()

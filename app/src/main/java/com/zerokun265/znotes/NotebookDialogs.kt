@@ -41,9 +41,9 @@ object NotebookDialogs {
             showSizeAndCover = !isWhiteboard
         )
         val titleInput = EditText(context).apply {
-            hint = if (isWhiteboard) "Whiteboard title" else "Notebook title"
+            hint = context.getString(if (isWhiteboard) R.string.whiteboard_title_hint else R.string.notebook_title_hint)
             setSingleLine(true)
-            setText(if (isWhiteboard) "Whiteboard" else "Notebook")
+            setText(context.getString(if (isWhiteboard) R.string.kind_whiteboard else R.string.kind_notebook))
             selectAll()
         }
 

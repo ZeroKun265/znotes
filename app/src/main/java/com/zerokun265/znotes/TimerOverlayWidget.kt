@@ -315,7 +315,7 @@ class TimerOverlayWidget(private val context: Context) {
     }
 
     private fun recordLap() {
-        lastLapText = "Lap: ${formatMs(stopwatchElapsedMs, tenths = true)}"
+        lastLapText = context.getString(R.string.timer_lap_value, formatMs(stopwatchElapsedMs, tenths = true))
         lapLabel.text = lastLapText
         lapLabel.visibility = View.VISIBLE
     }

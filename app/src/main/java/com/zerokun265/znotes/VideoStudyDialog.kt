@@ -198,12 +198,19 @@ object VideoStudyDialog {
             updateSiteControlsState()
         }
 
+        var webDestroyed = false
+        var activeSiteSheet: BottomSheetDialog? = null
+
         fun showSiteControlsSheet() {
+            if (webDestroyed) return
             val activeUrl = web.url?.takeIf { it.isNotBlank() } ?: currentUrl
             val host = VideoSiteControls.extractHost(activeUrl)
             val site: VideoSiteProfile? = VideoSiteControls.detectSite(activeUrl)
 
+            activeSiteSheet?.dismiss()
             val sheet = BottomSheetDialog(context)
+            activeSiteSheet = sheet
+            sheet.setOnDismissListener { if (activeSiteSheet === sheet) activeSiteSheet = null }
             val root = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 val p = UiUtils.dp(context, 16)
@@ -252,6 +259,12 @@ object VideoStudyDialog {
             } else {
                 when (site.id) {
                     VideoSiteId.WEBEX -> {
+                        fun snapSpeed(rate: Float): Float {
+                            val steps = kotlin.math.round((rate - VideoSiteControls.MIN_SPEED) / 0.05f).toInt()
+                            return (VideoSiteControls.MIN_SPEED + steps * 0.05f)
+                                .coerceIn(VideoSiteControls.MIN_SPEED, VideoSiteControls.MAX_SPEED)
+                        }
+
                         var currentSpeed = VideoSiteControls.clampSpeed(lastPlaybackSpeed)
                         val speedValueView = TextView(context).apply {
                             text = VideoSiteControls.formatSpeed(currentSpeed)
@@ -270,16 +283,14 @@ object VideoStudyDialog {
                             valueFrom = VideoSiteControls.MIN_SPEED
                             valueTo = VideoSiteControls.MAX_SPEED
                             stepSize = 0.05f
-                            value = currentSpeed
+                            value = snapSpeed(currentSpeed)
                         }
 
                         fun syncUi(rate: Float) {
                             currentSpeed = VideoSiteControls.clampSpeed(rate)
                             speedValueView.text = VideoSiteControls.formatSpeed(currentSpeed)
                             suppressSlider = true
-                            val snapped = ((currentSpeed / 0.05f).toInt() * 0.05f)
-                                .coerceIn(VideoSiteControls.MIN_SPEED, VideoSiteControls.MAX_SPEED)
-                            slider.value = snapped
+                            slider.value = snapSpeed(currentSpeed)
                             suppressSlider = false
                             presetChips.forEach { (presetVal, chip) ->
                                 chip.isChecked = abs(presetVal - currentSpeed) < 0.02f
@@ -287,11 +298,13 @@ object VideoStudyDialog {
                         }
 
                         fun applySpeedToWebEx(rate: Float) {
+                            if (webDestroyed) return
                             val clean = VideoSiteControls.clampSpeed(rate)
                             lastPlaybackSpeed = clean
                             syncUi(clean)
                             val js = VideoSiteControls.buildSetPlaybackRateJs(clean)
                             web.evaluateJavascript(js) { raw ->
+                                if (webDestroyed) return@evaluateJavascript
                                 val count = raw?.trim()?.trim('"')?.toIntOrNull() ?: 0
                                 if (count > 0) {
                                     statusView.setTextColor(primary)
@@ -616,16 +629,31 @@ object VideoStudyDialog {
                     if (hostContainer.height > 0) expandedHeightPx = hostContainer.height
                     lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
                 } else {
-                    lp.height = if (expandedHeightPx > 0) expandedHeightPx else UiUtils.dp(context, 340)
+                    val targetH = if (expandedHeightPx > 0) expandedHeightPx else UiUtils.dp(context, 340)
+                    lp.height = targetH
+                    val parent = hostContainer.parent as? View
+                    if (parent != null && parent.height > 0) {
+                        val maxTy = (parent.height - targetH).coerceAtLeast(0).toFloat()
+                        hostContainer.translationY = hostContainer.translationY.coerceIn(0f, maxTy)
+                    }
                 }
                 hostContainer.layoutParams = lp
             }
         }
 
         val closeBtn = iconBtn(R.drawable.ic_close, context.getString(R.string.video_close)) {
-            web.stopLoading()
-            web.destroy()
+            webDestroyed = true
+            activeSiteSheet?.dismiss()
+            activeSiteSheet = null
             onClose()
+            // Detach WebView from its parent BEFORE destroy() to avoid Chromium attached-destroy crash
+            (web.parent as? ViewGroup)?.removeView(web)
+            runCatching {
+                web.onPause()
+                web.stopLoading()
+                web.loadUrl("about:blank")
+                web.destroy()
+            }
         }
 
         val headerBar = LinearLayout(context).apply {
@@ -789,15 +817,41 @@ object VideoStudyDialog {
         }
     }
 
-    /** Cleanly destroys any active WebView inside [hostContainer] (e.g. on Activity destroy). */
-    fun destroyInside(hostContainer: FrameLayout) {
+    /** Pauses any active WebView inside [hostContainer] (call from Activity.onPause). */
+    fun pauseInside(hostContainer: FrameLayout) {
         for (i in 0 until hostContainer.childCount) {
             (hostContainer.getChildAt(i).tag as? WebView)?.let { w ->
+                runCatching { w.onPause() }
+            }
+        }
+    }
+
+    /** Resumes any active WebView inside [hostContainer] (call from Activity.onResume). */
+    fun resumeInside(hostContainer: FrameLayout) {
+        for (i in 0 until hostContainer.childCount) {
+            (hostContainer.getChildAt(i).tag as? WebView)?.let { w ->
+                runCatching { w.onResume() }
+            }
+        }
+    }
+
+    /** Cleanly destroys any active WebView inside [hostContainer] (e.g. on Activity destroy). */
+    fun destroyInside(hostContainer: FrameLayout) {
+        val webs = ArrayList<WebView>()
+        for (i in 0 until hostContainer.childCount) {
+            (hostContainer.getChildAt(i).tag as? WebView)?.let { webs.add(it) }
+        }
+        // Detach WebViews from window hierarchy BEFORE destroy()
+        hostContainer.removeAllViews()
+        webs.forEach { w ->
+            (w.parent as? ViewGroup)?.removeView(w)
+            runCatching {
+                w.onPause()
                 w.stopLoading()
+                w.loadUrl("about:blank")
                 w.destroy()
             }
         }
-        hostContainer.removeAllViews()
     }
 
     private fun shortLabelForUrl(url: String): String {

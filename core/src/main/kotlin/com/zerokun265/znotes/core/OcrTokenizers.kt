@@ -52,21 +52,31 @@ object OcrTokenizers {
 
     /** Parses a HuggingFace `tokenizer.json` into an id -> token string table. */
     fun parseHfTokenizerVocab(tokenizerJsonText: String): Map<Int, String> {
-        val root = json.parseToJsonElement(tokenizerJsonText).jsonObject
+        if (tokenizerJsonText.isBlank()) return emptyMap()
+        val root = runCatching { json.parseToJsonElement(tokenizerJsonText) as? kotlinx.serialization.json.JsonObject }.getOrNull()
+            ?: return emptyMap()
         val idToToken = HashMap<Int, String>()
-        val vocabElem = root["model"]?.jsonObject?.get("vocab")
-        if (vocabElem != null) {
-            for ((tok, idElem) in vocabElem.jsonObject) {
-                val id = idElem.jsonPrimitive.intOrNull ?: continue
+        val modelObj = root["model"] as? kotlinx.serialization.json.JsonObject
+        val vocabElem = modelObj?.get("vocab")
+        if (vocabElem is kotlinx.serialization.json.JsonObject) {
+            for ((tok, idElem) in vocabElem) {
+                val id = (idElem as? kotlinx.serialization.json.JsonPrimitive)?.intOrNull ?: continue
                 idToToken[id] = tok
             }
+        } else if (vocabElem is kotlinx.serialization.json.JsonArray) {
+            // Unigram SentencePiece vocab format: [[token, score], ...]
+            for (idx in vocabElem.indices) {
+                val pair = vocabElem[idx] as? kotlinx.serialization.json.JsonArray ?: continue
+                val tok = (pair.firstOrNull() as? kotlinx.serialization.json.JsonPrimitive)?.content ?: continue
+                idToToken[idx] = tok
+            }
         }
-        val added = root["added_tokens"]?.jsonArray
+        val added = root["added_tokens"] as? kotlinx.serialization.json.JsonArray
         if (added != null) {
             for (item in added) {
-                val obj = item.jsonObject
-                val id = obj["id"]?.jsonPrimitive?.intOrNull ?: continue
-                val content = obj["content"]?.jsonPrimitive?.content ?: continue
+                val obj = item as? kotlinx.serialization.json.JsonObject ?: continue
+                val id = (obj["id"] as? kotlinx.serialization.json.JsonPrimitive)?.intOrNull ?: continue
+                val content = (obj["content"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: continue
                 idToToken[id] = content
             }
         }
@@ -103,9 +113,11 @@ object OcrTokenizers {
 
     /** Parses TeXlet `tokenizer_meta.json` into a vocab list indexed by token ID. */
     fun parseTexletVocab(tokenizerMetaJson: String): List<String> {
-        val root = json.parseToJsonElement(tokenizerMetaJson).jsonObject
-        val arr = root["vocab"]?.jsonArray ?: return emptyList()
-        return arr.map { it.jsonPrimitive.content }
+        if (tokenizerMetaJson.isBlank()) return emptyList()
+        val root = runCatching { json.parseToJsonElement(tokenizerMetaJson) as? kotlinx.serialization.json.JsonObject }.getOrNull()
+            ?: return emptyList()
+        val arr = root["vocab"] as? kotlinx.serialization.json.JsonArray ?: return emptyList()
+        return arr.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
     }
 
     /** Decodes TeXlet atom token IDs into clean LaTeX with safe spacing between commands. */
@@ -161,17 +173,19 @@ object OcrTokenizers {
             var bestIdx = 0
             var bestVal = steps[base]
             var sumExp = 0.0
-            var alreadyProbs = true
-            if (bestVal < 0f || bestVal > 1.001f) alreadyProbs = false
+            var rowSum = bestVal.toDouble()
+            var inUnitRange = bestVal >= -0.001f && bestVal <= 1.001f
 
             for (c in 1 until numClasses) {
                 val v = steps[base + c]
-                if (v < 0f || v > 1.001f) alreadyProbs = false
+                rowSum += v.toDouble()
+                if (v < -0.001f || v > 1.001f) inUnitRange = false
                 if (v > bestVal) {
                     bestVal = v
                     bestIdx = c
                 }
             }
+            val alreadyProbs = inUnitRange && kotlin.math.abs(rowSum - 1.0) < 0.05
             if (bestIdx != 0 && bestIdx != prevIdx) {
                 val prob = if (alreadyProbs) {
                     bestVal.coerceIn(0f, 1f)

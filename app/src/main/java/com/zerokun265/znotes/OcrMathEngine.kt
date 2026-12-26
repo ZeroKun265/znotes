@@ -64,46 +64,51 @@ object OcrMathEngine {
         release()
         val env = OrtEnvironment.getEnvironment()
         val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
-        val opts = OrtSession.SessionOptions().apply {
-            setIntraOpNumThreads(threads)
-            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-        }
+        try {
+            OrtSession.SessionOptions().use { opts ->
+                opts.setIntraOpNumThreads(threads)
+                opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
 
-        if (modelId == OcrModelCatalog.ID_TEXLET_INT8) {
-            val encF = OcrModelManager.modelFile(context, modelId, "encoder.onnx")
-            val decF = OcrModelManager.modelFile(context, modelId, "decoder.onnx")
-            val tokF = OcrModelManager.modelFile(context, modelId, "tokenizer_meta.json")
-            if (!encF.isFile || !decF.isFile || !tokF.isFile) {
-                throw IllegalStateException("Math OCR model '$modelId' is not downloaded")
+                if (modelId == OcrModelCatalog.ID_TEXLET_INT8) {
+                    val encF = OcrModelManager.modelFile(context, modelId, "encoder.onnx")
+                    val decF = OcrModelManager.modelFile(context, modelId, "decoder.onnx")
+                    val tokF = OcrModelManager.modelFile(context, modelId, "tokenizer_meta.json")
+                    if (!encF.isFile || !decF.isFile || !tokF.isFile) {
+                        throw IllegalStateException("Math OCR model '$modelId' is not downloaded")
+                    }
+                    encSession = env.createSession(encF.absolutePath, opts)
+                    decSession = env.createSession(decF.absolutePath, opts)
+                    texletVocab = OcrTokenizers.parseTexletVocab(tokF.readText(Charsets.UTF_8))
+                    hfVocab = emptyMap()
+                } else if (modelId == OcrModelCatalog.ID_UNIMERNET_SMALL) {
+                    val encF = OcrModelManager.modelFile(context, modelId, "encoder_model.onnx")
+                    val decF = OcrModelManager.modelFile(context, modelId, "decoder_model.onnx")
+                    val decPastF = OcrModelManager.modelFile(context, modelId, "decoder_with_past_model.onnx")
+                    val tokF = OcrModelManager.modelFile(context, modelId, "tokenizer.json")
+                    if (!encF.isFile || !decF.isFile || !decPastF.isFile || !tokF.isFile) {
+                        throw IllegalStateException("Math OCR model '$modelId' is not downloaded")
+                    }
+                    encSession = env.createSession(encF.absolutePath, opts)
+                    decSession = env.createSession(decF.absolutePath, opts)
+                    decPastSession = env.createSession(decPastF.absolutePath, opts)
+                    hfVocab = OcrTokenizers.parseHfTokenizerVocab(tokF.readText(Charsets.UTF_8))
+                    texletVocab = emptyList()
+                } else {
+                    val encF = OcrModelManager.modelFile(context, modelId, "encoder_model.onnx")
+                    val decF = OcrModelManager.modelFile(context, modelId, "decoder_model.onnx")
+                    val tokF = OcrModelManager.modelFile(context, modelId, "tokenizer.json")
+                    if (!encF.isFile || !decF.isFile || !tokF.isFile) {
+                        throw IllegalStateException("Math OCR model '$modelId' is not downloaded")
+                    }
+                    encSession = env.createSession(encF.absolutePath, opts)
+                    decSession = env.createSession(decF.absolutePath, opts)
+                    hfVocab = OcrTokenizers.parseHfTokenizerVocab(tokF.readText(Charsets.UTF_8))
+                    texletVocab = emptyList()
+                }
             }
-            encSession = env.createSession(encF.absolutePath, opts)
-            decSession = env.createSession(decF.absolutePath, opts)
-            texletVocab = OcrTokenizers.parseTexletVocab(tokF.readText(Charsets.UTF_8))
-            hfVocab = emptyMap()
-        } else if (modelId == OcrModelCatalog.ID_UNIMERNET_SMALL) {
-            val encF = OcrModelManager.modelFile(context, modelId, "encoder_model.onnx")
-            val decF = OcrModelManager.modelFile(context, modelId, "decoder_model.onnx")
-            val decPastF = OcrModelManager.modelFile(context, modelId, "decoder_with_past_model.onnx")
-            val tokF = OcrModelManager.modelFile(context, modelId, "tokenizer.json")
-            if (!encF.isFile || !decF.isFile || !decPastF.isFile || !tokF.isFile) {
-                throw IllegalStateException("Math OCR model '$modelId' is not downloaded")
-            }
-            encSession = env.createSession(encF.absolutePath, opts)
-            decSession = env.createSession(decF.absolutePath, opts)
-            decPastSession = env.createSession(decPastF.absolutePath, opts)
-            hfVocab = OcrTokenizers.parseHfTokenizerVocab(tokF.readText(Charsets.UTF_8))
-            texletVocab = emptyList()
-        } else {
-            val encF = OcrModelManager.modelFile(context, modelId, "encoder_model.onnx")
-            val decF = OcrModelManager.modelFile(context, modelId, "decoder_model.onnx")
-            val tokF = OcrModelManager.modelFile(context, modelId, "tokenizer.json")
-            if (!encF.isFile || !decF.isFile || !tokF.isFile) {
-                throw IllegalStateException("Math OCR model '$modelId' is not downloaded")
-            }
-            encSession = env.createSession(encF.absolutePath, opts)
-            decSession = env.createSession(decF.absolutePath, opts)
-            hfVocab = OcrTokenizers.parseHfTokenizerVocab(tokF.readText(Charsets.UTF_8))
-            texletVocab = emptyList()
+        } catch (t: Throwable) {
+            release()
+            throw t
         }
         cachedModelId = modelId
         return encSession!! to decSession!!
@@ -111,8 +116,10 @@ object OcrMathEngine {
 
     /**
      * Converts a formula bitmap into LaTeX using the selected local ONNX model.
-     * Must be called from a background thread.
+     * Must be called from a background thread. Synchronized with [release] / [releaseIfModel]
+     * so deleting or switching models never closes an active native OrtSession mid-run.
      */
+    @Synchronized
     fun recognize(
         context: Context,
         sourceBitmap: Bitmap,
@@ -123,7 +130,10 @@ object OcrMathEngine {
         val (enc, dec) = ensureLoaded(context, modelId)
         val (latex, count) = when (modelId) {
             OcrModelCatalog.ID_TEXLET_INT8 -> runTexlet(enc, dec, sourceBitmap, maxTokens)
-            OcrModelCatalog.ID_UNIMERNET_SMALL -> runUniMerNet(enc, dec, decPastSession!!, sourceBitmap, maxTokens)
+            OcrModelCatalog.ID_UNIMERNET_SMALL -> {
+                val past = decPastSession ?: throw IllegalStateException("UniMERNet decoder_with_past_model not loaded")
+                runUniMerNet(enc, dec, past, sourceBitmap, maxTokens)
+            }
             else -> runPix2Text(enc, dec, sourceBitmap, maxTokens)
         }
         val elapsed = (SystemClock.elapsedRealtime() - t0).coerceAtLeast(1L)
@@ -350,19 +360,23 @@ object OcrMathEngine {
                 feeds.putAll(crossKv)
                 feeds.putAll(selfKv)
                 val nextSelfKv = LinkedHashMap<String, OnnxTensor>(selfKv.size)
-
-                OnnxTensor.createTensor(env, LongBuffer.wrap(longArrayOf(nextToken.toLong())), longArrayOf(1, 1)).use { idTensor ->
-                    feeds[pastIdsKey] = idTensor
-                    decPast.run(feeds).use { pastOut ->
-                        val logits = pastOut.get("logits").orElse(pastOut[0]) as OnnxTensor
-                        nextToken = argmaxLastLogit(logits, eosId)
-                        for (outName in pastOutNames) {
-                            if (outName == "logits") continue
-                            val pastName = outName.replaceFirst("present.", "past_key_values.")
-                            val t = pastOut.get(outName).orElse(null) as? OnnxTensor ?: continue
-                            nextSelfKv[pastName] = copyTensor(t)
+                try {
+                    OnnxTensor.createTensor(env, LongBuffer.wrap(longArrayOf(nextToken.toLong())), longArrayOf(1, 1)).use { idTensor ->
+                        feeds[pastIdsKey] = idTensor
+                        decPast.run(feeds).use { pastOut ->
+                            val logits = pastOut.get("logits").orElse(pastOut[0]) as OnnxTensor
+                            nextToken = argmaxLastLogit(logits, eosId)
+                            for (outName in pastOutNames) {
+                                if (outName == "logits") continue
+                                val pastName = outName.replaceFirst("present.", "past_key_values.")
+                                val t = pastOut.get(outName).orElse(null) as? OnnxTensor ?: continue
+                                nextSelfKv[pastName] = copyTensor(t)
+                            }
                         }
                     }
+                } catch (t: Throwable) {
+                    nextSelfKv.values.forEach { runCatching { it.close() } }
+                    throw t
                 }
                 selfKv.values.forEach { runCatching { it.close() } }
                 selfKv = nextSelfKv
@@ -459,32 +473,36 @@ object OcrMathEngine {
                     inputs.putAll(pastTensors)
                     var nextToken = eosId
                     val nextPast = LinkedHashMap<String, OnnxTensor>()
-
-                    OnnxTensor.createTensor(env, LongBuffer.wrap(longArrayOf(curToken.toLong())), longArrayOf(1, 1)).use { idTensor ->
-                        inputs["input_ids"] = idTensor
-                        dec.run(inputs).use { decOut ->
-                            val logitsTensor = decOut[0] as OnnxTensor
-                            val fb = logitsTensor.floatBuffer
-                            val vocabSize = logitsTensor.info.shape.last().toInt()
-                            val offset = fb.remaining() - vocabSize
-                            var bestScore = -Float.MAX_VALUE
-                            for (v in 0 until vocabSize) {
-                                val s = fb.get(offset + v)
-                                if (s > bestScore) {
-                                    bestScore = s
-                                    nextToken = v
+                    try {
+                        OnnxTensor.createTensor(env, LongBuffer.wrap(longArrayOf(curToken.toLong())), longArrayOf(1, 1)).use { idTensor ->
+                            inputs["input_ids"] = idTensor
+                            dec.run(inputs).use { decOut ->
+                                val logitsTensor = decOut[0] as OnnxTensor
+                                val fb = logitsTensor.floatBuffer
+                                val vocabSize = logitsTensor.info.shape.last().toInt()
+                                val offset = fb.remaining() - vocabSize
+                                var bestScore = -Float.MAX_VALUE
+                                for (v in 0 until vocabSize) {
+                                    val s = fb.get(offset + v)
+                                    if (s > bestScore) {
+                                        bestScore = s
+                                        nextToken = v
+                                    }
+                                }
+                                for (idx in 1 until decOutNames.size) {
+                                    val outName = decOutNames[idx]
+                                    val pastName = outName.replaceFirst("present_", "past_")
+                                    val pt = decOut[idx] as OnnxTensor
+                                    val pfb = pt.floatBuffer
+                                    val arr = FloatArray(pfb.remaining())
+                                    pfb.get(arr)
+                                    nextPast[pastName] = OnnxTensor.createTensor(env, FloatBuffer.wrap(arr), pt.info.shape)
                                 }
                             }
-                            for (idx in 1 until decOutNames.size) {
-                                val outName = decOutNames[idx]
-                                val pastName = outName.replaceFirst("present_", "past_")
-                                val pt = decOut[idx] as OnnxTensor
-                                val pfb = pt.floatBuffer
-                                val arr = FloatArray(pfb.remaining())
-                                pfb.get(arr)
-                                nextPast[pastName] = OnnxTensor.createTensor(env, FloatBuffer.wrap(arr), pt.info.shape)
-                            }
                         }
+                    } catch (t: Throwable) {
+                        nextPast.values.forEach { runCatching { it.close() } }
+                        throw t
                     }
 
                     pastTensors.values.forEach { runCatching { it.close() } }

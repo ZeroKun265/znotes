@@ -157,9 +157,8 @@ object OcrFuzzyCleaner {
         if (token.isBlank()) return token
         val upperWhole = token.uppercase()
         shorthandUpper[upperWhole]?.let { mapped ->
-            return mapped
+            return if (mapped.equals(token, ignoreCase = true)) token else mapped
         }
-        if (level <= 0) return token
 
         // Split leading/trailing punctuation while keeping inner letters
         var start = 0
@@ -172,11 +171,18 @@ object OcrFuzzyCleaner {
         val core = token.substring(start, end)
         val suffix = token.substring(end)
 
-        // Check shorthand without trailing punctuation or with trailing dot
-        shorthandUpper[core.uppercase()]?.let { return prefix + it + suffix }
-        if (suffix.startsWith(".")) {
-            shorthandUpper["${core.uppercase()}."]?.let { return prefix + it + suffix.substring(1) }
+        // Check shorthand without trailing punctuation or with trailing dot (runs even at level 0)
+        shorthandUpper[core.uppercase()]?.let { mapped ->
+            return if (mapped.equals(core, ignoreCase = true)) token else prefix + mapped + suffix
         }
+        if (suffix.startsWith(".")) {
+            val coreDot = "$core."
+            shorthandUpper[coreDot.uppercase()]?.let { mapped ->
+                return if (mapped.equals(coreDot, ignoreCase = true)) token else prefix + mapped + suffix.substring(1)
+            }
+        }
+
+        if (level <= 0) return token
 
         // Skip numbers, formulas, mixed symbols, or short acronyms (<=2 chars or all-caps <= 5 with dot)
         val digits = core.count { it.isDigit() }
@@ -235,6 +241,7 @@ object OcrFuzzyCleaner {
 
     private fun dictionaryFor(language: String): Set<String> = when (language.lowercase()) {
         "en" -> EN_DICT
+        "it" -> IT_WORDS
         else -> IT_AND_EN_DICT
     }
 
@@ -248,13 +255,15 @@ object OcrFuzzyCleaner {
         del della dello dei degli delle nel nella nello nei negli nelle sul sulla sullo sui sugli sulle
         dal dalla dallo dai dagli dalle al alla allo ai agli alle col coi tra fra come dove quando
         mentre prima dopo sopra sotto dentro fuori vicino lontano sempre spesso mai ancora solo
-        anche inoltre oppure quindi allora dunque percio infatti cioe ovvero ossia invece tuttavia
-        pero perche poiche siccome affinche sebbene benché mentre quanto quale quali questo questa
+        anche inoltre oppure quindi allora dunque perciò infatti cioè ovvero ossia invece tuttavia
+        però perché poiché siccome affinché sebbene benché mentre quanto quale quali questo questa
         questi queste quello quella quelli quelle stesso stessa stessi stesse ogni tutto tutta tutti
         tutte altro altra altri altre molto molta molti molte poco poca pochi poche troppo troppa
         tale tali certo certa certi certe qualsiasi qualunque ciascuno ciascuna nessuno nessuna
+        più già così può sarà farà città università quantità proprietà identità singolarità
+        linearità ortogonalità stabilità attività modalità qualità entità verità libertà unità metà età
         essere avere fare dire potere volere dovere sapere vedere andare venire dare stare trovare
-        prendere mettere portare lasciare tenere seguire portare scrivere leggere studiare capire
+        prendere mettere portare lasciare tenere seguire scrivere leggere studiare capire
         calcolare dimostrare verificare osservare considerare assumere supporre definire ottenere
         implica implicano segue seguono esiste esistono vale valgono risulta risultano soddisfa
         soddisfano coincide coincidono converge diverge tende tendono varia variano dipende dipendono
@@ -267,7 +276,7 @@ object OcrFuzzyCleaner {
         irrotazionale irrotazionali solenoidale circuitazione flusso lavoro energia forza forze
         derivata derivate parziale parziali totale totali differenziale differenziali differenziabile
         integrale integrali doppio triplo curvilineo linea contorno bordo frontiera interno esterno
-        limite limiti continuita continuo continua continui continue discontinuita derivabile
+        limite limiti continuità continuo continua continui continue discontinuità derivabile
         serie successione successioni convergenza convergente divergente monotona limitata
         insieme insiemi sottoinsieme aperto chiuso compatto connesso semplicemente connesso convesso
         spazio spazi piano piani retta rette punto punti segmento distanza norma modulo prodotto
@@ -275,9 +284,9 @@ object OcrFuzzyCleaner {
         matrice matrici determinante rango traccia autovalore autovalori autovettore autovettori
         sistema sistemi lineare lineari omogeneo equazione equazioni disequazione incognita soluzioni
         polinomio grado radice radici fattore nucleo immagine base dimensione ortogonale normale
-        probabilita statistica media varianza deviazione distribuzione evento eventi indipendente
-        velocita accelerazione massa momento impulso pressione temperatura volume densita carica
-        corrente tensione resistenza capacita circuito onda onde frequenza periodo lunghezza
+        probabilità statistica media varianza deviazione distribuzione evento eventi indipendente
+        velocità accelerazione massa momento impulso pressione temperatura volume densità carica
+        corrente tensione resistenza capacità circuito onda onde frequenza periodo lunghezza
         tempo spazio stato energia cinetica potenziale meccanica termodinamica elettromagnetismo
         appunti lezione capitolo sezione pagina nota note schema tabella figura formula formule
         importante attenzione ricordare nota bene primo secondo terzo quarto quinto ultimo

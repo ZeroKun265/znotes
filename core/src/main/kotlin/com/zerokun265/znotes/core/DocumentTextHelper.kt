@@ -88,9 +88,9 @@ internal object DocumentTextHelper {
         val token = m.groupValues[1]
         when {
             token.startsWith("#x", ignoreCase = true) ->
-                token.substring(2).toIntOrNull(16)?.toChar()?.toString() ?: ""
+                token.substring(2).toIntOrNull(16)?.takeIf { Character.isValidCodePoint(it) }?.let { String(Character.toChars(it)) } ?: ""
             token.startsWith("#") ->
-                token.substring(1).toIntOrNull()?.toChar()?.toString() ?: ""
+                token.substring(1).toIntOrNull()?.takeIf { Character.isValidCodePoint(it) }?.let { String(Character.toChars(it)) } ?: ""
             else -> when (token) {
                 "amp" -> "&"
                 "lt" -> "<"

@@ -150,7 +150,7 @@ class EditorToolbarHelper(
         rightContainer.addView(ImageButton(context).apply {
             setImageDrawable(ContextCompat.getDrawable(context, R.drawable.ic_sort))
             contentDescription = context.getString(R.string.desc_customize_toolbar)
-            TooltipCompat.setTooltipText(this, "Customize toolbar")
+            TooltipCompat.setTooltipText(this, context.getString(R.string.desc_customize_toolbar))
             background = null
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             val pad = UiUtils.dp(context, 4)
@@ -195,18 +195,19 @@ class EditorToolbarHelper(
 
         list.forEach { preset ->
             val iconRes = iconFor(preset.slot)
+            val slotName = LocalizedLabels.toolSlot(context, preset.slot)
             when (preset.slot) {
-                EditorToolSlot.IMAGE -> addActionButton(toolsRow, iconRes, preset.slot.label, preset.iconColor, onInsertImage)
-                EditorToolSlot.STICKER -> addActionButton(toolsRow, iconRes, preset.slot.label, preset.iconColor, onInsertSticker)
-                EditorToolSlot.STICKY_NOTE -> addActionButton(toolsRow, iconRes, preset.slot.label, preset.iconColor, onInsertStickyNote)
-                EditorToolSlot.LINK -> addActionButton(toolsRow, iconRes, preset.slot.label, preset.iconColor, onInsertLink)
+                EditorToolSlot.IMAGE -> addActionButton(toolsRow, iconRes, slotName, preset.iconColor, onInsertImage)
+                EditorToolSlot.STICKER -> addActionButton(toolsRow, iconRes, slotName, preset.iconColor, onInsertSticker)
+                EditorToolSlot.STICKY_NOTE -> addActionButton(toolsRow, iconRes, slotName, preset.iconColor, onInsertStickyNote)
+                EditorToolSlot.LINK -> addActionButton(toolsRow, iconRes, slotName, preset.iconColor, onInsertLink)
                 EditorToolSlot.RULER -> {
-                    rulerButton = addActionButton(toolsRow, iconRes, preset.slot.label, preset.iconColor) {
+                    rulerButton = addActionButton(toolsRow, iconRes, slotName, preset.iconColor) {
                         rulerActive = onToggleRuler()
                         refresh()
                     }
                 }
-                EditorToolSlot.EYEDROPPER -> addActionButton(toolsRow, iconRes, preset.slot.label, preset.iconColor, onPickScreenColor)
+                EditorToolSlot.EYEDROPPER -> addActionButton(toolsRow, iconRes, slotName, preset.iconColor, onPickScreenColor)
                 else -> addPresetButton(preset, iconRes)
             }
         }
@@ -216,7 +217,7 @@ class EditorToolbarHelper(
             text = "+"
             textSize = 15f
             gravity = Gravity.CENTER
-            TooltipCompat.setTooltipText(this, "Add another tool instance")
+            TooltipCompat.setTooltipText(this, context.getString(R.string.tooltip_add_tool_instance))
             setTextColor(UiUtils.colorPrimary(context))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -234,7 +235,7 @@ class EditorToolbarHelper(
         addActionButton(propsRow, R.drawable.ic_eyedropper, context.getString(R.string.eyedropper_tool), 0) {
             onPickScreenColor()
         }
-        addActionButton(propsRow, R.drawable.ic_palette, "Palette: ${activePalette.name}", 0) {
+        addActionButton(propsRow, R.drawable.ic_palette, context.getString(R.string.tooltip_palette_named, activePalette.name), 0) {
             onOpenPalettes(activePreset())
         }
 
@@ -246,9 +247,9 @@ class EditorToolbarHelper(
                 setOnLongClickListener {
                     if (activePalette.colors.size > 1) {
                         MaterialAlertDialogBuilder(context)
-                            .setTitle("Remove color from ${activePalette.name}?")
-                            .setPositiveButton("Remove") { _, _ -> onRemoveColorFromPalette(activePalette.id, color) }
-                            .setNegativeButton("Cancel", null)
+                            .setTitle(context.getString(R.string.remove_color_from_palette_q, activePalette.name))
+                            .setPositiveButton(context.getString(R.string.remove)) { _, _ -> onRemoveColorFromPalette(activePalette.id, color) }
+                            .setNegativeButton(context.getString(R.string.cancel), null)
                             .show()
                     }
                     true
@@ -261,7 +262,7 @@ class EditorToolbarHelper(
         // "+" Picks a custom color AND appends it directly to this tool's global palette!
         propsRow.addView(TextView(context).apply {
             text = "+"; textSize = 13f; gravity = Gravity.CENTER
-            TooltipCompat.setTooltipText(this, "Add color to ${activePalette.name}")
+            TooltipCompat.setTooltipText(this, context.getString(R.string.add_color_to_palette, activePalette.name))
             setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurface, Color.BLACK))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -270,12 +271,12 @@ class EditorToolbarHelper(
             }
             layoutParams = LinearLayout.LayoutParams(swatchSize, swatchSize).apply { marginEnd = UiUtils.dp(context, 5) }
             setOnClickListener {
-                ColorPickerDialog.show(context, "Add color to ${activePalette.name}", activePreset().color) { picked ->
+                ColorPickerDialog.show(context, context.getString(R.string.add_color_to_palette, activePalette.name), activePreset().color) { picked ->
                     val targetPreset = resolveColorTargetPreset()
                     val palId = targetPreset.paletteId
                     onAddColorToPalette(palId, picked)
                     onPresetMutated(targetPreset.copy(color = picked))
-                    Toast.makeText(context, "Added to ${settings.paletteById(palId).name}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, context.getString(R.string.added_to_palette_toast, settings.paletteById(palId).name), Toast.LENGTH_SHORT).show()
                 }
             }
         })
@@ -289,7 +290,7 @@ class EditorToolbarHelper(
             val dotDp = (((w / maxVisualW).coerceIn(0.08f, 1f)) * 12f + 4.5f).toInt().coerceIn(5, 17)
             val container = LinearLayout(context).apply {
                 gravity = Gravity.CENTER
-                TooltipCompat.setTooltipText(this, "${String.format("%.1f", w)} pt (tap again or hold to edit)")
+                TooltipCompat.setTooltipText(this, context.getString(R.string.tooltip_size_edit, w))
                 layoutParams = LinearLayout.LayoutParams(UiUtils.dp(context, 24), UiUtils.dp(context, 24)).apply { marginEnd = UiUtils.dp(context, 3) }
                 setOnClickListener {
                     val cur = activePreset()
@@ -314,7 +315,7 @@ class EditorToolbarHelper(
         // "+" Add another global size
         propsRow.addView(TextView(context).apply {
             text = "+"; textSize = 13f; gravity = Gravity.CENTER
-            TooltipCompat.setTooltipText(this, "Add global size")
+            TooltipCompat.setTooltipText(this, context.getString(R.string.tooltip_add_global_size))
             setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurface, Color.BLACK))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -357,16 +358,16 @@ class EditorToolbarHelper(
 
         val sizes = settings.effectiveGlobalQuickSizes().toMutableList()
         val builder = MaterialAlertDialogBuilder(context)
-            .setTitle("Customize Global Size")
+            .setTitle(context.getString(R.string.customize_global_size_title))
             .setView(col)
-            .setPositiveButton("Save") { _, _ ->
+            .setPositiveButton(context.getString(R.string.save)) { _, _ ->
                 if (index in sizes.indices) sizes[index] = picked
                 onGlobalQuickSizesChanged(sizes)
                 onPresetMutated(activePreset().copy(width = picked))
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(context.getString(R.string.cancel), null)
         if (sizes.size > 1) {
-            builder.setNeutralButton("Remove") { _, _ ->
+            builder.setNeutralButton(context.getString(R.string.remove)) { _, _ ->
                 if (index in sizes.indices) sizes.removeAt(index)
                 onGlobalQuickSizesChanged(sizes)
             }
@@ -402,14 +403,14 @@ class EditorToolbarHelper(
         col.addView(slider)
 
         MaterialAlertDialogBuilder(context)
-            .setTitle("Add Global Size")
+            .setTitle(context.getString(R.string.add_global_size_title))
             .setView(col)
-            .setPositiveButton("Add") { _, _ ->
+            .setPositiveButton(context.getString(R.string.add_label)) { _, _ ->
                 val nextSizes = (settings.effectiveGlobalQuickSizes() + picked).sorted()
                 onGlobalQuickSizesChanged(nextSizes)
                 onPresetMutated(activePreset().copy(width = picked))
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(context.getString(R.string.cancel), null)
             .show()
     }
 
@@ -442,13 +443,13 @@ class EditorToolbarHelper(
             EditorToolSlot.TEXT
         )
         MaterialAlertDialogBuilder(context)
-            .setTitle("Add Tool to Toolbar")
-            .setItems(addable.map { it.label }.toTypedArray()) { _, idx ->
+            .setTitle(context.getString(R.string.add_tool_to_toolbar_title))
+            .setItems(addable.map { LocalizedLabels.toolSlot(context, it) }.toTypedArray()) { _, idx ->
                 val slot = addable[idx]
                 val newPreset = DefaultPalettes.defaultPresetFor(slot, "preset_${UUID.randomUUID().toString().take(8)}")
                 onAddPreset(newPreset)
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(context.getString(R.string.cancel), null)
             .show()
     }
 
@@ -483,10 +484,11 @@ class EditorToolbarHelper(
     }
 
     private fun addPresetButton(preset: ToolPreset, iconRes: Int) {
+        val slotLabel = LocalizedLabels.toolSlot(context, preset.slot)
         val btn = ImageButton(context).apply {
             setImageDrawable(ContextCompat.getDrawable(context, iconRes))
-            contentDescription = preset.slot.label
-            TooltipCompat.setTooltipText(this, "${preset.slot.label} (tap again for settings)")
+            contentDescription = slotLabel
+            TooltipCompat.setTooltipText(this, context.getString(R.string.tooltip_tool_tap_settings, slotLabel))
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             val pad = UiUtils.dp(context, 4)
             setPadding(pad, pad, pad, pad)

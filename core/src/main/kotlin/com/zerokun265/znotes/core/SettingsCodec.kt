@@ -15,6 +15,7 @@ object SettingsCodec {
         prettyPrint = true
         ignoreUnknownKeys = true
         encodeDefaults = true
+        coerceInputValues = true
     }
 
     fun write(settings: AppSettings, out: OutputStream) {

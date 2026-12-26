@@ -67,7 +67,7 @@ class SettingsActivity : AppCompatActivity() {
         stylusTester = StylusInputHandler(
             onTrigger = { trigger, action, src ->
                 val actName = SettingsDialogs.stylusGestureLabel(this@SettingsActivity, action)
-                stylusTestStatusView?.text = getString(R.string.stylus_detected_status, trigger.label, src, actName)
+                stylusTestStatusView?.text = getString(R.string.stylus_detected_status, LocalizedLabels.stylusTrigger(this@SettingsActivity, trigger), src, actName)
             },
             onHoldEraseChanged = { holding ->
                 stylusTestStatusView?.text = getString(if (holding) R.string.stylus_holding_erase else R.string.stylus_released_erase)
@@ -112,6 +112,7 @@ class SettingsActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         if (::stylusTester.isInitialized) stylusTester.release()
+        saveExecutor.shutdown()
         super.onDestroy()
     }
 
@@ -166,7 +167,7 @@ class SettingsActivity : AppCompatActivity() {
         col.addView(ui.sectionCard {
             addView(ui.actionRow(
                 getString(R.string.default_template),
-                "${settings.defaultNotebookTemplate.template.name.lowercase().replaceFirstChar { it.uppercase() }} · ${settings.defaultNotebookTemplate.pageSize.label} · ${settings.defaultNotebookCover.label}",
+                "${LocalizedLabels.template(this@SettingsActivity, settings.defaultNotebookTemplate.template)} · ${settings.defaultNotebookTemplate.pageSize.label} · ${LocalizedLabels.coverStyle(this@SettingsActivity, settings.defaultNotebookCover)}",
                 R.drawable.ic_notebook
             ) {
                 NotebookDialogs.showDefaultTemplateDialog(
@@ -493,7 +494,7 @@ class SettingsActivity : AppCompatActivity() {
         settings = updated
         if (::stylusTester.isInitialized) stylusTester.settings = updated
         ThemeHelper.applyWindowFlags(this, settings)
-        Thread { store.save(updated) }.start()
+        if (!saveExecutor.isShutdown) saveExecutor.execute { store.save(updated) }
         if (themeOrLangChanged) {
             ThemeHelper.applyNightMode(updated.viewMode)
             ThemeHelper.applyLanguage(updated.language)
@@ -506,10 +507,13 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
+    private val saveExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+
     private fun runSettingsProfileExport(uri: android.net.Uri) {
         Thread {
             val res = runCatching { BackupManager.exportSettingsProfile(this, uri) }
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 res.onSuccess { Toast.makeText(this, getString(R.string.settings_exported_toast), Toast.LENGTH_SHORT).show() }
                     .onFailure { Toast.makeText(this, it.message ?: getString(R.string.export_failed), Toast.LENGTH_LONG).show() }
             }
@@ -520,6 +524,7 @@ class SettingsActivity : AppCompatActivity() {
         Thread {
             val res = runCatching { BackupManager.importSettingsProfile(this, uri) }
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 res.onSuccess { loaded ->
                     settings = loaded
                     ThemeHelper.applyNightMode(loaded.viewMode)
@@ -537,6 +542,7 @@ class SettingsActivity : AppCompatActivity() {
         Thread {
             val res = runCatching { BackupManager.exportBackup(this, uri) }
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 res.onSuccess { Toast.makeText(this, getString(R.string.backup_exported_toast), Toast.LENGTH_SHORT).show() }
                     .onFailure { Toast.makeText(this, it.message ?: getString(R.string.export_failed), Toast.LENGTH_LONG).show() }
             }
@@ -547,6 +553,7 @@ class SettingsActivity : AppCompatActivity() {
         Thread {
             val res = runCatching { BackupManager.restoreBackup(this, uri) }
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 res.onSuccess { count ->
                     MaterialAlertDialogBuilder(this)
                         .setTitle(getString(R.string.backup_restored_title))
