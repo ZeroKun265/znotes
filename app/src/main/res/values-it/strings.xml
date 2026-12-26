@@ -585,4 +585,64 @@
     <string name="choose_cover">Scegli copertina…</string>
     <string name="sticky_bg_color_title">Colore nota adesiva</string>
     <string name="text_color_title">Colore testo</string>
+
+    <!-- Offline OCR & Math-to-LaTeX -->
+    <string name="section_ocr">OCR Offline e LaTeX</string>
+    <string name="ocr_manage_models">Scarica e gestisci modelli offline</string>
+    <string name="ocr_manage_models_sub">%1$d di %2$d modelli scaricati (100%% offline dopo il download)</string>
+    <string name="ocr_text_model">Modello OCR scrittura / testo</string>
+    <string name="ocr_math_model">Modello Matematica → LaTeX</string>
+    <string name="ocr_fuzzy_cleanup">Correzione fuzzy OCR</string>
+    <string name="ocr_fuzzy_off">Disattivata (output OCR grezzo)</string>
+    <string name="ocr_fuzzy_gentle">Leggera (solo errori a bassa confidenza)</string>
+    <string name="ocr_fuzzy_balanced">Bilanciata (Consigliata)</string>
+    <string name="ocr_fuzzy_aggressive">Aggressiva (correggi più parole fuori dizionario)</string>
+    <string name="ocr_language">Dizionario correzione OCR</string>
+    <string name="ocr_lang_auto">Automatico (Italiano + Inglese)</string>
+    <string name="ocr_lang_it">Italiano + Inglese</string>
+    <string name="ocr_lang_en">Solo Inglese</string>
+    <string name="ocr_shorthands">Abbreviazioni personalizzate</string>
+    <string name="ocr_shorthands_sub">%1$d abbreviazioni protette o mappate</string>
+    <string name="ocr_shorthands_hint">Le abbreviazioni protette non vengono alterate dalla correzione fuzzy; quelle mappate si espandono automaticamente.</string>
+    <string name="ocr_shorthand_key_hint">Abbreviazione (es. IRROT.)</string>
+    <string name="ocr_shorthand_val_hint">Mantieni o espandi in… (vuoto = proteggi)</string>
+    <string name="ocr_shorthand_add">Aggiungi</string>
+
+    <string name="action_ocr_text">OCR Testo</string>
+    <string name="action_ocr_latex">→ LaTeX</string>
+    <string name="action_copy_latex">Copia LaTeX</string>
+    <string name="action_copy_obsidian">Copia $$…$$</string>
+    <string name="insert_latex">Inserisci formula LaTeX</string>
+    <string name="ocr_running_text">Riconoscimento testo…</string>
+    <string name="ocr_running_math">Riconoscimento formula…</string>
+    <string name="ocr_rendering_latex">Rendering SVG LaTeX…</string>
+    <string name="ocr_text_result_title">Testo riconosciuto</string>
+    <string name="ocr_show_raw_toggle">Mostra OCR grezzo (non corretto)</string>
+    <string name="ocr_insert_text_box">Inserisci casella di testo</string>
+    <string name="ocr_replace_handwriting">Sostituisci scrittura</string>
+    <string name="ocr_latex_editor_title">Formula LaTeX (SVG)</string>
+    <string name="ocr_latex_input_hint">Inserisci LaTeX, es. \\frac{\\partial F}{\\partial x}</string>
+    <string name="ocr_insert_formula">Inserisci formula</string>
+    <string name="ocr_update_formula">Aggiorna formula</string>
+    <string name="ocr_latex_copied">LaTeX copiato negli appunti</string>
+    <string name="ocr_no_text_detected">Nessun testo rilevato nella selezione</string>
+    <string name="ocr_no_math_detected">Impossibile riconoscere una formula</string>
+    <string name="ocr_render_failed">Impossibile renderizzare la formula LaTeX</string>
+    <string name="ocr_failed">OCR fallito: %1$s</string>
+
+    <string name="ocr_model_missing_title">Scaricare il modello offline?</string>
+    <string name="ocr_model_missing_msg">“%1$s” (~%2$.1f MB, %3$s) deve essere scaricato una sola volta. Poi l\'OCR funziona al 100%% offline.</string>
+    <string name="ocr_download_now">Scarica ora</string>
+    <string name="ocr_downloading_title">Download di %1$s</string>
+    <string name="ocr_download_done">Modello scaricato</string>
+    <string name="ocr_download_failed">Download fallito: %1$s</string>
+    <string name="ocr_model_installed">Installato (%1$.1f MB)</string>
+    <string name="ocr_model_not_installed">Non scaricato (~%1$.1f MB)</string>
+    <string name="ocr_model_active_badge">Attivo</string>
+    <string name="ocr_model_use_btn">Usa</string>
+    <string name="ocr_model_download_btn">Scarica</string>
+    <string name="ocr_text_models_header">Modelli OCR scrittura e immagini</string>
+    <string name="ocr_math_models_header">Modelli Matematica → LaTeX</string>
+    <string name="ocr_perf_badge">%1$s · %2$d ms</string>
+    <string name="ocr_perf_conf_badge">%1$s · %2$d ms · %3$d%% conf</string>
 </resources>

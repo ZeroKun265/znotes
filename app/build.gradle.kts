@@ -7,8 +7,8 @@ android {
         applicationId = "com.zerokun265.znotes"
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
-        versionName = "0.3-rc6"
+        versionCode = 9
+        versionName = "0.3-rc7"
     }
     buildTypes {
         release {
@@ -25,4 +25,5 @@ android {
 dependencies {
     implementation(project(":core"))
     implementation("com.google.android.material:material:1.14.0")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
 }

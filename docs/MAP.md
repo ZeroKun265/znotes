@@ -28,12 +28,18 @@ app/src/main/java/com/zerokun265/znotes/HomeQueryHelper.kt: filters and sorts fo
 app/src/main/java/com/zerokun265/znotes/InkView.kt: interactive canvas with per-tool presets, hold-to-persist laser, full-screen ruler, 8-handle object resize, gestures
 app/src/main/java/com/zerokun265/znotes/InlineTextEditorOverlay.kt: direct on-canvas transparent/styled inline EditText & formatting bar for text & sticky notes
 app/src/main/java/com/zerokun265/znotes/LayerSheet.kt: page layer manager bottom sheet (add, lock, visibility, merge, delete)
+app/src/main/java/com/zerokun265/znotes/LatexSvgRenderer.kt: offline MathJax 3 (tex-svg.js) LaTeX to standalone SVG + transparent PNG renderer
 app/src/main/java/com/zerokun265/znotes/LibraryStore.kt: synchronized load/save for library.json and .onote via temp+rename
 app/src/main/java/com/zerokun265/znotes/MergeNotesDialog.kt: drag-to-reorder merge dialog with name and destination folder picker
 app/src/main/java/com/zerokun265/znotes/NewMenuBottomSheet.kt: Material 3 bottom sheet for creating and importing items
 app/src/main/java/com/zerokun265/znotes/NoteBrowserPickerDialog.kt: folder-tree & search file browser dialog for split-screen and new tab selection
 app/src/main/java/com/zerokun265/znotes/NoteSecurityHelper.kt: SHA-256 PIN lock and manual history version snapshots
 app/src/main/java/com/zerokun265/znotes/NotebookDialogs.kt: dialogs for creating/editing notebooks, whiteboards, folders, and moves
+app/src/main/java/com/zerokun265/znotes/OcrMathEngine.kt: offline ONNX Runtime Math-to-LaTeX engine (Pix2Text MFR 1.5 & TeXlet INT8)
+app/src/main/java/com/zerokun265/znotes/OcrModelManager.kt: atomic downloader, storage verifier, and deleter for offline ONNX OCR models
+app/src/main/java/com/zerokun265/znotes/OcrStrokeRasterizer.kt: crisp black-on-white vector stroke rasterizer and image flattener for OCR
+app/src/main/java/com/zerokun265/znotes/OcrTextEngine.kt: offline ONNX Runtime PP-OCRv5 Mobile text detector (pure-Kotlin DBNet) + CTC recognizer
+app/src/main/java/com/zerokun265/znotes/OcrUiHelper.kt: Material 3 OCR model manager, text result sheet, live MathJax LaTeX editor, and shorthand editor
 app/src/main/java/com/zerokun265/znotes/PageManagerSheet.kt: 4-tab page browser (Thumbnails, Bookmarks, Notes, Outlines)
 app/src/main/java/com/zerokun265/znotes/PageRenderer.kt: procedural graphite pencil, stroke styles, tape, glowing laser bloom, sticky notes, links, rich text
 app/src/main/java/com/zerokun265/znotes/PaletteDialog.kt: built-in and custom ink color palette manager
@@ -69,6 +75,9 @@ core/src/main/kotlin/com/zerokun265/znotes/core/Model.kt: Point, Tool, StrokeSty
 core/src/main/kotlin/com/zerokun265/znotes/core/NoteCodec.kt: read/write .onote ZIP archives with layers, objects, styles, tape, audio, and assets
 core/src/main/kotlin/com/zerokun265/znotes/core/NoteDto.kt: internal serialization DTOs for .onote manifest and pages
 core/src/main/kotlin/com/zerokun265/znotes/core/NoteMerger.kt: combines multiple NotebookDocs in order with collision-free assets
+core/src/main/kotlin/com/zerokun265/znotes/core/OcrFuzzyCleaner.kt: OCR-confusion-weighted fuzzy post-processor with IT/EN STEM dictionary & protected shorthands
+core/src/main/kotlin/com/zerokun265/znotes/core/OcrModelCatalog.kt: pure-Kotlin catalog of downloadable offline ONNX text and math OCR models
+core/src/main/kotlin/com/zerokun265/znotes/core/OcrTokenizers.kt: ByteLevel BPE, TeXlet atom vocab, greedy CTC decoders & repetition loop detector
 core/src/main/kotlin/com/zerokun265/znotes/core/PageEditor.kt: per-page undo/redo; one erase drag is one step
 core/src/main/kotlin/com/zerokun265/znotes/core/PageModels.kt: Stroke, PageLayer, PageObject (text/image/sticker/sticky/link/shape), OutlineEntry, AudioClip, Page, NotebookDoc
 core/src/main/kotlin/com/zerokun265/znotes/core/PdfOutlineExtractor.kt: pure-Kotlin PDF Table-of-Contents / Outline extractor (supports classic & FlateDecode ObjStm PDFs)
@@ -90,6 +99,7 @@ core/src/test/kotlin/com/zerokun265/znotes/core/LibraryTest.kt: Library operatio
 core/src/test/kotlin/com/zerokun265/znotes/core/ModelTest.kt: starter
 core/src/test/kotlin/com/zerokun265/znotes/core/NoteCodecTest.kt: .onote round-trip, layers, objects, outlines, audio, and version check
 core/src/test/kotlin/com/zerokun265/znotes/core/NoteMergerTest.kt: multi-note merge page order, whiteboard guard, and asset remapping
+core/src/test/kotlin/com/zerokun265/znotes/core/OcrCoreTest.kt: unit tests for OCR tokenizers, fuzzy cleanup, shorthands, and LaTeX .onote/SVG round-trip
 core/src/test/kotlin/com/zerokun265/znotes/core/PageEditorTest.kt: undo/redo state + single-step erase
 core/src/test/kotlin/com/zerokun265/znotes/core/SettingsCodecTest.kt: settings.json round-trip, defaults, and version check
 core/src/test/kotlin/com/zerokun265/znotes/core/ShapeRecognizerTest.kt: straight line and circle recognition tests

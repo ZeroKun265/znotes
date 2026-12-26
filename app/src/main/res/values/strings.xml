@@ -585,4 +585,64 @@
     <string name="choose_cover">Choose Cover…</string>
     <string name="sticky_bg_color_title">Sticky Note Color</string>
     <string name="text_color_title">Text Color</string>
+
+    <!-- Offline OCR & Math-to-LaTeX -->
+    <string name="section_ocr">Offline OCR &amp; LaTeX</string>
+    <string name="ocr_manage_models">Download &amp; Manage Offline Models</string>
+    <string name="ocr_manage_models_sub">%1$d of %2$d models downloaded (100%% offline once saved)</string>
+    <string name="ocr_text_model">Handwriting / Text OCR Model</string>
+    <string name="ocr_math_model">Math → LaTeX Model</string>
+    <string name="ocr_fuzzy_cleanup">Fuzzy Spellcheck Cleanup</string>
+    <string name="ocr_fuzzy_off">Off (Raw OCR output)</string>
+    <string name="ocr_fuzzy_gentle">Gentle (Low-confidence typos only)</string>
+    <string name="ocr_fuzzy_balanced">Balanced (Recommended)</string>
+    <string name="ocr_fuzzy_aggressive">Aggressive (Snap more non-dictionary words)</string>
+    <string name="ocr_language">OCR Cleanup Dictionary</string>
+    <string name="ocr_lang_auto">Auto (Italian + English)</string>
+    <string name="ocr_lang_it">Italian + English</string>
+    <string name="ocr_lang_en">English only</string>
+    <string name="ocr_shorthands">Custom Shorthands &amp; Abbreviations</string>
+    <string name="ocr_shorthands_sub">%1$d protected or mapped abbreviations</string>
+    <string name="ocr_shorthands_hint">Protected abbreviations (same input &amp; output) are never altered by fuzzy cleanup; mapped ones expand automatically.</string>
+    <string name="ocr_shorthand_key_hint">Abbreviation (e.g. IRROT.)</string>
+    <string name="ocr_shorthand_val_hint">Keep as-is or expand to… (leave empty to protect)</string>
+    <string name="ocr_shorthand_add">Add</string>
+
+    <string name="action_ocr_text">OCR Text</string>
+    <string name="action_ocr_latex">→ LaTeX</string>
+    <string name="action_copy_latex">Copy LaTeX</string>
+    <string name="action_copy_obsidian">Copy $$…$$</string>
+    <string name="insert_latex">Insert LaTeX Formula</string>
+    <string name="ocr_running_text">Recognizing handwriting…</string>
+    <string name="ocr_running_math">Recognizing math formula…</string>
+    <string name="ocr_rendering_latex">Rendering LaTeX SVG…</string>
+    <string name="ocr_text_result_title">Recognized Text</string>
+    <string name="ocr_show_raw_toggle">Show raw (uncleaned) OCR</string>
+    <string name="ocr_insert_text_box">Insert Text Box</string>
+    <string name="ocr_replace_handwriting">Replace Handwriting</string>
+    <string name="ocr_latex_editor_title">LaTeX Formula (SVG)</string>
+    <string name="ocr_latex_input_hint">Enter LaTeX, e.g. \\frac{\\partial F}{\\partial x}</string>
+    <string name="ocr_insert_formula">Insert Formula</string>
+    <string name="ocr_update_formula">Update Formula</string>
+    <string name="ocr_latex_copied">Copied LaTeX to clipboard</string>
+    <string name="ocr_no_text_detected">No text detected in selection</string>
+    <string name="ocr_no_math_detected">Could not recognize a formula</string>
+    <string name="ocr_render_failed">Could not render LaTeX formula</string>
+    <string name="ocr_failed">OCR failed: %1$s</string>
+
+    <string name="ocr_model_missing_title">Download Offline Model?</string>
+    <string name="ocr_model_missing_msg">“%1$s” (~%2$.1f MB, %3$s) needs to be downloaded once. After that, OCR works 100%% offline.</string>
+    <string name="ocr_download_now">Download Now</string>
+    <string name="ocr_downloading_title">Downloading %1$s</string>
+    <string name="ocr_download_done">Model downloaded</string>
+    <string name="ocr_download_failed">Download failed: %1$s</string>
+    <string name="ocr_model_installed">Installed (%1$.1f MB)</string>
+    <string name="ocr_model_not_installed">Not downloaded (~%1$.1f MB)</string>
+    <string name="ocr_model_active_badge">Active</string>
+    <string name="ocr_model_use_btn">Use</string>
+    <string name="ocr_model_download_btn">Download</string>
+    <string name="ocr_text_models_header">Handwriting &amp; Image Text Models</string>
+    <string name="ocr_math_models_header">Math → LaTeX Models</string>
+    <string name="ocr_perf_badge">%1$s · %2$d ms</string>
+    <string name="ocr_perf_conf_badge">%1$s · %2$d ms · %3$d%% conf</string>
 </resources>

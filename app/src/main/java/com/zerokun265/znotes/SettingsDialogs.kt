@@ -191,4 +191,21 @@ object SettingsDialogs {
             HighlighterBlendMode.SCREEN -> R.string.blend_screen
         }
     )
+
+    fun ocrFuzzyLabel(context: Context, level: Int): String = context.getString(
+        when (level.coerceIn(0, 3)) {
+            0 -> R.string.ocr_fuzzy_off
+            1 -> R.string.ocr_fuzzy_gentle
+            2 -> R.string.ocr_fuzzy_balanced
+            else -> R.string.ocr_fuzzy_aggressive
+        }
+    )
+
+    fun ocrLanguageLabel(context: Context, lang: String): String = context.getString(
+        when (lang.lowercase()) {
+            "it" -> R.string.ocr_lang_it
+            "en" -> R.string.ocr_lang_en
+            else -> R.string.ocr_lang_auto
+        }
+    )
 }

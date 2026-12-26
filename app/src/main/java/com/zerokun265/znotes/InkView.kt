@@ -99,6 +99,7 @@ class InkView(context: Context) : View(context) {
     var onObjectSelectedChanged: ((PageObject?) -> Unit)? = null
     var onPresetAutoChanged: ((ToolPreset) -> Unit)? = null
     var onRequestInlineText: ((pageIdx: Int, wx: Float, wy: Float, existing: PageObject?) -> Unit)? = null
+    var onRequestEditLatex: ((pageIdx: Int, existing: PageObject) -> Unit)? = null
     var onOpenLink: ((PageObject) -> Unit)? = null
     var onResolveLatestEraserPreset: (() -> ToolPreset?)? = null
     var onFingerLongPressCanvas: ((pageIdx: Int, pageX: Float, pageY: Float, screenX: Float, screenY: Float) -> Unit)? = null
@@ -480,6 +481,26 @@ class InkView(context: Context) : View(context) {
         if (model.deleteSelection()) {
             onHistoryChanged?.invoke(); onDocChanged?.invoke(); onLassoStateChanged?.invoke(false); invalidate()
         }
+    }
+    fun lassoSelectionSnapshot(): Triple<Int, List<Stroke>, RectF>? {
+        val pIdx = model.lassoPageIdx
+        val strokes = model.selectedStrokes
+        val bounds = model.selectionBounds() ?: return null
+        if (pIdx < 0 || strokes.isEmpty()) return null
+        return Triple(pIdx, strokes.toList(), RectF(bounds))
+    }
+    fun replaceLassoWithObject(pageIdx: Int, obj: PageObject, assetPath: String? = null, assetBytes: ByteArray? = null) {
+        if (assetPath != null && assetBytes != null) {
+            model.addAsset(assetPath, assetBytes)
+        }
+        model.deleteSelection()
+        model.addObject(pageIdx, obj)
+        model.selectObject(pageIdx, obj)
+        onHistoryChanged?.invoke()
+        onDocChanged?.invoke()
+        onLassoStateChanged?.invoke(false)
+        onObjectSelectedChanged?.invoke(model.selectedObject())
+        invalidate()
     }
     fun recolorLassoSelection(color: Int) {
         if (model.recolorSelection(color)) {
@@ -1500,6 +1521,7 @@ class InkView(context: Context) : View(context) {
                         obj.kind == PageItemKind.LINK -> onOpenLink?.invoke(obj)
                         obj.kind == PageItemKind.STICKY_NOTE && obj.collapsed -> toggleSelectedObjectCollapsed()
                         obj.kind == PageItemKind.TEXT || obj.kind == PageItemKind.STICKY_NOTE -> onRequestInlineText?.invoke(pageIdx, obj.x, obj.y, obj)
+                        obj.kind == PageItemKind.LATEX -> onRequestEditLatex?.invoke(pageIdx, obj)
                     }
                 }
                 invalidate()

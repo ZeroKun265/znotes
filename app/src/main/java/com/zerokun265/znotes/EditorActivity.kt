@@ -41,6 +41,7 @@ import com.zerokun265.znotes.core.HighlighterBlendMode
 import com.zerokun265.znotes.core.Library
 import com.zerokun265.znotes.core.NoteKind
 import com.zerokun265.znotes.core.NotebookDoc
+import com.zerokun265.znotes.core.OcrModelCatalog
 import com.zerokun265.znotes.core.PageItemKind
 import com.zerokun265.znotes.core.PageObject
 import com.zerokun265.znotes.core.PalmRejectionMode
@@ -99,6 +100,9 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     private lateinit var objOpenLinkBtn: MaterialButton
     private lateinit var objCollapseBtn: MaterialButton
     private lateinit var objBookmarkBtn: MaterialButton
+    private lateinit var objOcrTextBtn: MaterialButton
+    private lateinit var objOcrLatexBtn: MaterialButton
+    private lateinit var objCopyLatexBtn: MaterialButton
 
     private val presetSwitcher = ToolPresetSwitcher()
     private lateinit var stylusInputHandler: StylusInputHandler
@@ -614,6 +618,10 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             val target = existing ?: createNewTextBox(pIdx, wx, wy)
             inlineTextOverlay.startEditing(pIdx, target, isNew = existing == null)
         }
+        onRequestEditLatex = { pIdx, existing ->
+            if (activePane != paneIdx) setActivePane(paneIdx)
+            openLatexEditorForExisting(pIdx, existing)
+        }
         onFirstStylusDetected = {
             if (!appSettings.hasStylusEverBeenUsed) {
                 updateAppSettings(appSettings.copy(hasStylusEverBeenUsed = true), refreshToolbar = false)
@@ -904,6 +912,8 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             orientation = LinearLayout.HORIZONTAL; background = pillBg()
             setPadding(UiUtils.dp(context, 6), UiUtils.dp(context, 2), UiUtils.dp(context, 6), UiUtils.dp(context, 2))
         }
+        lassoRow.addView(pillBtn(getString(R.string.action_ocr_text)) { runOcrOnLassoSelection(forMath = false) })
+        lassoRow.addView(pillBtn(getString(R.string.action_ocr_latex)) { runOcrOnLassoSelection(forMath = true) })
         lassoRow.addView(pillBtn(getString(R.string.action_copy)) {
             if (activeInk().copyLassoSelection()) {
                 recordInternalClipboardCopy()
@@ -940,8 +950,18 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         objOpenLinkBtn = pillBtn(getString(R.string.action_open_link)) { activeInk().selectedObject()?.let { openHyperlink(it) } }
         objCollapseBtn = pillBtn(getString(R.string.action_collapse)) { activeInk().toggleSelectedObjectCollapsed() }
         objBookmarkBtn = pillBtn(getString(R.string.action_bookmark)) { activeInk().toggleSelectedObjectBookmark() }
+        objOcrTextBtn = pillBtn(getString(R.string.action_ocr_text)) { runOcrOnSelectedImage(forMath = false) }
+        objOcrLatexBtn = pillBtn(getString(R.string.action_ocr_latex)) { runOcrOnSelectedImage(forMath = true) }
+        objCopyLatexBtn = pillBtn(getString(R.string.action_copy_latex)) {
+            activeInk().selectedObject()?.takeIf { it.kind == PageItemKind.LATEX }?.let { lx ->
+                OcrUiHelper.copyToClipboard(this, "LaTeX", lx.text, R.string.ocr_latex_copied)
+            }
+        }
         objRow.addView(objOpenLinkBtn)
         objRow.addView(objEditBtn)
+        objRow.addView(objCopyLatexBtn)
+        objRow.addView(objOcrTextBtn)
+        objRow.addView(objOcrLatexBtn)
         objRow.addView(objCollapseBtn)
         objRow.addView(objBookmarkBtn)
         objRow.addView(pillBtn(getString(R.string.action_copy)) {
@@ -974,9 +994,12 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             return
         }
         lassoPillContainer.visibility = View.GONE
-        objEditBtn.visibility = if (obj.kind == PageItemKind.TEXT || obj.kind == PageItemKind.STICKY_NOTE || obj.kind == PageItemKind.LINK || obj.kind == PageItemKind.SHAPE) View.VISIBLE else View.GONE
+        objEditBtn.visibility = if (obj.kind == PageItemKind.TEXT || obj.kind == PageItemKind.STICKY_NOTE || obj.kind == PageItemKind.LINK || obj.kind == PageItemKind.SHAPE || obj.kind == PageItemKind.LATEX) View.VISIBLE else View.GONE
         objEditBtn.text = if (obj.kind == PageItemKind.SHAPE) getString(R.string.action_style) else getString(R.string.action_edit)
         objOpenLinkBtn.visibility = if (obj.kind == PageItemKind.LINK) View.VISIBLE else View.GONE
+        objCopyLatexBtn.visibility = if (obj.kind == PageItemKind.LATEX) View.VISIBLE else View.GONE
+        objOcrTextBtn.visibility = if (obj.kind == PageItemKind.IMAGE) View.VISIBLE else View.GONE
+        objOcrLatexBtn.visibility = if (obj.kind == PageItemKind.IMAGE) View.VISIBLE else View.GONE
         val isSticky = obj.kind == PageItemKind.STICKY_NOTE
         objCollapseBtn.visibility = if (isSticky) View.VISIBLE else View.GONE
         objBookmarkBtn.visibility = if (isSticky) View.VISIBLE else View.GONE
@@ -1000,7 +1023,251 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             PageItemKind.SHAPE -> BrushConfigPopover.showShapeObjectEditor(this, obj, appSettings.allGlobalPalettes()) { updated ->
                 cur.updateObjectOnPage(pIdx, updated)
             }
+            PageItemKind.LATEX -> openLatexEditorForExisting(pIdx, obj)
             else -> Unit
+        }
+    }
+
+    private fun runOcrOnLassoSelection(forMath: Boolean) {
+        val cur = activeInk()
+        val snap = cur.lassoSelectionSnapshot()
+        if (snap == null) {
+            Toast.makeText(this, getString(if (forMath) R.string.ocr_no_math_detected else R.string.ocr_no_text_detected), Toast.LENGTH_SHORT).show()
+            return
+        }
+        val (pageIdx, strokes, bounds) = snap
+        val bmp = OcrStrokeRasterizer.renderStrokesBlackOnWhite(strokes, forMath = forMath)
+        if (bmp == null) {
+            Toast.makeText(this, getString(if (forMath) R.string.ocr_no_math_detected else R.string.ocr_no_text_detected), Toast.LENGTH_SHORT).show()
+            return
+        }
+        runOcrOnBitmap(
+            bitmap = bmp,
+            forMath = forMath,
+            pageIdx = pageIdx,
+            anchorX = bounds.left,
+            anchorY = bounds.bottom + 18f,
+            replaceRect = bounds,
+            allowReplaceHandwriting = true
+        )
+    }
+
+    private fun runOcrOnSelectedImage(forMath: Boolean) {
+        val cur = activeInk()
+        val obj = cur.selectedObject()?.takeIf { it.kind == PageItemKind.IMAGE } ?: return
+        val pageIdx = cur.selectedObjectPageIndex()
+        val rawBytes = obj.assetPath?.let { cur.getDocument().assets[it] } ?: return
+        val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size) ?: return
+        val flat = OcrStrokeRasterizer.flattenOnWhite(decoded)
+        decoded.recycle()
+        runOcrOnBitmap(
+            bitmap = flat,
+            forMath = forMath,
+            pageIdx = pageIdx,
+            anchorX = obj.x,
+            anchorY = obj.y + obj.height + 18f,
+            replaceRect = android.graphics.RectF(obj.x, obj.y, obj.x + obj.width, obj.y + obj.height),
+            allowReplaceHandwriting = false
+        )
+    }
+
+    private fun runOcrOnBitmap(
+        bitmap: Bitmap,
+        forMath: Boolean,
+        pageIdx: Int,
+        anchorX: Float,
+        anchorY: Float,
+        replaceRect: android.graphics.RectF,
+        allowReplaceHandwriting: Boolean
+    ) {
+        val modelId = if (forMath) appSettings.ocrMathModelId else appSettings.ocrTextModelId
+        val spec = OcrModelCatalog.byId(modelId)
+            ?: (if (forMath) OcrModelCatalog.mathModels().first() else OcrModelCatalog.textModels().first())
+
+        OcrUiHelper.ensureModelReadyOrDownload(this, spec) {
+            val progressView = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                val p = UiUtils.dp(context, 20)
+                setPadding(p, p, p, p)
+                addView(ProgressBar(context))
+                addView(TextView(context).apply {
+                    text = getString(if (forMath) R.string.ocr_running_math else R.string.ocr_running_text)
+                    textSize = 14f
+                    setPadding(UiUtils.dp(context, 14), 0, 0, 0)
+                })
+            }
+            val progDlg = MaterialAlertDialogBuilder(this)
+                .setView(progressView)
+                .setCancelable(false)
+                .show()
+
+            Thread {
+                val res = runCatching {
+                    try {
+                        if (forMath) {
+                            OcrMathEngine.recognize(this, bitmap, spec.id)
+                        } else {
+                            OcrTextEngine.recognize(
+                                context = this,
+                                sourceBitmap = bitmap,
+                                modelId = spec.id,
+                                fuzzyLevel = appSettings.ocrFuzzyCleanupLevel,
+                                language = appSettings.ocrLanguage,
+                                customShorthands = appSettings.ocrCustomShorthands
+                            )
+                        }
+                    } finally {
+                        if (!bitmap.isRecycled) bitmap.recycle()
+                    }
+                }
+                runOnUiThread {
+                    if (progDlg.isShowing) progDlg.dismiss()
+                    res.onFailure { err ->
+                        Toast.makeText(this, getString(R.string.ocr_failed, err.message ?: "error"), Toast.LENGTH_LONG).show()
+                    }.onSuccess { out ->
+                        if (out is TextOcrResult) {
+                            if (out.rawText.isBlank()) {
+                                Toast.makeText(this, getString(R.string.ocr_no_text_detected), Toast.LENGTH_SHORT).show()
+                                return@onSuccess
+                            }
+                            OcrUiHelper.showTextOcrResultDialog(
+                                context = this,
+                                result = out,
+                                allowReplaceHandwriting = allowReplaceHandwriting,
+                                onInsertText = { txt ->
+                                    insertRecognizedTextBox(pageIdx, anchorX, anchorY, replaceRect.width(), txt, replaceLasso = false)
+                                },
+                                onReplaceHandwriting = { txt ->
+                                    insertRecognizedTextBox(pageIdx, replaceRect.left, replaceRect.top, replaceRect.width(), txt, replaceLasso = true)
+                                }
+                            )
+                        } else if (out is MathOcrResult) {
+                            if (out.latex.isBlank()) {
+                                Toast.makeText(this, getString(R.string.ocr_no_math_detected), Toast.LENGTH_SHORT).show()
+                                return@onSuccess
+                            }
+                            val badge = getString(R.string.ocr_perf_badge, spec.displayName, out.elapsedMs)
+                            OcrUiHelper.showLatexEditorDialog(
+                                context = this,
+                                initialLatex = out.latex,
+                                inkColor = Color.parseColor("#FF111827"),
+                                isEditingExisting = false,
+                                perfSubtitle = badge,
+                                allowReplaceHandwriting = allowReplaceHandwriting
+                            ) { rendered, replace ->
+                                val x = if (replace) replaceRect.left else anchorX
+                                val y = if (replace) replaceRect.top else anchorY
+                                val targetH = if (replace) replaceRect.height().coerceIn(58f, 220f) else 92f
+                                insertRenderedLatexObject(pageIdx, x, y, targetH, rendered, replaceLasso = replace)
+                            }
+                        }
+                    }
+                }
+            }.start()
+        }
+    }
+
+    private fun insertRecognizedTextBox(
+        pageIdx: Int,
+        x: Float,
+        y: Float,
+        hintWidth: Float,
+        text: String,
+        replaceLasso: Boolean
+    ) {
+        val cur = activeInk()
+        val lineCount = text.lines().size.coerceAtLeast(1)
+        val w = hintWidth.coerceIn(260f, 720f)
+        val h = (lineCount * 42f + 28f).coerceIn(72f, 520f)
+        val obj = PageObject(
+            id = UUID.randomUUID().toString(),
+            kind = PageItemKind.TEXT,
+            x = x.coerceAtLeast(0f),
+            y = y.coerceAtLeast(0f),
+            width = w,
+            height = h,
+            text = text,
+            color = Color.parseColor("#FF111827"),
+            fontSize = 26f
+        )
+        if (replaceLasso) {
+            cur.replaceLassoWithObject(pageIdx, obj)
+        } else {
+            cur.clearLassoSelection()
+            cur.insertObjectOnPage(pageIdx, obj)
+        }
+    }
+
+    private fun openLatexEditorForNew(pageIdx: Int, pageX: Float, pageY: Float) {
+        OcrUiHelper.showLatexEditorDialog(
+            context = this,
+            initialLatex = "",
+            inkColor = Color.parseColor("#FF111827"),
+            isEditingExisting = false,
+            allowReplaceHandwriting = false
+        ) { rendered, _ ->
+            insertRenderedLatexObject(pageIdx, pageX, pageY, targetHeight = 88f, rendered = rendered, replaceLasso = false)
+        }
+    }
+
+    private fun openLatexEditorForExisting(pageIdx: Int, existing: PageObject) {
+        OcrUiHelper.showLatexEditorDialog(
+            context = this,
+            initialLatex = existing.text,
+            inkColor = existing.color,
+            isEditingExisting = true,
+            allowReplaceHandwriting = false
+        ) { rendered, _ ->
+            val cur = activeInk()
+            val assetPath = "assets/latex_${UUID.randomUUID().toString().take(8)}.png"
+            cur.model.addAsset(assetPath, rendered.pngBytes)
+            val newH = existing.height.coerceIn(48f, 360f)
+            val newW = (newH * rendered.aspectRatio).coerceIn(72f, 920f)
+            cur.updateObjectOnPage(
+                pageIdx,
+                existing.copy(
+                    text = rendered.latex,
+                    assetPath = assetPath,
+                    svgMarkup = rendered.svgMarkup,
+                    width = newW,
+                    height = newH
+                )
+            )
+        }
+    }
+
+    private fun insertRenderedLatexObject(
+        pageIdx: Int,
+        x: Float,
+        y: Float,
+        targetHeight: Float,
+        rendered: RenderedLatex,
+        replaceLasso: Boolean
+    ) {
+        val cur = activeInk()
+        val id = UUID.randomUUID().toString()
+        val assetPath = "assets/latex_${id.take(8)}.png"
+        val h = targetHeight.coerceIn(54f, 220f)
+        val w = (h * rendered.aspectRatio).coerceIn(80f, 880f)
+        val obj = PageObject(
+            id = id,
+            kind = PageItemKind.LATEX,
+            x = x.coerceAtLeast(0f),
+            y = y.coerceAtLeast(0f),
+            width = w,
+            height = h,
+            text = rendered.latex,
+            color = Color.parseColor("#FF111827"),
+            assetPath = assetPath,
+            svgMarkup = rendered.svgMarkup
+        )
+        if (replaceLasso) {
+            cur.replaceLassoWithObject(pageIdx, obj, assetPath, rendered.pngBytes)
+        } else {
+            cur.clearLassoSelection()
+            cur.model.addAsset(assetPath, rendered.pngBytes)
+            cur.insertObjectOnPage(pageIdx, obj)
         }
     }
 
@@ -1311,7 +1578,8 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         val menu = PopupMenu(this, anchor)
         menu.menu.add(0, 1, 0, getString(R.string.insert_text))
         menu.menu.add(0, 2, 1, getString(R.string.insert_image))
-        menu.menu.add(0, 3, 2, getString(R.string.action_paste))
+        menu.menu.add(0, 4, 2, getString(R.string.insert_latex))
+        menu.menu.add(0, 3, 3, getString(R.string.action_paste))
         menu.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 1 -> {
@@ -1322,6 +1590,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
                     pendingImageTarget = Triple(pageIdx, pageX, pageY)
                     insertImageLauncher.launch(arrayOf("image/*"))
                 }
+                4 -> openLatexEditorForNew(pageIdx, pageX, pageY)
                 3 -> handleSmartPasteAt(pageIdx, pageX, pageY)
             }
             true

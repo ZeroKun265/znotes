@@ -40,7 +40,7 @@ data class PageLayer(
 )
 
 @Serializable
-enum class PageItemKind { IMAGE, TEXT, STICKER, STICKY_NOTE, LINK, SHAPE }
+enum class PageItemKind { IMAGE, TEXT, STICKER, STICKY_NOTE, LINK, SHAPE, LATEX }
 
 /** Movable/resizable embedded element on a page (image, rich text, sticker, sticky note, hyperlink, styled shape). */
 @Serializable
@@ -75,7 +75,8 @@ data class PageObject(
     val strokeWidth: Float = 4f,
     val hasShadow: Boolean = false,
     val masks: List<EraserMask> = emptyList(),
-    val layerId: String = DEFAULT_LAYER_ID
+    val layerId: String = DEFAULT_LAYER_ID,
+    val svgMarkup: String? = null
 ) {
     /** Effective visual/hit-test width (compact badge when a sticky note is collapsed). */
     fun effectiveWidth(): Float = if (kind == PageItemKind.STICKY_NOTE && collapsed) {

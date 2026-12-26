@@ -1,0 +1,263 @@
+package com.zerokun265.znotes
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import java.io.ByteArrayOutputStream
+import kotlin.math.ceil
+
+data class RenderedLatex(
+    val latex: String,
+    val svgMarkup: String,
+    val pngBytes: ByteArray,
+    val aspectRatio: Float
+)
+
+/**
+ * 100% offline LaTeX -> standalone SVG + crisp transparent PNG renderer backed by
+ * bundled MathJax 3 (`assets/mathjax/tex-svg.js`, Apache-2.0).
+ *
+ * Uses a single lazily-created offscreen WebView to compile LaTeX into pure SVG paths
+ * (no external fonts, crisp at 900% zoom, embeddable directly into SVG exports) and
+ * captures a tight-cropped high-DPI transparent PNG for zero-overhead native GPU canvas
+ * rendering inside `PageRenderer`.
+ */
+object LatexSvgRenderer {
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var sharedWebView: WebView? = null
+    private var ready = false
+    private val queue = ArrayDeque<RenderJob>()
+    private var activeJob: RenderJob? = null
+
+    private data class RenderJob(
+        val context: Context,
+        val latex: String,
+        val colorInt: Int,
+        val onResult: (RenderedLatex?) -> Unit
+    )
+
+    fun render(
+        context: Context,
+        latex: String,
+        colorInt: Int = Color.parseColor("#FF111827"),
+        onResult: (RenderedLatex?) -> Unit
+    ) {
+        val clean = latex.trim()
+        if (clean.isEmpty()) {
+            mainHandler.post { onResult(null) }
+            return
+        }
+        mainHandler.post {
+            queue.addLast(RenderJob(context.applicationContext, clean, colorInt, onResult))
+            ensureWebView(context.applicationContext)
+            pumpNext()
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+    private fun ensureWebView(appCtx: Context) {
+        if (sharedWebView != null) return
+        val wv = WebView(appCtx).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+            settings.javaScriptEnabled = true
+            settings.allowFileAccess = true
+            settings.domStorageEnabled = false
+            layout(0, 0, 1280, 480)
+        }
+        wv.addJavascriptInterface(object {
+            @JavascriptInterface
+            fun onMathJaxReady() {
+                mainHandler.post {
+                    ready = true
+                    pumpNext()
+                }
+            }
+
+            @JavascriptInterface
+            fun onSvgRendered(svg: String, cssW: Float, cssH: Float) {
+                mainHandler.post {
+                    captureRenderedSvg(wv, svg, cssW, cssH)
+                }
+            }
+
+            @JavascriptInterface
+            fun onRenderError(err: String) {
+                mainHandler.post {
+                    val finished = activeJob
+                    activeJob = null
+                    finished?.onResult(null)
+                    pumpNext()
+                }
+            }
+        }, "ZNotesMathBridge")
+
+        wv.webViewClient = object : WebViewClient() {}
+        val html = """
+            <!DOCTYPE html>
+            <html>
+            <head>
+              <meta charset="utf-8"/>
+              <style>
+                html, body { margin:0; padding:0; background:transparent; overflow:hidden; }
+                #out { display:inline-block; padding:12px; color:#111827; font-size:44px; line-height:1.15; }
+                #out svg { display:block; }
+              </style>
+              <script>
+                window.MathJax = {
+                  tex: {
+                    inlineMath: [['$', '$']],
+                    displayMath: [['$$', '$$']],
+                    packages: {'[+]': ['ams', 'boldsymbol', 'color']}
+                  },
+                  svg: { fontCache: 'none' },
+                  startup: {
+                    pageReady: function() {
+                      if (window.ZNotesMathBridge) ZNotesMathBridge.onMathJaxReady();
+                    }
+                  }
+                };
+              </script>
+              <script src="file:///android_asset/mathjax/tex-svg.js"></script>
+            </head>
+            <body>
+              <div id="out"></div>
+              <script>
+                function renderFormula(latex, cssColor) {
+                  try {
+                    var out = document.getElementById('out');
+                    out.innerHTML = '';
+                    out.style.color = cssColor;
+                    var node = MathJax.tex2svg(latex, { display: true });
+                    out.appendChild(node);
+                    var svg = out.querySelector('svg');
+                    if (!svg) {
+                      ZNotesMathBridge.onRenderError('no svg');
+                      return;
+                    }
+                    svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+                    var rect = out.getBoundingClientRect();
+                    var w = Math.max(24, Math.ceil(rect.width));
+                    var h = Math.max(24, Math.ceil(rect.height));
+                    var markup = svg.outerHTML;
+                    setTimeout(function() {
+                      ZNotesMathBridge.onSvgRendered(markup, w, h);
+                    }, 30);
+                  } catch (e) {
+                    ZNotesMathBridge.onRenderError(String(e));
+                  }
+                }
+              </script>
+            </body>
+            </html>
+        """.trimIndent()
+        wv.loadDataWithBaseURL("file:///android_asset/mathjax/", html, "text/html", "UTF-8", null)
+        sharedWebView = wv
+    }
+
+    private fun pumpNext() {
+        if (!ready || activeJob != null) return
+        val next = queue.removeFirstOrNull() ?: return
+        val wv = sharedWebView ?: return
+        activeJob = next
+
+        val hexColor = String.format("#%06X", next.colorInt and 0xFFFFFF)
+        val escaped = escapeJsString(next.latex)
+        wv.evaluateJavascript("renderFormula('$escaped', '$hexColor');", null)
+    }
+
+    private fun captureRenderedSvg(wv: WebView, svg: String, cssW: Float, cssH: Float) {
+        val job = activeJob
+        if (job == null) {
+            pumpNext()
+            return
+        }
+        val density = job.context.resources.displayMetrics.density.coerceAtLeast(1f)
+        val scale = (2.2f / density).coerceIn(1f, 2.5f)
+        val pxW = ceil(cssW * density * scale).toInt().coerceIn(48, 1600)
+        val pxH = ceil(cssH * density * scale).toInt().coerceIn(36, 900)
+
+        wv.measure(
+            View.MeasureSpec.makeMeasureSpec(pxW, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(pxH, View.MeasureSpec.EXACTLY)
+        )
+        wv.layout(0, 0, pxW, pxH)
+
+        mainHandler.postDelayed({
+            try {
+                val rawBmp = Bitmap.createBitmap(pxW, pxH, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(rawBmp)
+                canvas.drawColor(Color.TRANSPARENT)
+                wv.draw(canvas)
+                val cropped = trimTransparentMargins(rawBmp, padPx = 10)
+                if (cropped !== rawBmp) rawBmp.recycle()
+
+                val pngStream = ByteArrayOutputStream()
+                cropped.compress(Bitmap.CompressFormat.PNG, 100, pngStream)
+                val ratio = cropped.width.toFloat() / cropped.height.coerceAtLeast(1).toFloat()
+                cropped.recycle()
+
+                val res = RenderedLatex(
+                    latex = job.latex,
+                    svgMarkup = svg,
+                    pngBytes = pngStream.toByteArray(),
+                    aspectRatio = ratio.coerceIn(0.25f, 12f)
+                )
+                activeJob = null
+                job.onResult(res)
+            } catch (_: Throwable) {
+                activeJob = null
+                job.onResult(null)
+            } finally {
+                pumpNext()
+            }
+        }, 40L)
+    }
+
+    private fun trimTransparentMargins(src: Bitmap, padPx: Int): Bitmap {
+        val w = src.width
+        val h = src.height
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+        var minX = w; var minY = h; var maxX = -1; var maxY = -1
+        for (y in 0 until h) {
+            val row = y * w
+            for (x in 0 until w) {
+                val a = (pixels[row + x] ushr 24) and 0xFF
+                if (a > 8) {
+                    if (x < minX) minX = x
+                    if (y < minY) minY = y
+                    if (x > maxX) maxX = x
+                    if (y > maxY) maxY = y
+                }
+            }
+        }
+        if (maxX < minX || maxY < minY) return src
+        val l = (minX - padPx).coerceAtLeast(0)
+        val t = (minY - padPx).coerceAtLeast(0)
+        val r = (maxX + padPx + 1).coerceAtMost(w)
+        val b = (maxY + padPx + 1).coerceAtMost(h)
+        return Bitmap.createBitmap(src, l, t, (r - l).coerceAtLeast(1), (b - t).coerceAtLeast(1))
+    }
+
+    private fun escapeJsString(s: String): String = buildString(s.length + 16) {
+        for (ch in s) {
+            when (ch) {
+                '\\' -> append("\\\\")
+                '\'' -> append("\\'")
+                '\n' -> append("\\n")
+                '\r' -> Unit
+                else -> append(ch)
+            }
+        }
+    }
+}

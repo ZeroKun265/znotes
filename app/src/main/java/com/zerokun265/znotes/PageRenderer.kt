@@ -938,6 +938,27 @@ object PageRenderer {
             PageItemKind.SHAPE -> {
                 drawStyledShapeObject(canvas, obj, rect, paint, smartDarkInversion)
             }
+            PageItemKind.LATEX -> {
+                val bmp = obj.assetPath?.let(assetLookup)
+                if (bmp != null && !bmp.isRecycled) {
+                    if (smartDarkInversion) {
+                        val inv = SmartDarkColors.invertInk(obj.color)
+                        val prevFilter = bitmapPaint.colorFilter
+                        bitmapPaint.colorFilter = android.graphics.PorterDuffColorFilter(inv, PorterDuff.Mode.SRC_IN)
+                        canvas.drawBitmap(bmp, null, rect, bitmapPaint)
+                        bitmapPaint.colorFilter = prevFilter
+                    } else {
+                        canvas.drawBitmap(bmp, null, rect, bitmapPaint)
+                    }
+                } else if (obj.text.isNotBlank()) {
+                    val c = if (smartDarkInversion) SmartDarkColors.invertInk(obj.color) else obj.color
+                    val layout = getOrBuildTextLayout(obj.text, c, obj.fontSize.coerceIn(16f, 34f), false, false, false, false, ew.toInt().coerceAtLeast(40))
+                    canvas.save()
+                    canvas.translate(rect.left, rect.top)
+                    layout.draw(canvas)
+                    canvas.restore()
+                }
+            }
         }
         if (rotated) {
             canvas.restore()

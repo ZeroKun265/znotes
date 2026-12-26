@@ -473,6 +473,33 @@ object SvgExporter {
                 val d = buildShapeSvgPath(obj.shapeType ?: "rectangle", obj.x, obj.y, ew, eh)
                 sb.append("""    <path d="$d" fill="$fillAttr"$fillOpacityAttr stroke="$strokeAttr"$strokeOpacityAttr stroke-width="${fmt(obj.strokeWidth)}" stroke-linejoin="round" stroke-linecap="round"/>""").append('\n')
             }
+            PageItemKind.LATEX -> {
+                val inkColor = if (dark) SmartDarkColors.invertInk(obj.color) else obj.color
+                val svg = obj.svgMarkup?.trim()
+                if (!svg.isNullOrEmpty() && svg.contains("<svg", ignoreCase = true)) {
+                    val vbMatch = Regex("""viewBox\s*=\s*"([^"]+)"""").find(svg)
+                    val innerStart = svg.indexOf('>')
+                    val innerEnd = svg.lastIndexOf("</svg>", ignoreCase = true)
+                    if (innerStart in 0 until innerEnd) {
+                        val inner = svg.substring(innerStart + 1, innerEnd)
+                        val vbAttr = vbMatch?.groupValues?.get(1)?.let { """ viewBox="$it"""" }.orEmpty()
+                        sb.append(
+                            """    <svg x="${fmt(obj.x)}" y="${fmt(obj.y)}" width="${fmt(ew)}" height="${fmt(eh)}"$vbAttr preserveAspectRatio="xMidYMid meet" color="${cssHex(inkColor)}" data-latex="${xmlEscape(obj.text)}">"""
+                        ).append('\n')
+                        sb.append(inner).append('\n')
+                        sb.append("    </svg>\n")
+                    }
+                } else {
+                    val bytes = obj.assetPath?.let { doc.assets[it] }
+                    if (bytes != null && bytes.isNotEmpty()) {
+                        val b64 = Base64.getEncoder().encodeToString(bytes)
+                        val dataUri = "data:image/png;base64,$b64"
+                        sb.append("""    <image x="${fmt(obj.x)}" y="${fmt(obj.y)}" width="${fmt(ew)}" height="${fmt(eh)}" preserveAspectRatio="xMidYMid meet" href="$dataUri" xlink:href="$dataUri" data-latex="${xmlEscape(obj.text)}"/>""").append('\n')
+                    } else if (obj.text.isNotBlank()) {
+                        appendSvgText(sb, obj.text, obj.x, obj.y + eh * 0.72f, obj.fontSize.coerceIn(16f, 40f), inkColor, false, false, false, false)
+                    }
+                }
+            }
         }
         if (rotated) {
             sb.append("    </g>\n")

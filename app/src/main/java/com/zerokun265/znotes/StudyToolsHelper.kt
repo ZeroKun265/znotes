@@ -65,12 +65,13 @@ object StudyToolsHelper {
             }
             doc.pages.forEachIndexed { idx, p ->
                 p.objects.filter {
-                    (it.kind == PageItemKind.TEXT || it.kind == PageItemKind.STICKY_NOTE || it.kind == PageItemKind.LINK) &&
+                    (it.kind == PageItemKind.TEXT || it.kind == PageItemKind.STICKY_NOTE || it.kind == PageItemKind.LINK || it.kind == PageItemKind.LATEX) &&
                         it.text.contains(query, ignoreCase = true)
                 }.forEach {
                     val tag = when (it.kind) {
                         PageItemKind.STICKY_NOTE -> "Sticky"
                         PageItemKind.LINK -> "Link"
+                        PageItemKind.LATEX -> "LaTeX"
                         else -> "Text"
                     }
                     matches.add(idx to "$tag: ${it.text.take(60)}")

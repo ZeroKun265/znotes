@@ -292,7 +292,12 @@ data class AppSettings(
     val defaultNotebookCover: CoverStyle = CoverStyle.NONE,
     val globalQuickSizes: List<Float> = listOf(3.0f, 6.0f, 16.0f),
     val lastEditorSettingsTab: Int = 0,
-    val hasStylusEverBeenUsed: Boolean = false
+    val hasStylusEverBeenUsed: Boolean = false,
+    val ocrTextModelId: String = "ppocr_v5_latin",
+    val ocrMathModelId: String = "pix2text_mfr_15",
+    val ocrFuzzyCleanupLevel: Int = 2,
+    val ocrLanguage: String = "auto",
+    val ocrCustomShorthands: Map<String, String> = OcrFuzzyCleaner.DEFAULT_SHORTHANDS
 ) {
     fun effectiveGlobalQuickSizes(): List<Float> = globalQuickSizes.ifEmpty { listOf(3.0f, 6.0f, 16.0f) }
     /** Returns the unified global list of editable palettes (merging any legacy customPalettes). */

@@ -148,7 +148,8 @@ Each page file describes dimensions, background/PDF link, layers, embedded objec
       "strokeWidth": 4.0,
       "hasShadow": false,
       "masks": [],
-      "layerId": "layer_1"
+      "layerId": "layer_1",
+      "svgMarkup": null
     }
   ],
   "strokes": [

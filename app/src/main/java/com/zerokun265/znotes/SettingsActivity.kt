@@ -24,6 +24,7 @@ import com.zerokun265.znotes.core.AppIconChoice
 import com.zerokun265.znotes.core.AppLanguage
 import com.zerokun265.znotes.core.AppSettings
 import com.zerokun265.znotes.core.ColorTheme
+import com.zerokun265.znotes.core.OcrModelCatalog
 import com.zerokun265.znotes.core.PalmRejectionMode
 import com.zerokun265.znotes.core.StylusGestureAction
 import com.zerokun265.znotes.core.TrashRetention
@@ -155,6 +156,7 @@ class SettingsActivity : AppCompatActivity() {
         addDisplaySection(contentCol, ui)
         addCloudBackupSection(contentCol, ui)
         addStylusSection(contentCol, ui)
+        addOcrSection(contentCol, ui)
         addLanguageSection(contentCol, ui)
         addAboutSection(contentCol, ui)
     }
@@ -384,6 +386,87 @@ class SettingsActivity : AppCompatActivity() {
         }
         dlg.setOnDismissListener { stylusTester.onRawEventObserved = null }
         dlg.show()
+    }
+
+    private fun addOcrSection(col: LinearLayout, ui: SettingsUiBuilder) {
+        col.addView(ui.sectionHeader(getString(R.string.section_ocr)))
+        val installedCount = OcrModelCatalog.ALL.count { OcrModelManager.isInstalled(this, it.id) }
+        val textModelName = OcrModelCatalog.byId(settings.ocrTextModelId)?.displayName ?: settings.ocrTextModelId
+        val mathModelName = OcrModelCatalog.byId(settings.ocrMathModelId)?.displayName ?: settings.ocrMathModelId
+
+        col.addView(ui.sectionCard {
+            addView(ui.actionRow(
+                getString(R.string.ocr_manage_models),
+                getString(R.string.ocr_manage_models_sub, installedCount, OcrModelCatalog.ALL.size),
+                R.drawable.ic_ocr
+            ) {
+                OcrUiHelper.showModelManagerDialog(this@SettingsActivity, settings) { updated ->
+                    updateSettings(updated, recreateUi = true)
+                }
+            })
+            addView(ui.divider())
+            addView(ui.actionRow(getString(R.string.ocr_text_model), textModelName, R.drawable.ic_text) {
+                SettingsDialogs.pickEnum(
+                    this@SettingsActivity,
+                    getString(R.string.ocr_text_model),
+                    OcrModelCatalog.textModels().map { it.id to it.displayName },
+                    settings.ocrTextModelId
+                ) { chosen ->
+                    updateSettings(settings.copy(ocrTextModelId = chosen), recreateUi = true)
+                }
+            })
+            addView(ui.divider())
+            addView(ui.actionRow(getString(R.string.ocr_math_model), mathModelName, R.drawable.ic_latex) {
+                SettingsDialogs.pickEnum(
+                    this@SettingsActivity,
+                    getString(R.string.ocr_math_model),
+                    OcrModelCatalog.mathModels().map { it.id to it.displayName },
+                    settings.ocrMathModelId
+                ) { chosen ->
+                    updateSettings(settings.copy(ocrMathModelId = chosen), recreateUi = true)
+                }
+            })
+            addView(ui.divider())
+            addView(ui.actionRow(
+                getString(R.string.ocr_fuzzy_cleanup),
+                SettingsDialogs.ocrFuzzyLabel(this@SettingsActivity, settings.ocrFuzzyCleanupLevel),
+                R.drawable.ic_settings
+            ) {
+                SettingsDialogs.pickEnum(
+                    this@SettingsActivity,
+                    getString(R.string.ocr_fuzzy_cleanup),
+                    (0..3).map { it to SettingsDialogs.ocrFuzzyLabel(this@SettingsActivity, it) },
+                    settings.ocrFuzzyCleanupLevel
+                ) { lvl ->
+                    updateSettings(settings.copy(ocrFuzzyCleanupLevel = lvl), recreateUi = true)
+                }
+            })
+            addView(ui.divider())
+            addView(ui.actionRow(
+                getString(R.string.ocr_language),
+                SettingsDialogs.ocrLanguageLabel(this@SettingsActivity, settings.ocrLanguage),
+                R.drawable.ic_language
+            ) {
+                SettingsDialogs.pickEnum(
+                    this@SettingsActivity,
+                    getString(R.string.ocr_language),
+                    listOf("auto", "it", "en").map { it to SettingsDialogs.ocrLanguageLabel(this@SettingsActivity, it) },
+                    settings.ocrLanguage
+                ) { lang ->
+                    updateSettings(settings.copy(ocrLanguage = lang), recreateUi = true)
+                }
+            })
+            addView(ui.divider())
+            addView(ui.actionRow(
+                getString(R.string.ocr_shorthands),
+                getString(R.string.ocr_shorthands_sub, settings.ocrCustomShorthands.size),
+                R.drawable.ic_tag
+            ) {
+                OcrUiHelper.showShorthandsDialog(this@SettingsActivity, settings.ocrCustomShorthands) { updatedMap ->
+                    updateSettings(settings.copy(ocrCustomShorthands = updatedMap), recreateUi = true)
+                }
+            })
+        })
     }
 
     private fun addLanguageSection(col: LinearLayout, ui: SettingsUiBuilder) {
