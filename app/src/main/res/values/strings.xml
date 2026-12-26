@@ -661,7 +661,7 @@
     <string name="ocr_desc_pix2text_pros">Fast &amp; balanced on phones/tablets; strong on handwritten calculus (∂, ∀, ∇, vectors, fractions, arrows).</string>
     <string name="ocr_desc_pix2text_cons">Square 384×384 input can squeeze very wide equations or dense 3×3 matrices.</string>
     <string name="ocr_desc_unimernet_pros">Wide 192×672 SOTA encoder excels at long equations, multi-line expressions, integrals, and matrices/determinants.</string>
-    <string name="ocr_desc_unimernet_cons">Larger download (~212 MB), higher RAM usage, and slower decoding than Pix2Text.</string>
+    <string name="ocr_desc_unimernet_cons">Largest download (~350 MB with KV-cache decoder) and higher RAM usage than Pix2Text.</string>
     <string name="ocr_desc_texlet_pros">Ultra-light (~21.6 MB) with fast KV-cached decoding for older devices or clean printed screenshots.</string>
     <string name="ocr_desc_texlet_cons">Much lower accuracy on messy handwriting (often misreads ∂ or complex symbols).</string>
 </resources>

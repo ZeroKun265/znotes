@@ -72,7 +72,9 @@ object LatexSvgRenderer {
             settings.javaScriptEnabled = true
             settings.allowFileAccess = true
             settings.domStorageEnabled = false
-            layout(0, 0, 1280, 480)
+            settings.useWideViewPort = true
+            settings.loadWithOverviewMode = false
+            layout(0, 0, 2800, 1400)
         }
         wv.addJavascriptInterface(object {
             @JavascriptInterface
@@ -84,9 +86,9 @@ object LatexSvgRenderer {
             }
 
             @JavascriptInterface
-            fun onSvgRendered(svg: String, cssW: Float, cssH: Float) {
+            fun onSvgRendered(svg: String, cssW: Float, cssH: Float, dpr: Float) {
                 mainHandler.post {
-                    captureRenderedSvg(wv, svg, cssW, cssH)
+                    captureRenderedSvg(wv, svg, cssW, cssH, dpr)
                 }
             }
 
@@ -108,9 +110,9 @@ object LatexSvgRenderer {
             <head>
               <meta charset="utf-8"/>
               <style>
-                html, body { margin:0; padding:0; background:transparent; overflow:hidden; }
-                #out { display:inline-block; padding:12px; color:#111827; font-size:44px; line-height:1.15; }
-                #out svg { display:block; }
+                html, body { margin:0; padding:0; width:10000px; height:4000px; background:transparent; overflow:visible; }
+                #out { position:fixed; left:0; top:0; display:inline-block; white-space:nowrap; padding:16px; color:#111827; font-size:112px; line-height:1.15; }
+                #out svg { display:block; shape-rendering:geometricPrecision; }
                 mjx-assistive-mml { display:none !important; }
               </style>
               <script>
@@ -139,6 +141,7 @@ object LatexSvgRenderer {
                     var out = document.getElementById('out');
                     out.innerHTML = '';
                     out.style.color = cssColor;
+                    out.style.fontSize = '112px';
                     var node = MathJax.tex2svg(latex, { display: true });
                     var svg = node.querySelector('svg');
                     if (!svg) {
@@ -147,13 +150,24 @@ object LatexSvgRenderer {
                     }
                     svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
                     out.appendChild(svg);
+
+                    var dpr = window.devicePixelRatio || 1;
                     var rect = out.getBoundingClientRect();
-                    var w = Math.max(24, Math.ceil(rect.width));
-                    var h = Math.max(24, Math.ceil(rect.height));
+                    var maxCssW = Math.floor(2700 / dpr);
+                    var maxCssH = Math.floor(1320 / dpr);
+                    var fit = Math.min(1.0, maxCssW / Math.max(1, rect.width), maxCssH / Math.max(1, rect.height));
+                    if (fit < 0.99) {
+                      var scaledFont = Math.max(20, Math.floor(112 * fit));
+                      out.style.fontSize = scaledFont + 'px';
+                      rect = out.getBoundingClientRect();
+                    }
+
+                    var w = Math.max(24, Math.ceil(rect.width) + 8);
+                    var h = Math.max(24, Math.ceil(rect.height) + 8);
                     var markup = svg.outerHTML;
                     setTimeout(function() {
-                      ZNotesMathBridge.onSvgRendered(markup, w, h);
-                    }, 30);
+                      ZNotesMathBridge.onSvgRendered(markup, w, h, dpr);
+                    }, 40);
                   } catch (e) {
                     ZNotesMathBridge.onRenderError(String(e));
                   }
@@ -177,16 +191,15 @@ object LatexSvgRenderer {
         wv.evaluateJavascript("renderFormula('$escaped', '$hexColor');", null)
     }
 
-    private fun captureRenderedSvg(wv: WebView, svg: String, cssW: Float, cssH: Float) {
+    private fun captureRenderedSvg(wv: WebView, svg: String, cssW: Float, cssH: Float, dpr: Float) {
         val job = activeJob
         if (job == null) {
             pumpNext()
             return
         }
-        val density = job.context.resources.displayMetrics.density.coerceAtLeast(1f)
-        val scale = (2.2f / density).coerceIn(1f, 2.5f)
-        val pxW = ceil(cssW * density * scale).toInt().coerceIn(48, 1600)
-        val pxH = ceil(cssH * density * scale).toInt().coerceIn(36, 900)
+        val effectiveDpr = dpr.coerceIn(1f, 4.0f)
+        val pxW = (ceil(cssW * effectiveDpr).toInt() + 16).coerceIn(96, 2880)
+        val pxH = (ceil(cssH * effectiveDpr).toInt() + 16).coerceIn(64, 1440)
 
         wv.measure(
             View.MeasureSpec.makeMeasureSpec(pxW, View.MeasureSpec.EXACTLY),
@@ -200,7 +213,7 @@ object LatexSvgRenderer {
                 val canvas = Canvas(rawBmp)
                 canvas.drawColor(Color.TRANSPARENT)
                 wv.draw(canvas)
-                val cropped = trimTransparentMargins(rawBmp, padPx = 10)
+                val cropped = trimTransparentMargins(rawBmp, padPx = 14)
                 if (cropped !== rawBmp) rawBmp.recycle()
 
                 val pngStream = ByteArrayOutputStream()
@@ -222,7 +235,7 @@ object LatexSvgRenderer {
             } finally {
                 pumpNext()
             }
-        }, 40L)
+        }, 70L)
     }
 
     private fun trimTransparentMargins(src: Bitmap, padPx: Int): Bitmap {

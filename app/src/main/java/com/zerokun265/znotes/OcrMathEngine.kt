@@ -34,6 +34,7 @@ object OcrMathEngine {
     private var cachedModelId: String? = null
     private var encSession: OrtSession? = null
     private var decSession: OrtSession? = null
+    private var decPastSession: OrtSession? = null
     private var hfVocab: Map<Int, String> = emptyMap()
     private var texletVocab: List<String> = emptyList()
 
@@ -46,8 +47,10 @@ object OcrMathEngine {
     fun release() {
         runCatching { encSession?.close() }
         runCatching { decSession?.close() }
+        runCatching { decPastSession?.close() }
         encSession = null
         decSession = null
+        decPastSession = null
         cachedModelId = null
         hfVocab = emptyMap()
         texletVocab = emptyList()
@@ -77,6 +80,19 @@ object OcrMathEngine {
             decSession = env.createSession(decF.absolutePath, opts)
             texletVocab = OcrTokenizers.parseTexletVocab(tokF.readText(Charsets.UTF_8))
             hfVocab = emptyMap()
+        } else if (modelId == OcrModelCatalog.ID_UNIMERNET_SMALL) {
+            val encF = OcrModelManager.modelFile(context, modelId, "encoder_model.onnx")
+            val decF = OcrModelManager.modelFile(context, modelId, "decoder_model.onnx")
+            val decPastF = OcrModelManager.modelFile(context, modelId, "decoder_with_past_model.onnx")
+            val tokF = OcrModelManager.modelFile(context, modelId, "tokenizer.json")
+            if (!encF.isFile || !decF.isFile || !decPastF.isFile || !tokF.isFile) {
+                throw IllegalStateException("Math OCR model '$modelId' is not downloaded")
+            }
+            encSession = env.createSession(encF.absolutePath, opts)
+            decSession = env.createSession(decF.absolutePath, opts)
+            decPastSession = env.createSession(decPastF.absolutePath, opts)
+            hfVocab = OcrTokenizers.parseHfTokenizerVocab(tokF.readText(Charsets.UTF_8))
+            texletVocab = emptyList()
         } else {
             val encF = OcrModelManager.modelFile(context, modelId, "encoder_model.onnx")
             val decF = OcrModelManager.modelFile(context, modelId, "decoder_model.onnx")
@@ -107,7 +123,7 @@ object OcrMathEngine {
         val (enc, dec) = ensureLoaded(context, modelId)
         val (latex, count) = when (modelId) {
             OcrModelCatalog.ID_TEXLET_INT8 -> runTexlet(enc, dec, sourceBitmap, maxTokens)
-            OcrModelCatalog.ID_UNIMERNET_SMALL -> runUniMerNet(enc, dec, sourceBitmap, maxTokens)
+            OcrModelCatalog.ID_UNIMERNET_SMALL -> runUniMerNet(enc, dec, decPastSession!!, sourceBitmap, maxTokens)
             else -> runPix2Text(enc, dec, sourceBitmap, maxTokens)
         }
         val elapsed = (SystemClock.elapsedRealtime() - t0).coerceAtLeast(1L)
@@ -203,12 +219,14 @@ object OcrMathEngine {
     }
 
     /**
-     * UniMERNet Small INT8 (192×672 wide-aspect Donut/Swin encoder + MBart ByteLevel-BPE decoder).
-     * Excels at wide equations, multi-line expressions, integrals, and dense matrices/determinants.
+     * UniMERNet Small INT8 (192×672 wide-aspect Donut/Swin encoder + split Optimum KV-cached
+     * MBart ByteLevel-BPE decoder: `decoder_model` for step 0 and `decoder_with_past_model`
+     * for O(1) autoregressive steps 1..N).
      */
     private fun runUniMerNet(
         enc: OrtSession,
-        dec: OrtSession,
+        decInit: OrtSession,
+        decPast: OrtSession,
         src: Bitmap,
         maxTokens: Int
     ): Pair<String, Int> {
@@ -263,61 +281,99 @@ object OcrMathEngine {
             }
         }
 
-        val decInNames = dec.inputNames
-        val idsKey = decInNames.firstOrNull { it.contains("input_ids", ignoreCase = true) } ?: decInNames.first()
-        val encKey = decInNames.firstOrNull { it.contains("encoder_hidden", ignoreCase = true) }
-            ?: decInNames.first { it != idsKey }
-        val maskKey = decInNames.firstOrNull { it.contains("encoder_attention_mask", ignoreCase = true) }
-
-        val generated = ArrayList<Int>(64)
-        generated.add(0) // UniMERNet bos = 0
-        val eosId = 2
-
-        val encSeqLen = encHiddenShape.getOrNull(1)?.toInt()?.coerceAtLeast(1) ?: 126
-        val maskTensor = maskKey?.let {
-            OnnxTensor.createTensor(env, LongBuffer.wrap(LongArray(encSeqLen) { 1L }), longArrayOf(1, encSeqLen.toLong()))
-        }
-        try {
-            OnnxTensor.createTensor(env, FloatBuffer.wrap(encHiddenData), encHiddenShape).use { encHiddenTensor ->
-                for (step in 0 until maxTokens) {
-                    val idArr = LongArray(generated.size) { generated[it].toLong() }
-                    val nextToken: Int = OnnxTensor.createTensor(
-                        env, LongBuffer.wrap(idArr), longArrayOf(1, idArr.size.toLong())
-                    ).use { idsTensor ->
-                        val feeds = HashMap<String, OnnxTensor>(3)
-                        feeds[idsKey] = idsTensor
-                        feeds[encKey] = encHiddenTensor
-                        if (maskKey != null && maskTensor != null) feeds[maskKey] = maskTensor
-                        dec.run(feeds).use { decOut ->
-                            val logitsTensor = decOut[0] as OnnxTensor
-                            val shape = logitsTensor.info.shape
-                            val seqLen = shape[1].toInt()
-                            val vocabSize = shape[2].toInt()
-                            val fb = logitsTensor.floatBuffer
-                            val lastOffset = (seqLen - 1) * vocabSize
-                            var bestId = eosId
-                            var bestScore = -Float.MAX_VALUE
-                            for (v in 0 until vocabSize) {
-                                val s = fb.get(lastOffset + v)
-                                if (s > bestScore) {
-                                    bestScore = s
-                                    bestId = v
-                                }
-                            }
-                            bestId
-                        }
-                    }
-                    if (nextToken == eosId) break
-                    generated.add(nextToken)
-                    if (OcrTokenizers.isRepetitionLoop(generated)) break
+        fun argmaxLastLogit(logitsTensor: OnnxTensor, fallback: Int): Int {
+            val fb = logitsTensor.floatBuffer
+            val vocabSize = logitsTensor.info.shape.last().toInt()
+            val offset = (fb.remaining() - vocabSize).coerceAtLeast(0)
+            var bestId = fallback
+            var bestScore = -Float.MAX_VALUE
+            for (v in 0 until vocabSize) {
+                val s = fb.get(offset + v)
+                if (s > bestScore) {
+                    bestScore = s
+                    bestId = v
                 }
             }
-        } finally {
-            maskTensor?.close()
+            return bestId
         }
 
-        val latex = OcrTokenizers.decodeByteLevelBpe(generated, hfVocab, skipSpecialIds = setOf(0, 1, 2, 3))
-        return latex to (generated.size - 1).coerceAtLeast(0)
+        fun copyTensor(t: OnnxTensor): OnnxTensor {
+            val fb = t.floatBuffer
+            val arr = FloatArray(fb.remaining())
+            fb.get(arr)
+            return OnnxTensor.createTensor(env, FloatBuffer.wrap(arr), t.info.shape)
+        }
+
+        val eosId = 2
+        val generated = ArrayList<Int>(64)
+        val crossKv = LinkedHashMap<String, OnnxTensor>()
+        var selfKv = LinkedHashMap<String, OnnxTensor>()
+
+        try {
+            // Step 0: run `decoder_model` with static input_ids=[1, 1] (BOS=0) + encoder_hidden_states
+            val initOutNames = decInit.outputNames.toList()
+            val initIdsKey = decInit.inputNames.firstOrNull { it.contains("input_ids", ignoreCase = true) } ?: "input_ids"
+            val initEncKey = decInit.inputNames.firstOrNull { it.contains("encoder_hidden", ignoreCase = true) } ?: "encoder_hidden_states"
+
+            var nextToken = eosId
+            OnnxTensor.createTensor(env, LongBuffer.wrap(longArrayOf(0L)), longArrayOf(1, 1)).use { bosTensor ->
+                OnnxTensor.createTensor(env, FloatBuffer.wrap(encHiddenData), encHiddenShape).use { encHiddenTensor ->
+                    decInit.run(mapOf(initIdsKey to bosTensor, initEncKey to encHiddenTensor)).use { initOut ->
+                        val logits = initOut.get("logits").orElse(initOut[0]) as OnnxTensor
+                        nextToken = argmaxLastLogit(logits, eosId)
+                        for (outName in initOutNames) {
+                            if (outName == "logits") continue
+                            val pastName = outName.replaceFirst("present.", "past_key_values.")
+                            val t = initOut.get(outName).orElse(null) as? OnnxTensor ?: continue
+                            val copied = copyTensor(t)
+                            if (pastName.contains(".encoder.")) {
+                                crossKv[pastName] = copied
+                            } else {
+                                selfKv[pastName] = copied
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Steps 1..N: fast O(1) KV-cached decoding via `decoder_with_past_model`
+            val pastOutNames = decPast.outputNames.toList()
+            val pastIdsKey = decPast.inputNames.firstOrNull { it.contains("input_ids", ignoreCase = true) } ?: "input_ids"
+            var step = 0
+            while (nextToken != eosId && step < maxTokens) {
+                generated.add(nextToken)
+                if (OcrTokenizers.isRepetitionLoop(generated)) break
+                step++
+                if (step >= maxTokens) break
+
+                val feeds = HashMap<String, OnnxTensor>(crossKv.size + selfKv.size + 1)
+                feeds.putAll(crossKv)
+                feeds.putAll(selfKv)
+                val nextSelfKv = LinkedHashMap<String, OnnxTensor>(selfKv.size)
+
+                OnnxTensor.createTensor(env, LongBuffer.wrap(longArrayOf(nextToken.toLong())), longArrayOf(1, 1)).use { idTensor ->
+                    feeds[pastIdsKey] = idTensor
+                    decPast.run(feeds).use { pastOut ->
+                        val logits = pastOut.get("logits").orElse(pastOut[0]) as OnnxTensor
+                        nextToken = argmaxLastLogit(logits, eosId)
+                        for (outName in pastOutNames) {
+                            if (outName == "logits") continue
+                            val pastName = outName.replaceFirst("present.", "past_key_values.")
+                            val t = pastOut.get(outName).orElse(null) as? OnnxTensor ?: continue
+                            nextSelfKv[pastName] = copyTensor(t)
+                        }
+                    }
+                }
+                selfKv.values.forEach { runCatching { it.close() } }
+                selfKv = nextSelfKv
+            }
+        } finally {
+            crossKv.values.forEach { runCatching { it.close() } }
+            selfKv.values.forEach { runCatching { it.close() } }
+        }
+
+        val latex = OcrTokenizers.decodeByteLevelBpe(generated, hfVocab, skipSpecialIds = (0..22).toSet())
+        return latex to generated.size
     }
 
     /** TeXlet INT8 (384×384 encoder -> cross_k/v + 2-layer KV-cached autoregressive decoder). */

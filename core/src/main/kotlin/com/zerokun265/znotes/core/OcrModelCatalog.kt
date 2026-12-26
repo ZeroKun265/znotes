@@ -141,7 +141,7 @@ object OcrModelCatalog {
             kind = OcrModelKind.MATH,
             displayName = "UniMERNet Small INT8 (Heavy / Wide & Matrices)",
             license = "Apache-2.0",
-            approxSizeMb = 211.8f,
+            approxSizeMb = 349.9f,
             files = listOf(
                 OcrModelFileSpec(
                     "encoder_model.onnx",
@@ -152,6 +152,11 @@ object OcrModelCatalog {
                     "decoder_model.onnx",
                     "https://huggingface.co/Cooper114/unimernet-onnx/resolve/main/small/decoder_model_quantized.onnx",
                     144_823_893L
+                ),
+                OcrModelFileSpec(
+                    "decoder_with_past_model.onnx",
+                    "https://huggingface.co/Cooper114/unimernet-onnx/resolve/main/small/decoder_with_past_model_quantized.onnx",
+                    138_075_003L
                 ),
                 OcrModelFileSpec(
                     "tokenizer.json",

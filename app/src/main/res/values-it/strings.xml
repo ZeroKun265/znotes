@@ -661,7 +661,7 @@
     <string name="ocr_desc_pix2text_pros">Veloce e bilanciato su telefoni/tablet; ottimo sull\'analisi matematica scritta a mano (∂, ∀, ∇, vettori, frazioni, frecce).</string>
     <string name="ocr_desc_pix2text_cons">L\'input quadrato 384×384 può comprimere equazioni molto larghe o matrici 3×3 fitte.</string>
     <string name="ocr_desc_unimernet_pros">Encoder largo 192×672 allo stato dell\'arte: eccelle su equazioni lunghe, multiriga, integrali e matrici/determinanti.</string>
-    <string name="ocr_desc_unimernet_cons">Download più grande (~212 MB), più RAM e decodifica più lenta rispetto a Pix2Text.</string>
+    <string name="ocr_desc_unimernet_cons">Download più grande (~350 MB con decoder KV-cache) e maggiore uso di RAM rispetto a Pix2Text.</string>
     <string name="ocr_desc_texlet_pros">Ultra-leggero (~21,6 MB) e rapidissimo su dispositivi datati o screenshot stampati puliti.</string>
     <string name="ocr_desc_texlet_cons">Precisione molto più bassa sulla scrittura a mano disordinata (spesso confonde ∂ o simboli complessi).</string>
 </resources>
