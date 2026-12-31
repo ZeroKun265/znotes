@@ -20,8 +20,12 @@ app/src/main/java/com/zerokun265/znotes/EditorActivity.kt: compact multi-tab/spl
 app/src/main/java/com/zerokun265/znotes/EditorSettingsSheet.kt: 4-tab in-editor settings sheet (Common, Canvas, Writing, More)
 app/src/main/java/com/zerokun265/znotes/EditorTabsHelper.kt: compact unified top bar (Back, open note tabs, Undo/Redo, Pages, Layers, Search, Settings)
 app/src/main/java/com/zerokun265/znotes/EditorToolbarHelper.kt: reorderable brush/tape/object tool strip with tap-again config popover
-app/src/main/java/com/zerokun265/znotes/FirstSetupActivity.kt: first-boot onboarding screen for choosing Nextcloud/WebDAV, Local Folder, Google Drive/OneDrive (coming soon), or offline mode
+app/src/main/java/com/zerokun265/znotes/FirstSetupActivity.kt: first-boot onboarding screen for choosing Nextcloud/WebDAV, Local Folder, Google Drive, OneDrive (coming soon), or offline mode
 app/src/main/java/com/zerokun265/znotes/FolderTreePanel.kt: collapsible left-side sidebar with Favorites, Unfiled, folder tree, and Trash
+app/src/main/java/com/zerokun265/znotes/GoogleDriveAuthClient.kt: pure-JDK FOSS Google OAuth 2.0 (RFC 8252 loopback + PKCE S256) login, refresh, and token revocation client
+app/src/main/java/com/zerokun265/znotes/GoogleDriveSyncTransport.kt: pure-JDK Google Drive REST API v3 sync transport (drive.file scope, auto token refresh, folder browser)
+app/src/main/java/com/zerokun265/znotes/GoogleDriveUiHelper.kt: Material 3 Google Drive one-tap OAuth setup dialog and interactive Drive folder picker
+app/src/main/java/com/zerokun265/znotes/GoogleOAuthRedirectActivity.kt: translucent custom-URI-scheme OAuth redirect receiver for Google Drive sign-in
 app/src/main/java/com/zerokun265/znotes/HomeActivity.kt: library screen with tree panel, favorites, grid/list, sort, batch selection, and create/import
 app/src/main/java/com/zerokun265/znotes/HomeAdapter.kt: RecyclerView adapter with grid/list styles, selection, and drag reorder
 app/src/main/java/com/zerokun265/znotes/HomeItemActions.kt: create menu and folder/note context-menu actions (including Favorites)
@@ -77,6 +81,7 @@ core/src/main/kotlin/com/zerokun265/znotes/core/DocumentExtractor.kt: pure-Kotli
 core/src/main/kotlin/com/zerokun265/znotes/core/DocumentTextHelper.kt: ZIP, XML, HTML-to-blocks, and pagination helpers
 core/src/main/kotlin/com/zerokun265/znotes/core/Eraser.kt: distance-to-segment stroke erasing (catches crossings mid-stroke)
 core/src/main/kotlin/com/zerokun265/znotes/core/FreenotesImporter.kt: pure-Kotlin importer for FreeNotes archives (.freenotes/.fn/.fnb/.zip, SVG, JSON, PDF)
+core/src/main/kotlin/com/zerokun265/znotes/core/GoogleDriveProtocol.kt: pure-Kotlin Google OAuth 2.0 PKCE builders and Drive REST API v3 query/JSON parsers
 core/src/main/kotlin/com/zerokun265/znotes/core/LassoSelector.kt: freehand polygon lasso selection and stroke/object transforms
 core/src/main/kotlin/com/zerokun265/znotes/core/Library.kt: Library create/rename/update/move/delete/trash/path/tag/favorite operations
 core/src/main/kotlin/com/zerokun265/znotes/core/LibraryCodec.kt: read/write library.json, reject newer version

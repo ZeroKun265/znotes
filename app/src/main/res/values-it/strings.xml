@@ -1070,6 +1070,7 @@
     <string name="setup_welcome_subtitle">Vuoi sincronizzare i tuoi quaderni tra più dispositivi? Scegli un metodo qui sotto oppure inizia subito offline.</string>
     <string name="setup_opt_nextcloud_sub">Accedi con Nextcloud o collega un server WebDAV e scegli la cartella di sync</string>
     <string name="setup_opt_local_sub">Sincronizza con una cartella locale per Syncthing, FolderSync o memoria esterna</string>
+    <string name="setup_opt_gdrive_sub">Sincronizza con Google Drive tramite OAuth 2.0 (nessun Play Services richiesto)</string>
     <string name="setup_opt_coming_soon_sub">Non ancora supportato — previsto in un prossimo aggiornamento</string>
     <string name="setup_badge_available">Disponibile</string>
     <string name="setup_badge_connected">✓ Connesso</string>
@@ -1078,4 +1079,26 @@
     <string name="setup_continue_without_sync">Continua senza sincronizzare</string>
     <string name="setup_skip_offline">Salta per ora (Usa offline)</string>
     <string name="setup_change_later_hint">Puoi configurare, cambiare o scollegare la sincronizzazione in qualsiasi momento dalle Impostazioni.</string>
+
+    <!-- Google Drive OAuth 2.0 Sync -->
+    <string name="sync_gdrive_desc">Si collega direttamente tramite Google Drive REST API v3 con OAuth 2.0 privato (drive.file — ZNotes accede solo alle cartelle e note che crea).</string>
+    <string name="sync_gdrive_client_id_label">Google OAuth Client ID (App desktop)</string>
+    <string name="sync_gdrive_client_id_hint">123456-abc.apps.googleusercontent.com</string>
+    <string name="sync_gdrive_client_secret_label">Client Secret (dal client OAuth desktop)</string>
+    <string name="sync_gdrive_client_secret_hint">GOCSPX-…</string>
+    <string name="sync_gdrive_setup_guide_btn">Come ottenere un Client ID</string>
+    <string name="sync_gdrive_setup_guide_title">Configurazione OAuth Google Cloud (1 minuto)</string>
+    <string name="sync_gdrive_setup_guide_body">Poiché ZNotes è 100% FOSS senza Google Play Services proprietari, puoi collegare gratuitamente il tuo OAuth Client ID di Google Cloud:\n\n1. Apri console.cloud.google.com e crea (o seleziona) un progetto.\n2. In API e servizi → Libreria, abilita “Google Drive API”.\n3. Nella schermata consenso OAuth, scegli Esterno e aggiungi la tua email Google tra gli Utenti di test.\n4. In Credenziali → Crea credenziali → ID client OAuth → scegli “App desktop”.\n5. Copia Client ID e Client Secret in ZNotes e tocca “Accedi con Google”.</string>
+    <string name="sync_gdrive_sign_in_btn">Accedi con Google</string>
+    <string name="sync_gdrive_reauth_btn">Ripeti accesso con Google</string>
+    <string name="sync_gdrive_signed_in_generic">Account Google</string>
+    <string name="sync_gdrive_signed_in_as">✓ Connesso come %1$s</string>
+    <string name="sync_gdrive_client_id_required">Inserisci prima il tuo Google OAuth Client ID (tocca “Come ottenere un Client ID” per la guida)</string>
+    <string name="sync_gdrive_login_success">✓ Accesso riuscito come %1$s — scegli una cartella o tocca Salva</string>
+    <string name="sync_gdrive_signin_first">Accedi prima con Google</string>
+    <string name="sync_gdrive_waiting_browser">Completa l\'accesso e consenti l\'accesso a Drive nel browser, poi torna a ZNotes…</string>
+    <string name="sync_gdrive_my_drive">Il mio Drive</string>
+    <string name="sync_gdrive_root_empty_hint">ZNotes vede solo le cartelle che crea (ambito privacy drive.file). Tocca sopra per creare una cartella “ZNotes” o + per un nome personalizzato.</string>
+    <string name="sync_gdrive_folder_row_title">Cartella di sync Google Drive</string>
+    <string name="sync_gdrive_advanced_toggle">Avanzate: Client ID OAuth personalizzato</string>
 </resources>

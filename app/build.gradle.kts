@@ -9,6 +9,7 @@ android {
         targetSdk = 36
         versionCode = 11
         versionName = "0.3"
+        manifestPlaceholders["gdriveOAuthScheme"] = "com.googleusercontent.apps.656853387859-dh7ta61plptcailvsbjlbo37llfadm3b"
     }
     buildTypes {
         release {

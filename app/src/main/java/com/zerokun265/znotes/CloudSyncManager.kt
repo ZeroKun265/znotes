@@ -8,6 +8,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import com.zerokun265.znotes.core.AppSettings
+import com.zerokun265.znotes.core.GoogleDriveItem
 import com.zerokun265.znotes.core.Library
 import com.zerokun265.znotes.core.LibraryCodec
 import com.zerokun265.znotes.core.LibraryMerger
@@ -72,9 +73,20 @@ object CloudSyncManager {
 
     fun isSyncing(): Boolean = syncing.get()
 
+    data class GoogleDriveCreds(
+        val clientId: String = "",
+        val clientSecret: String = "",
+        val accessToken: String = "",
+        val refreshToken: String = "",
+        val expiresAtMs: Long = 0L
+    ) {
+        val isSignedIn: Boolean get() = accessToken.isNotBlank() || refreshToken.isNotBlank()
+    }
+
     fun isConfigured(settings: AppSettings): Boolean = when (settings.syncProvider) {
         SyncProviderType.WEBDAV -> settings.syncWebDavUrl.isNotBlank()
         SyncProviderType.LOCAL_FOLDER -> settings.syncLocalFolderUri.isNotBlank()
+        SyncProviderType.GOOGLE_DRIVE -> settings.syncGoogleDriveEmail.isNotBlank() || settings.syncGoogleDriveFolderId.isNotBlank()
         SyncProviderType.NONE -> false
     }
 
@@ -87,11 +99,68 @@ object CloudSyncManager {
 
     @Synchronized
     fun saveWebDavCredentials(context: Context, password: String, viaNextcloudFlow: Boolean) {
+        val obj = readCredsJson(context) ?: JSONObject()
+        obj.put("webdav_password", password)
+        obj.put("via_login_flow", viaNextcloudFlow)
+        writeCredsJson(context, obj)
+    }
+
+    @Synchronized
+    fun saveGoogleDriveCredentials(context: Context, creds: GoogleDriveCreds) {
+        val obj = readCredsJson(context) ?: JSONObject()
+        obj.put("gdrive_client_id", creds.clientId)
+        obj.put("gdrive_client_secret", creds.clientSecret)
+        obj.put("gdrive_access_token", creds.accessToken)
+        obj.put("gdrive_refresh_token", creds.refreshToken)
+        obj.put("gdrive_expires_at_ms", creds.expiresAtMs)
+        writeCredsJson(context, obj)
+    }
+
+    @Synchronized
+    fun loadGoogleDriveCredentials(context: Context): GoogleDriveCreds {
+        val obj = readCredsJson(context) ?: return GoogleDriveCreds(
+            clientId = GoogleDriveAuthClient.DEFAULT_CLIENT_ID,
+            clientSecret = GoogleDriveAuthClient.DEFAULT_CLIENT_SECRET
+        )
+        return GoogleDriveCreds(
+            clientId = obj.optString("gdrive_client_id", "").ifBlank { GoogleDriveAuthClient.DEFAULT_CLIENT_ID },
+            clientSecret = obj.optString("gdrive_client_secret", "").ifBlank { GoogleDriveAuthClient.DEFAULT_CLIENT_SECRET },
+            accessToken = obj.optString("gdrive_access_token", ""),
+            refreshToken = obj.optString("gdrive_refresh_token", ""),
+            expiresAtMs = obj.optLong("gdrive_expires_at_ms", 0L)
+        )
+    }
+
+    @Synchronized
+    fun getValidGoogleAccessToken(context: Context, forceRefresh: Boolean = false): String {
+        val appCtx = context.applicationContext
+        val creds = loadGoogleDriveCredentials(appCtx)
+        val now = System.currentTimeMillis()
+        if (!forceRefresh && creds.accessToken.isNotBlank() && now < creds.expiresAtMs - 60_000L) {
+            return creds.accessToken
+        }
+        if (creds.refreshToken.isBlank()) {
+            if (!forceRefresh && creds.accessToken.isNotBlank()) return creds.accessToken
+            throw IllegalStateException("Google Drive session expired — please sign in again")
+        }
+        val refreshed = GoogleDriveAuthClient.refreshAccessToken(
+            clientId = creds.clientId,
+            clientSecret = creds.clientSecret,
+            refreshToken = creds.refreshToken
+        ).getOrThrow()
+        val updated = creds.copy(
+            accessToken = refreshed.accessToken,
+            refreshToken = refreshed.refreshToken ?: creds.refreshToken,
+            expiresAtMs = System.currentTimeMillis() + (refreshed.expiresInSec * 1000L)
+        )
+        saveGoogleDriveCredentials(appCtx, updated)
+        return updated.accessToken
+    }
+
+    @Synchronized
+    private fun writeCredsJson(context: Context, obj: JSONObject) {
         val f = File(context.applicationContext.filesDir, CREDS_FILE)
-        val payload = JSONObject()
-            .put("webdav_password", password)
-            .put("via_login_flow", viaNextcloudFlow)
-            .toString()
+        val payload = obj.toString()
         val encrypted = encryptWithKeystore(payload.toByteArray(Charsets.UTF_8))
         val storedJson = if (encrypted != null) {
             JSONObject()
@@ -191,6 +260,22 @@ object CloudSyncManager {
         }
     }
 
+    /** Disconnects Google Drive sync, revoking the OAuth token best-effort before clearing local credentials. */
+    fun disconnectGoogleDriveAsync(context: Context, onDone: () -> Unit) {
+        val appCtx = context.applicationContext
+        val creds = loadGoogleDriveCredentials(appCtx)
+        val tokenToRevoke = creds.refreshToken.ifBlank { creds.accessToken }
+        clearStateAndCredentials(appCtx)
+        if (tokenToRevoke.isNotBlank()) {
+            uiNetExecutor.execute {
+                GoogleDriveAuthClient.revokeToken(tokenToRevoke)
+                mainHandler.post { onDone() }
+            }
+        } else {
+            mainHandler.post { onDone() }
+        }
+    }
+
     @Synchronized
     fun resetSyncState(context: Context) {
         val dir = context.applicationContext.filesDir
@@ -212,8 +297,137 @@ object CloudSyncManager {
             if (settings.syncLocalFolderUri.isBlank()) null
             else LocalFolderSyncTransport(context.applicationContext, Uri.parse(settings.syncLocalFolderUri))
         }
+        SyncProviderType.GOOGLE_DRIVE -> {
+            val appCtx = context.applicationContext
+            if (!loadGoogleDriveCredentials(appCtx).isSignedIn) null
+            else GoogleDriveSyncTransport(
+                configuredFolderId = settings.syncGoogleDriveFolderId,
+                configuredFolderName = settings.syncGoogleDriveFolderName.ifBlank { "ZNotes" },
+                getAccessToken = { force -> getValidGoogleAccessToken(appCtx, force) },
+                onRootFolderResolved = { resolvedId ->
+                    val sStore = SettingsStore(appCtx)
+                    val cur = sStore.load()
+                    if (cur.syncProvider == SyncProviderType.GOOGLE_DRIVE && cur.syncGoogleDriveFolderId != resolvedId) {
+                        sStore.save(cur.copy(syncGoogleDriveFolderId = resolvedId))
+                    }
+                }
+            )
+        }
         SyncProviderType.NONE -> null
     }
+
+    fun runGoogleOAuthSessionAsync(
+        session: GoogleDriveAuthClient.LoopbackOAuthSession,
+        onResult: (Result<GoogleDriveAuthClient.AuthResult>) -> Unit
+    ) {
+        uiNetExecutor.execute {
+            val res = session.awaitAuthorizationBlocking()
+            mainHandler.post { onResult(res) }
+        }
+    }
+
+    fun testGoogleDriveAsync(
+        context: Context,
+        creds: GoogleDriveCreds,
+        folderId: String,
+        folderName: String,
+        onResult: (Result<String>) -> Unit
+    ) {
+        val appCtx = context.applicationContext
+        uiNetExecutor.execute {
+            val res = runCatching {
+                val transport = GoogleDriveSyncTransport(
+                    configuredFolderId = folderId,
+                    configuredFolderName = folderName.ifBlank { "ZNotes" },
+                    getAccessToken = { force ->
+                        val now = System.currentTimeMillis()
+                        if (!force && creds.accessToken.isNotBlank() && now < creds.expiresAtMs - 60_000L) {
+                            creds.accessToken
+                        } else if (creds.refreshToken.isNotBlank()) {
+                            val fresh = GoogleDriveAuthClient.refreshAccessToken(
+                                creds.clientId, creds.clientSecret, creds.refreshToken
+                            ).getOrThrow()
+                            saveGoogleDriveCredentials(
+                                appCtx,
+                                creds.copy(
+                                    accessToken = fresh.accessToken,
+                                    refreshToken = fresh.refreshToken ?: creds.refreshToken,
+                                    expiresAtMs = System.currentTimeMillis() + (fresh.expiresInSec * 1000L)
+                                )
+                            )
+                            fresh.accessToken
+                        } else {
+                            creds.accessToken.ifBlank {
+                                throw IllegalStateException("Please sign in with Google first")
+                            }
+                        }
+                    }
+                )
+                transport.testConnection().getOrThrow()
+            }
+            mainHandler.post { onResult(res) }
+        }
+    }
+
+    fun listGoogleDriveFoldersAsync(
+        context: Context,
+        creds: GoogleDriveCreds,
+        parentId: String = "root",
+        onResult: (Result<List<GoogleDriveItem>>) -> Unit
+    ) {
+        val appCtx = context.applicationContext
+        uiNetExecutor.execute {
+            val res = runCatching {
+                val transport = buildTempGoogleTransport(appCtx, creds)
+                transport.listSubfolders(parentId).getOrThrow()
+            }
+            mainHandler.post { onResult(res) }
+        }
+    }
+
+    fun createGoogleDriveFolderAsync(
+        context: Context,
+        creds: GoogleDriveCreds,
+        name: String,
+        parentId: String = "root",
+        onResult: (Result<GoogleDriveItem>) -> Unit
+    ) {
+        val appCtx = context.applicationContext
+        uiNetExecutor.execute {
+            val res = runCatching {
+                val transport = buildTempGoogleTransport(appCtx, creds)
+                transport.createSubfolder(name, parentId).getOrThrow()
+            }
+            mainHandler.post { onResult(res) }
+        }
+    }
+
+    private fun buildTempGoogleTransport(appCtx: Context, creds: GoogleDriveCreds): GoogleDriveSyncTransport =
+        GoogleDriveSyncTransport(
+            configuredFolderId = "",
+            configuredFolderName = "ZNotes",
+            getAccessToken = { force ->
+                val now = System.currentTimeMillis()
+                if (!force && creds.accessToken.isNotBlank() && now < creds.expiresAtMs - 60_000L) {
+                    creds.accessToken
+                } else if (creds.refreshToken.isNotBlank()) {
+                    val fresh = GoogleDriveAuthClient.refreshAccessToken(
+                        creds.clientId, creds.clientSecret, creds.refreshToken
+                    ).getOrThrow()
+                    saveGoogleDriveCredentials(
+                        appCtx,
+                        creds.copy(
+                            accessToken = fresh.accessToken,
+                            refreshToken = fresh.refreshToken ?: creds.refreshToken,
+                            expiresAtMs = System.currentTimeMillis() + (fresh.expiresInSec * 1000L)
+                        )
+                    )
+                    fresh.accessToken
+                } else {
+                    creds.accessToken.ifBlank { throw IllegalStateException("Please sign in with Google first") }
+                }
+            }
+        )
 
     fun testWebDavAsync(
         serverUrl: String,

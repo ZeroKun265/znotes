@@ -123,6 +123,8 @@ class FirstSetupActivity : AppCompatActivity() {
 
         val isWebDavConnected = settings.syncProvider == SyncProviderType.WEBDAV && settings.syncWebDavUrl.isNotBlank()
         val isLocalConnected = settings.syncProvider == SyncProviderType.LOCAL_FOLDER && settings.syncLocalFolderUri.isNotBlank()
+        val isGDriveConnected = settings.syncProvider == SyncProviderType.GOOGLE_DRIVE &&
+            CloudSyncManager.loadGoogleDriveCredentials(this).isSignedIn
 
         // 1. Nextcloud / WebDAV
         contentColumn.addView(buildSyncOptionCard(
@@ -195,20 +197,57 @@ class FirstSetupActivity : AppCompatActivity() {
             pickSyncFolderLauncher.launch(null)
         })
 
-        // 3. Google Drive (coming soon)
+        // 3. Google Drive
         contentColumn.addView(buildSyncOptionCard(
             iconRes = R.drawable.ic_cloud,
             title = "Google Drive",
-            subtitle = getString(R.string.setup_opt_coming_soon_sub),
-            badgeText = getString(R.string.setup_badge_coming_soon),
-            badgeBg = surfaceVariant,
-            badgeFg = onVar,
-            iconTint = onVar,
+            subtitle = if (isGDriveConnected) {
+                GoogleDriveUiHelper.formatConnectionSummary(this, settings)
+            } else {
+                getString(R.string.setup_opt_gdrive_sub)
+            },
+            badgeText = getString(if (isGDriveConnected) R.string.setup_badge_connected else R.string.setup_badge_available),
+            badgeBg = if (isGDriveConnected) Color.parseColor("#1A059669") else primaryContainer,
+            badgeFg = if (isGDriveConnected) Color.parseColor("#FF059669") else onPrimaryContainer,
+            iconTint = if (isGDriveConnected) Color.parseColor("#FF059669") else primary,
             cardBg = surfaceContainer,
-            strokeColor = outline,
-            dimmed = true
+            strokeColor = if (isGDriveConnected) Color.parseColor("#FF059669") else outline,
+            dimmed = false
         ) {
-            SettingsDialogs.showCloudPlaceholder(this, "Google Drive", getString(R.string.cloud_gdrive_detail))
+            GoogleDriveUiHelper.showConfigDialog(
+                context = this,
+                settings = settings,
+                onSave = { creds, email, folderId, folderName ->
+                    CloudSyncManager.saveGoogleDriveCredentials(this, creds)
+                    CloudSyncManager.resetSyncState(this)
+                    settings = settings.copy(
+                        syncProvider = SyncProviderType.GOOGLE_DRIVE,
+                        syncGoogleDriveEmail = email,
+                        syncGoogleDriveFolderId = folderId,
+                        syncGoogleDriveFolderName = folderName,
+                        syncAutoOnLaunch = true,
+                        syncAutoOnSave = true,
+                        syncLastStatus = ""
+                    )
+                    store.save(settings)
+                    render()
+                    runInitialSyncAndFinish()
+                },
+                onDisconnect = {
+                    CloudSyncManager.disconnectGoogleDriveAsync(this) {
+                        if (isFinishing || isDestroyed) return@disconnectGoogleDriveAsync
+                        settings = settings.copy(
+                            syncProvider = SyncProviderType.NONE,
+                            syncGoogleDriveEmail = "",
+                            syncGoogleDriveFolderId = "",
+                            syncLastTimestampMs = 0L,
+                            syncLastStatus = ""
+                        )
+                        store.save(settings)
+                        render()
+                    }
+                }
+            )
         })
 
         // 4. Microsoft OneDrive (coming soon)

@@ -401,10 +401,77 @@ class SettingsActivity : AppCompatActivity() {
                 addView(ui.divider())
             }
 
-            addView(ui.actionRow("Google Drive", getString(R.string.not_connected), R.drawable.ic_cloud) {
-                SettingsDialogs.showCloudPlaceholder(this@SettingsActivity, "Google Drive", getString(R.string.cloud_gdrive_detail))
+            val gdriveSub = GoogleDriveUiHelper.formatConnectionSummary(this@SettingsActivity, settings)
+            addView(ui.actionRow("Google Drive", gdriveSub, R.drawable.ic_cloud) {
+                GoogleDriveUiHelper.showConfigDialog(
+                    context = this@SettingsActivity,
+                    settings = settings,
+                    onSave = { creds, email, folderId, folderName ->
+                        val targetChanged = settings.syncProvider != SyncProviderType.GOOGLE_DRIVE ||
+                            settings.syncGoogleDriveEmail != email ||
+                            settings.syncGoogleDriveFolderId != folderId ||
+                            settings.syncGoogleDriveFolderName != folderName
+                        CloudSyncManager.saveGoogleDriveCredentials(this@SettingsActivity, creds)
+                        if (targetChanged) CloudSyncManager.resetSyncState(this@SettingsActivity)
+                        updateSettings(
+                            settings.copy(
+                                syncProvider = SyncProviderType.GOOGLE_DRIVE,
+                                syncGoogleDriveEmail = email,
+                                syncGoogleDriveFolderId = folderId,
+                                syncGoogleDriveFolderName = folderName,
+                                syncLastStatus = ""
+                            ),
+                            recreateUi = true
+                        )
+                        Toast.makeText(this@SettingsActivity, getString(R.string.sync_configured_toast), Toast.LENGTH_SHORT).show()
+                    },
+                    onDisconnect = {
+                        CloudSyncManager.disconnectGoogleDriveAsync(this@SettingsActivity) {
+                            if (isFinishing || isDestroyed) return@disconnectGoogleDriveAsync
+                            updateSettings(
+                                settings.copy(
+                                    syncProvider = SyncProviderType.NONE,
+                                    syncGoogleDriveEmail = "",
+                                    syncGoogleDriveFolderId = "",
+                                    syncLastTimestampMs = 0L,
+                                    syncLastStatus = ""
+                                ),
+                                recreateUi = true
+                            )
+                            Toast.makeText(this@SettingsActivity, getString(R.string.sync_disconnected_toast), Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                )
             })
             addView(ui.divider())
+
+            if (settings.syncProvider == SyncProviderType.GOOGLE_DRIVE && CloudSyncManager.loadGoogleDriveCredentials(this@SettingsActivity).isSignedIn) {
+                addView(ui.actionRow(
+                    getString(R.string.sync_gdrive_folder_row_title),
+                    SyncUiHelper.formatRemoteFolderDisplay(this@SettingsActivity, settings.syncGoogleDriveFolderName),
+                    R.drawable.ic_folder
+                ) {
+                    GoogleDriveUiHelper.showFolderPickerDialog(
+                        context = this@SettingsActivity,
+                        creds = CloudSyncManager.loadGoogleDriveCredentials(this@SettingsActivity)
+                    ) { folderId, folderName ->
+                        if (folderId != settings.syncGoogleDriveFolderId || folderName != settings.syncGoogleDriveFolderName) {
+                            CloudSyncManager.resetSyncState(this@SettingsActivity)
+                            updateSettings(
+                                settings.copy(
+                                    syncGoogleDriveFolderId = folderId,
+                                    syncGoogleDriveFolderName = folderName,
+                                    syncLastStatus = ""
+                                ),
+                                recreateUi = true
+                            )
+                            Toast.makeText(this@SettingsActivity, getString(R.string.sync_folder_updated_toast), Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                })
+                addView(ui.divider())
+            }
+
             addView(ui.actionRow("Microsoft OneDrive", getString(R.string.not_connected), R.drawable.ic_cloud) {
                 SettingsDialogs.showCloudPlaceholder(this@SettingsActivity, "OneDrive", getString(R.string.cloud_onedrive_detail))
             })

@@ -61,6 +61,7 @@ object SyncUiHelper {
         val providerName = when (settings.syncProvider) {
             SyncProviderType.WEBDAV -> if (CloudSyncManager.isNextcloudLoginFlow(context)) "Nextcloud" else "Nextcloud / WebDAV"
             SyncProviderType.LOCAL_FOLDER -> settings.syncLocalFolderLabel.ifBlank { context.getString(R.string.sync_local_folder_title) }
+            SyncProviderType.GOOGLE_DRIVE -> "Google Drive"
             SyncProviderType.NONE -> return context.getString(R.string.not_connected)
         }
         if (settings.syncLastTimestampMs <= 0L) {

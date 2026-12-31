@@ -7,7 +7,8 @@ import kotlinx.serialization.json.Json
 enum class SyncProviderType {
     NONE,
     WEBDAV,
-    LOCAL_FOLDER
+    LOCAL_FOLDER,
+    GOOGLE_DRIVE
 }
 
 @Serializable

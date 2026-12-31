@@ -264,4 +264,86 @@ class SyncEngineCoreTest {
         assertEquals(4096L, file.contentLength)
         assertEquals("\"abc123\"", file.etag)
     }
+
+    @Test
+    fun googleDriveProtocolBuildsOAuthUrlsQueriesAndParsesResponses() {
+        val authUrl = GoogleDriveProtocol.buildAuthorizationUrl(
+            clientId = "12345.apps.googleusercontent.com",
+            redirectUri = "http://127.0.0.1:45678/oauth2callback",
+            codeChallenge = "challenge_abc",
+            state = "state_xyz"
+        )
+        assertTrue(authUrl.startsWith(GoogleDriveProtocol.AUTH_ENDPOINT))
+        assertTrue(authUrl.contains("code_challenge=challenge_abc"))
+        assertTrue(authUrl.contains("code_challenge_method=S256"))
+        assertTrue(authUrl.contains("access_type=offline"))
+
+        val cb = GoogleDriveProtocol.parseOAuthCallbackQuery(
+            "/oauth2callback?code=4%2F0AfJoh&state=state_xyz&scope=drive.file"
+        )
+        assertEquals("4/0AfJoh", cb.code)
+        assertEquals("state_xyz", cb.state)
+        assertNull(cb.error)
+
+        assertEquals(
+            "com.googleusercontent.apps.656853387859-abc",
+            GoogleDriveProtocol.androidCustomScheme("656853387859-abc.apps.googleusercontent.com")
+        )
+        assertEquals(
+            "com.googleusercontent.apps.656853387859-abc:/oauth2redirect",
+            GoogleDriveProtocol.androidCustomSchemeRedirectUri("656853387859-abc.apps.googleusercontent.com")
+        )
+        val deepCb = GoogleDriveProtocol.parseOAuthCallbackQuery(
+            "com.googleusercontent.apps.656853387859-abc:/oauth2redirect?code=4%2F0Deep&state=st99"
+        )
+        assertEquals("4/0Deep", deepCb.code)
+        assertEquals("st99", deepCb.state)
+
+        val tok = GoogleDriveProtocol.parseTokenResponse(
+            """{"access_token":"ya29.abc","refresh_token":"1//0gdef","expires_in":3599,"token_type":"Bearer"}"""
+        )
+        assertEquals("ya29.abc", tok?.accessToken)
+        assertEquals("1//0gdef", tok?.refreshToken)
+        assertEquals(3599L, tok?.expiresInSec)
+
+        val user = GoogleDriveProtocol.parseDriveAboutUser(
+            """{"user":{"emailAddress":"alice@gmail.com","displayName":"Alice"}}"""
+        )
+        assertEquals("alice@gmail.com", user?.email)
+        assertEquals("Alice", user?.displayName)
+
+        val q = GoogleDriveProtocol.buildChildQuery(
+            parentId = "root",
+            name = "Alice's Notes",
+            mimeType = GoogleDriveProtocol.FOLDER_MIME_TYPE
+        )
+        assertEquals(
+            "'root' in parents and trashed = false and name = 'Alice\\'s Notes' and mimeType = 'application/vnd.google-apps.folder'",
+            q
+        )
+
+        val listPage = GoogleDriveProtocol.parseFileListPage(
+            """{
+                "nextPageToken":"pg2",
+                "files":[
+                    {"id":"f1","name":"ZNotes","mimeType":"application/vnd.google-apps.folder"},
+                    {"id":"n1","name":"abc.onote","mimeType":"application/octet-stream","size":"2048"}
+                ]
+            }"""
+        )
+        assertEquals("pg2", listPage.nextPageToken)
+        assertEquals(2, listPage.files.size)
+        assertTrue(listPage.files[0].isFolder)
+        assertEquals("abc.onote", listPage.files[1].name)
+        assertEquals(2048L, listPage.files[1].sizeBytes)
+
+        assertEquals(
+            "Invalid grant",
+            GoogleDriveProtocol.parseErrorMessage("""{"error":"invalid_grant","error_description":"Invalid grant"}""")
+        )
+        assertEquals(
+            "File not found",
+            GoogleDriveProtocol.parseErrorMessage("""{"error":{"code":404,"message":"File not found"}}""")
+        )
+    }
 }
