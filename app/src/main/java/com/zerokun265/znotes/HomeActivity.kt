@@ -88,6 +88,7 @@ class HomeActivity : AppCompatActivity() {
     private var activeDragMove: Boolean = false
     private var pendingExportNotes: List<Note> = emptyList()
     private var pendingExportFormat: BatchExportFormat = BatchExportFormat.PDF
+    private var pendingExportOptions: ExportRenderOptions = ExportRenderOptions()
 
     private data class HomeDragPayload(
         val folderIds: Set<String>,
@@ -184,22 +185,35 @@ class HomeActivity : AppCompatActivity() {
     }
     private val batchExportPdfLauncher = registerForActivityResult(CreateDocument("application/pdf")) { uri ->
         val note = pendingExportNotes.firstOrNull() ?: return@registerForActivityResult
+        val opts = pendingExportOptions
         if (uri != null) runBatchExport {
             val spec = com.zerokun265.znotes.core.TemplateSpec(note.template, note.patternSpacing,
                 ColorHex.parse(note.patternColor), ColorHex.parse(note.paperColor))
-            DocumentExporter.exportPdf(this, uri, store.loadDoc(note.id, note.kind, spec), appSettings.highlighterBlendMode)
+            DocumentExporter.exportPdf(
+                this, uri, store.loadDoc(note.id, note.kind, spec), appSettings.highlighterBlendMode,
+                includeAnnotations = opts.includeAnnotations,
+                includePattern = opts.includePattern,
+                includePdfBackground = opts.includePdfBackground
+            )
         }
     }
     private val batchExportSvgLauncher = registerForActivityResult(CreateDocument("image/svg+xml")) { uri ->
         val note = pendingExportNotes.firstOrNull() ?: return@registerForActivityResult
+        val opts = pendingExportOptions
         if (uri != null) runBatchExport {
             val spec = com.zerokun265.znotes.core.TemplateSpec(note.template, note.patternSpacing,
                 ColorHex.parse(note.patternColor), ColorHex.parse(note.paperColor))
-            DocumentExporter.exportNotebookSvg(this, uri, store.loadDoc(note.id, note.kind, spec), appSettings.highlighterBlendMode)
+            DocumentExporter.exportNotebookSvg(
+                this, uri, store.loadDoc(note.id, note.kind, spec), appSettings.highlighterBlendMode,
+                includeAnnotations = opts.includeAnnotations,
+                includePattern = opts.includePattern,
+                includePdfBackground = opts.includePdfBackground
+            )
         }
     }
     private val batchExportZipLauncher = registerForActivityResult(CreateDocument("application/zip")) { uri ->
         val notes = pendingExportNotes
+        val opts = pendingExportOptions
         if (uri != null && notes.isNotEmpty()) runBatchExport {
             if (notes.size == 1 && pendingExportFormat == BatchExportFormat.ONOTE) {
                 val n = notes.first()
@@ -207,7 +221,7 @@ class HomeActivity : AppCompatActivity() {
                     ColorHex.parse(n.patternColor), ColorHex.parse(n.paperColor))
                 DocumentExporter.exportOnote(this, uri, store.loadDoc(n.id, n.kind, spec))
             } else {
-                DocumentExporter.exportBatchZip(this, uri, store, notes, pendingExportFormat, appSettings.highlighterBlendMode)
+                DocumentExporter.exportBatchZip(this, uri, store, notes, pendingExportFormat, appSettings.highlighterBlendMode, opts)
             }
         }
     }
@@ -886,18 +900,21 @@ class HomeActivity : AppCompatActivity() {
             library = library,
             selectedFolders = folders,
             selectedNotes = notes,
-            onPickSingle = { single, format ->
+            defaultHidePattern = appSettings.hideBackgroundPattern,
+            onPickSingle = { single, format, opts ->
                 pendingExportNotes = listOf(single)
                 pendingExportFormat = format
+                pendingExportOptions = opts
                 when (format) {
                     BatchExportFormat.PDF -> batchExportPdfLauncher.launch("${single.title}.pdf")
                     BatchExportFormat.SVG -> batchExportSvgLauncher.launch("${single.title}.svg")
                     BatchExportFormat.ONOTE -> batchExportZipLauncher.launch("${single.title}.onote")
                 }
             },
-            onPickZip = { list, format ->
+            onPickZip = { list, format, opts ->
                 pendingExportNotes = list
                 pendingExportFormat = format
+                pendingExportOptions = opts
                 batchExportZipLauncher.launch("znotes-export.zip")
             }
         )

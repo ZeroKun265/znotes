@@ -919,21 +919,32 @@ class CanvasDocumentModel {
     /** Pastes clipboard strokes or objects centered at `(pageX, pageY)` on [targetPageIdx]. */
     fun pasteClipboardAt(targetPageIdx: Int, pageX: Float, pageY: Float): Boolean {
         val payload = clipboard ?: return false
-        if (payload.strokes.isEmpty() && payload.objects.isEmpty()) return false
+        return pasteItemsAt(targetPageIdx, pageX, pageY, payload.strokes, payload.objects)
+    }
+
+    /** Pastes arbitrary vector strokes & objects (e.g. a saved vector sticker snippet) centered at `(pageX, pageY)`. */
+    fun pasteItemsAt(
+        targetPageIdx: Int,
+        pageX: Float,
+        pageY: Float,
+        strokes: List<Stroke>,
+        objects: List<PageObject>
+    ): Boolean {
+        if (strokes.isEmpty() && objects.isEmpty()) return false
         val page = currentPages.getOrNull(targetPageIdx) ?: return false
         if (isActiveLayerLocked(targetPageIdx)) return false
 
         var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE
         var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
-        payload.strokes.forEach { s -> s.points.forEach { p -> minX = minOf(minX, p.x); minY = minOf(minY, p.y); maxX = maxOf(maxX, p.x); maxY = maxOf(maxY, p.y) } }
-        payload.objects.forEach { o -> minX = minOf(minX, o.x); minY = minOf(minY, o.y); maxX = maxOf(maxX, o.x + o.effectiveWidth()); maxY = maxOf(maxY, o.y + o.effectiveHeight()) }
+        strokes.forEach { s -> s.points.forEach { p -> minX = minOf(minX, p.x); minY = minOf(minY, p.y); maxX = maxOf(maxX, p.x); maxY = maxOf(maxY, p.y) } }
+        objects.forEach { o -> minX = minOf(minX, o.x); minY = minOf(minY, o.y); maxX = maxOf(maxX, o.x + o.effectiveWidth()); maxY = maxOf(maxY, o.y + o.effectiveHeight()) }
         val dx = pageX - (minX + maxX) * 0.5f
         val dy = pageY - (minY + maxY) * 0.5f
 
         val before = PageSnapshot(page.strokes, page.objects)
         val layerId = page.activeLayerId
-        val pastedStrokes = payload.strokes.map { LassoSelector.translateStroke(it, dx, dy).copy(layerId = layerId) }
-        val pastedObjects = payload.objects.map {
+        val pastedStrokes = strokes.map { LassoSelector.translateStroke(it, dx, dy).copy(layerId = layerId) }
+        val pastedObjects = objects.map {
             LassoSelector.translateObject(it, dx, dy).copy(id = UUID.randomUUID().toString(), layerId = layerId)
         }
         val updated = page.copy(strokes = page.strokes + pastedStrokes, objects = page.objects + pastedObjects)

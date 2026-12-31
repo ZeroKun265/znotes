@@ -42,7 +42,7 @@ class CanvasViewport {
     var panY = 0f
     var ready = false
 
-    // Taller full-screen-spanning rotatable ruler state in screen coordinates
+    // Taller full-screen-spanning rotatable ruler state (screen-anchored or page-pinned)
     var rulerVisible = false
     var rulerCenterX = 520f
     var rulerCenterY = 440f
@@ -50,6 +50,42 @@ class CanvasViewport {
     var rulerLength = 2600f
     var rulerThickness = 132f
     var rulerMetric = true
+    var rulerPinned = false
+    var rulerWorldX = 0f
+    var rulerWorldY = 0f
+
+    fun effectiveRulerCenter(): Pair<Float, Float> = if (rulerPinned) {
+        (panX + rulerWorldX * zoom) to (panY + rulerWorldY * zoom)
+    } else {
+        rulerCenterX to rulerCenterY
+    }
+
+    fun toggleRulerPinned(): Boolean {
+        if (!rulerPinned) {
+            rulerWorldX = (rulerCenterX - panX) / zoom.coerceAtLeast(0.05f)
+            rulerWorldY = (rulerCenterY - panY) / zoom.coerceAtLeast(0.05f)
+            rulerPinned = true
+        } else {
+            val (sx, sy) = effectiveRulerCenter()
+            rulerCenterX = sx
+            rulerCenterY = sy
+            rulerPinned = false
+        }
+        return rulerPinned
+    }
+
+    fun moveRulerByScreenDelta(dx: Float, dy: Float, viewW: Int, viewH: Int) {
+        if (rulerPinned) {
+            val z = zoom.coerceAtLeast(0.05f)
+            rulerWorldX += dx / z
+            rulerWorldY += dy / z
+            rulerCenterX = panX + rulerWorldX * zoom
+            rulerCenterY = panY + rulerWorldY * zoom
+        } else {
+            rulerCenterX = (rulerCenterX + dx).coerceIn(80f, (viewW - 80f).coerceAtLeast(100f))
+            rulerCenterY = (rulerCenterY + dy).coerceIn(80f, (viewH - 80f).coerceAtLeast(100f))
+        }
+    }
 
     private var isPanning = false
     private var lastFocusX = 0f
@@ -275,8 +311,9 @@ class CanvasViewport {
     // ---- Rotatable Full-Screen Ruler Geometry ----
 
     fun screenToRulerLocal(sx: Float, sy: Float): Pair<Float, Float> {
-        val dx = sx - rulerCenterX
-        val dy = sy - rulerCenterY
+        val (rcx, rcy) = effectiveRulerCenter()
+        val dx = sx - rcx
+        val dy = sy - rcy
         val rad = Math.toRadians((-rulerAngleDeg).toDouble())
         val c = cos(rad).toFloat()
         val s = sin(rad).toFloat()
@@ -284,10 +321,16 @@ class CanvasViewport {
     }
 
     fun rulerLocalToScreen(lx: Float, ly: Float): Pair<Float, Float> {
+        val (rcx, rcy) = effectiveRulerCenter()
         val rad = Math.toRadians(rulerAngleDeg.toDouble())
         val c = cos(rad).toFloat()
         val s = sin(rad).toFloat()
-        return (rulerCenterX + lx * c - ly * s) to (rulerCenterY + lx * s + ly * c)
+        return (rcx + lx * c - ly * s) to (rcy + lx * s + ly * c)
+    }
+
+    fun hitTestRulerPinHandle(sx: Float, sy: Float): Boolean {
+        val (lx, ly) = screenToRulerLocal(sx, sy)
+        return hypot((lx - PIN_HANDLE_LOCAL_X).toDouble(), ly.toDouble()) <= 44.0
     }
 
     fun hitTestRulerRotateHandle(sx: Float, sy: Float): Boolean {
@@ -895,8 +938,9 @@ class CanvasViewport {
     private fun drawRuler(canvas: Canvas) {
         val halfL = rulerLength * 0.5f
         val halfH = rulerThickness * 0.5f
+        val (rcx, rcy) = effectiveRulerCenter()
         canvas.save()
-        canvas.translate(rulerCenterX, rulerCenterY)
+        canvas.translate(rcx, rcy)
         canvas.rotate(rulerAngleDeg)
 
         val rect = RectF(-halfL, -halfH, halfL, halfH)
@@ -950,6 +994,22 @@ class CanvasViewport {
         rulerTickPaint.textAlign = Paint.Align.CENTER
         canvas.drawText(degText, 0f, 8f, rulerTickPaint)
 
+        // Pin-to-page toggle handle on the left side of the center badge
+        val pinFill = if (rulerPinned) rulerAccentPaint else rulerBgPaint
+        canvas.drawCircle(PIN_HANDLE_LOCAL_X, 0f, 26f, pinFill)
+        canvas.drawCircle(PIN_HANDLE_LOCAL_X, 0f, 26f, rulerBorderPaint)
+        // Draw crisp vector pushpin glyph centered at (PIN_HANDLE_LOCAL_X, 0)
+        val px = PIN_HANDLE_LOCAL_X
+        canvas.drawLine(px - 8f, -10f, px + 8f, -10f, rulerTickPaint)
+        canvas.drawLine(px - 5f, -10f, px - 6f, 2f, rulerTickPaint)
+        canvas.drawLine(px + 5f, -10f, px + 6f, 2f, rulerTickPaint)
+        canvas.drawLine(px - 10f, 2f, px + 10f, 2f, rulerTickPaint)
+        canvas.drawLine(px, 2f, px, 13f, rulerTickPaint)
+        if (!rulerPinned) {
+            // Diagonal slash indicates unpinned (free screen-anchored)
+            canvas.drawLine(px - 11f, -11f, px + 11f, 11f, rulerTickPaint)
+        }
+
         // Reachable circular rotate handle right next to the center badge
         canvas.drawCircle(ROTATE_HANDLE_LOCAL_X, 0f, 26f, rulerAccentPaint)
         canvas.drawCircle(ROTATE_HANDLE_LOCAL_X, 0f, 26f, rulerBorderPaint)
@@ -969,6 +1029,7 @@ class CanvasViewport {
     }
 
     companion object {
+        private const val PIN_HANDLE_LOCAL_X = -104f
         private const val ROTATE_HANDLE_LOCAL_X = 104f
     }
 }

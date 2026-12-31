@@ -427,31 +427,93 @@ object PageRenderer {
         audioReplayClipId: String?,
         audioReplayPosMs: Long?
     ) {
-        // Render strictly layer-by-layer: below-ink objects -> layer strokes -> above-ink objects.
+        // Render layer-by-layer in multi-pass order (back -> front):
+        // 1. Images, stickers, shapes, sticky notes, links (!aboveInk)
+        // 2. Highlighters (so highlighters never wash out ink, LaTeX, or text boxes)
+        // 3. LaTeX & Text boxes (!aboveInk)
+        // 4. Ink / pen strokes (fountain, ballpoint, pencil — overlapping in creation order on top)
+        // 5. Explicitly above-ink objects (obj.aboveInk)
+        // 6. Study Tape (topmost so tape covers answers until revealed)
         page.layers.filter { it.id in visibleLayers }.forEach { layer ->
             val layerObjects = page.objects.filter { it.layerId == layer.id && it.id != hiddenObjectId }
+            val layerStrokes = page.strokes.filter { it.layerId == layer.id }
+            val liveMask = liveEraseMask?.takeIf { it.layerId == layer.id }
+
+            // Pass 1: Images, stickers, shapes, sticky notes, links
             for (obj in layerObjects) {
-                if (!obj.aboveInk) {
+                if (!obj.aboveInk && obj.kind != PageItemKind.TEXT && obj.kind != PageItemKind.LATEX) {
                     drawPageObjectWithMasks(canvas, obj, assetLookup, strokePaint, bitmapPaint, smartDarkInversion, liveEraseMask)
                 }
             }
-            val layerStrokes = page.strokes.filter { it.layerId == layer.id }
-            val liveMask = liveEraseMask?.takeIf { it.layerId == layer.id }
-            drawLayerStrokes(
-                canvas = canvas,
-                strokes = layerStrokes,
-                liveMask = liveMask,
-                strokePaint = strokePaint,
-                smartDarkInversion = smartDarkInversion,
-                allTapeRevealed = allTapeRevealed,
-                highlighterBlendMode = highlighterBlendMode,
-                audioReplayClipId = audioReplayClipId,
-                audioReplayPosMs = audioReplayPosMs
-            )
+
+            // Pass 2: Highlighters
+            val highlighterPass = layerStrokes.filter {
+                it.tool == Tool.HIGHLIGHTER ||
+                    (it.tool == Tool.ERASER && (it.eraserTarget == EraserTarget.ALL || it.eraserTarget == EraserTarget.HIGHLIGHTER))
+            }
+            if (highlighterPass.any { it.tool == Tool.HIGHLIGHTER }) {
+                drawLayerStrokes(
+                    canvas = canvas,
+                    strokes = highlighterPass,
+                    liveMask = liveMask,
+                    strokePaint = strokePaint,
+                    smartDarkInversion = smartDarkInversion,
+                    allTapeRevealed = allTapeRevealed,
+                    highlighterBlendMode = highlighterBlendMode,
+                    audioReplayClipId = audioReplayClipId,
+                    audioReplayPosMs = audioReplayPosMs
+                )
+            }
+
+            // Pass 3: LaTeX & Text boxes
+            for (obj in layerObjects) {
+                if (!obj.aboveInk && (obj.kind == PageItemKind.TEXT || obj.kind == PageItemKind.LATEX)) {
+                    drawPageObjectWithMasks(canvas, obj, assetLookup, strokePaint, bitmapPaint, smartDarkInversion, liveEraseMask)
+                }
+            }
+
+            // Pass 4: Pen / Ink strokes (Fountain, Ballpoint, Pencil)
+            val inkPass = layerStrokes.filter {
+                (it.tool != Tool.HIGHLIGHTER && it.tool != Tool.TAPE && it.tool != Tool.ERASER) ||
+                    (it.tool == Tool.ERASER && it.eraserTarget == EraserTarget.ALL)
+            }
+            if (inkPass.any { it.tool != Tool.ERASER }) {
+                drawLayerStrokes(
+                    canvas = canvas,
+                    strokes = inkPass,
+                    liveMask = liveMask,
+                    strokePaint = strokePaint,
+                    smartDarkInversion = smartDarkInversion,
+                    allTapeRevealed = allTapeRevealed,
+                    highlighterBlendMode = highlighterBlendMode,
+                    audioReplayClipId = audioReplayClipId,
+                    audioReplayPosMs = audioReplayPosMs
+                )
+            }
+
+            // Pass 5: Explicitly above-ink objects
             for (obj in layerObjects) {
                 if (obj.aboveInk) {
                     drawPageObjectWithMasks(canvas, obj, assetLookup, strokePaint, bitmapPaint, smartDarkInversion, liveEraseMask)
                 }
+            }
+
+            // Pass 6: Study Tape (topmost)
+            val tapePass = layerStrokes.filter {
+                it.tool == Tool.TAPE || (it.tool == Tool.ERASER && it.eraserTarget == EraserTarget.TAPE)
+            }
+            if (tapePass.any { it.tool == Tool.TAPE }) {
+                drawLayerStrokes(
+                    canvas = canvas,
+                    strokes = tapePass,
+                    liveMask = liveMask,
+                    strokePaint = strokePaint,
+                    smartDarkInversion = smartDarkInversion,
+                    allTapeRevealed = allTapeRevealed,
+                    highlighterBlendMode = highlighterBlendMode,
+                    audioReplayClipId = audioReplayClipId,
+                    audioReplayPosMs = audioReplayPosMs
+                )
             }
         }
     }

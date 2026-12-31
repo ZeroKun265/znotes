@@ -95,7 +95,7 @@ MyNotebook.onote (ZIP)
 | `cover` | `string` | Cover style (`"none"`, `"classic_navy"`, `"kraft"`, `"sky_grid"`, `"sage"`, `"terracotta"`, `"graphite"`, `"rose_pastel"`). |
 | `defaultTemplate` | `object` | Default template & page size for newly appended pages. |
 | `outlines` | `array` | Table-of-contents entries (also populated from imported PDF outlines). |
-| `audioClips` | `array` | Audio clip metadata referencing `assets/*.m4a`. |
+| `audioClips` | `array` | Audio clip metadata referencing `assets/*.m4a`, with optional `transcript` and `language` fields. |
 | `lockPinHash` | `string?` | Optional SHA-256 hex digest of the notebook PIN lock (`null` if unlocked). |
 
 *(Note: As of ZNotes v0.3-rc4, view preferences like `smartDarkInversion`, `autoAddPage`, `turnHorizontal`, and `twoPageSpread` are managed globally in `settings.json`, while the manifest fields remain preserved with defaults for full backward compatibility.)*

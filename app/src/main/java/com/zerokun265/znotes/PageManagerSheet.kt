@@ -63,11 +63,17 @@ object PageManagerSheet {
         onDuplicatePage: (Int) -> Unit,
         onDeletePage: (Int) -> Unit,
         onAddOutline: (Int) -> Unit,
-        onOutlinesChanged: (List<OutlineEntry>) -> Unit = {}
+        onOutlinesChanged: (List<OutlineEntry>) -> Unit = {},
+        onBatchDeletePages: (List<Int>) -> Unit = {},
+        onBatchDuplicatePages: (List<Int>) -> Unit = {},
+        onBatchRotatePages: (List<Int>) -> Unit = {},
+        onBatchToggleBookmarkPages: (List<Int>) -> Unit = {}
     ) {
         val dialog = BottomSheetDialog(context)
         var tab = BrowserTab.THUMBNAILS
         var currentOutlines = doc.outlines
+        var selectionMode = false
+        val selectedIndices = LinkedHashSet<Int>()
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             val p = UiUtils.dp(context, 14)
@@ -90,6 +96,28 @@ object PageManagerSheet {
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
+        lateinit var selectToggleBtn: MaterialButton
+        lateinit var batchBar: LinearLayout
+        lateinit var refreshList: () -> Unit
+        lateinit var refreshBatchBar: () -> Unit
+
+        selectToggleBtn = MaterialButton(context, null, MaterialR.attr.materialButtonTonalStyle).apply {
+            text = context.getString(R.string.action_select)
+            textSize = 12.5f
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = UiUtils.dp(context, 6)
+            }
+            setOnClickListener {
+                selectionMode = !selectionMode
+                if (!selectionMode) selectedIndices.clear()
+                if (selectionMode && tab != BrowserTab.THUMBNAILS && tab != BrowserTab.NOTES) {
+                    tab = BrowserTab.THUMBNAILS
+                }
+                refreshBatchBar()
+                refreshList()
+            }
+        }
+        header.addView(selectToggleBtn)
         header.addView(MaterialButton(context).apply {
             text = context.getString(R.string.add_page_chip)
             setOnClickListener {
@@ -103,6 +131,147 @@ object PageManagerSheet {
             }
         })
         root.addView(header)
+
+        // Batch selection action bar (shown when selectionMode is active)
+        val batchCountTv = TextView(context).apply {
+            textSize = 12.5f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurface, Color.BLACK))
+            setPadding(UiUtils.dp(context, 4), 0, UiUtils.dp(context, 8), 0)
+        }
+        val selectAllBtn = MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
+            textSize = 11.5f
+            minWidth = 0; minimumWidth = 0
+            setPadding(UiUtils.dp(context, 10), 0, UiUtils.dp(context, 10), 0)
+            setOnClickListener {
+                val visibleIndices = doc.pages.mapIndexed { i, p -> i to p }
+                    .filter { (_, p) -> tab == BrowserTab.THUMBNAILS || p.hasAnnotations() }
+                    .map { it.first }
+                if (visibleIndices.all { it in selectedIndices }) {
+                    selectedIndices.removeAll(visibleIndices.toSet())
+                } else {
+                    selectedIndices.addAll(visibleIndices)
+                }
+                refreshBatchBar()
+                refreshList()
+            }
+        }
+        val batchDupBtn = MaterialButton(context, null, MaterialR.attr.materialButtonTonalStyle).apply {
+            text = context.getString(R.string.action_duplicate)
+            textSize = 11.5f
+            minWidth = 0; minimumWidth = 0
+            setPadding(UiUtils.dp(context, 10), 0, UiUtils.dp(context, 10), 0)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = UiUtils.dp(context, 6)
+            }
+            setOnClickListener {
+                val list = selectedIndices.sorted()
+                if (list.isEmpty()) return@setOnClickListener
+                dialog.dismiss()
+                onBatchDuplicatePages(list)
+            }
+        }
+        val batchRotateBtn = MaterialButton(context, null, MaterialR.attr.materialButtonTonalStyle).apply {
+            text = context.getString(R.string.pages_batch_rotate)
+            textSize = 11.5f
+            minWidth = 0; minimumWidth = 0
+            setPadding(UiUtils.dp(context, 10), 0, UiUtils.dp(context, 10), 0)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = UiUtils.dp(context, 6)
+            }
+            setOnClickListener {
+                val list = selectedIndices.sorted()
+                if (list.isEmpty()) return@setOnClickListener
+                dialog.dismiss()
+                onBatchRotatePages(list)
+            }
+        }
+        val batchBmBtn = MaterialButton(context, null, MaterialR.attr.materialButtonTonalStyle).apply {
+            text = context.getString(R.string.tab_bookmarks)
+            textSize = 11.5f
+            minWidth = 0; minimumWidth = 0
+            setPadding(UiUtils.dp(context, 10), 0, UiUtils.dp(context, 10), 0)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = UiUtils.dp(context, 6)
+            }
+            setOnClickListener {
+                val list = selectedIndices.sorted()
+                if (list.isEmpty()) return@setOnClickListener
+                dialog.dismiss()
+                onBatchToggleBookmarkPages(list)
+            }
+        }
+        val batchDelBtn = MaterialButton(context, null, MaterialR.attr.materialButtonTonalStyle).apply {
+            text = context.getString(R.string.action_delete)
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#FFDC2626"))
+            minWidth = 0; minimumWidth = 0
+            setPadding(UiUtils.dp(context, 10), 0, UiUtils.dp(context, 10), 0)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = UiUtils.dp(context, 6)
+            }
+            setOnClickListener {
+                val list = selectedIndices.sorted()
+                if (list.isEmpty()) return@setOnClickListener
+                if (list.size >= doc.pages.size) {
+                    android.widget.Toast.makeText(context, context.getString(R.string.pages_cannot_delete_all), android.widget.Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                MaterialAlertDialogBuilder(context)
+                    .setTitle(context.getString(R.string.pages_batch_delete_title, list.size))
+                    .setMessage(context.getString(R.string.pages_batch_delete_msg, list.size))
+                    .setPositiveButton(context.getString(R.string.action_delete)) { _, _ ->
+                        dialog.dismiss()
+                        onBatchDeletePages(list)
+                    }
+                    .setNegativeButton(context.getString(R.string.cancel), null)
+                    .show()
+            }
+        }
+        val batchScrollRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(batchCountTv)
+            addView(selectAllBtn)
+            addView(batchDupBtn)
+            addView(batchRotateBtn)
+            addView(batchBmBtn)
+            addView(batchDelBtn)
+        }
+        batchBar = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = UiUtils.dp(context, 6)
+            }
+            addView(android.widget.HorizontalScrollView(context).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(batchScrollRow)
+            })
+        }
+
+        refreshBatchBar = {
+            val canSelect = (tab == BrowserTab.THUMBNAILS || tab == BrowserTab.NOTES)
+            if (!canSelect && selectionMode) {
+                selectionMode = false
+                selectedIndices.clear()
+            }
+            selectToggleBtn.visibility = if (canSelect) View.VISIBLE else View.GONE
+            selectToggleBtn.text = context.getString(if (selectionMode) R.string.action_done else R.string.action_select)
+            batchBar.visibility = if (selectionMode && canSelect) View.VISIBLE else View.GONE
+            val count = selectedIndices.size
+            batchCountTv.text = context.getString(R.string.selected_count_short, count)
+            val visibleIndices = doc.pages.mapIndexed { i, p -> i to p }
+                .filter { (_, p) -> tab == BrowserTab.THUMBNAILS || p.hasAnnotations() }
+                .map { it.first }
+            val allSel = visibleIndices.isNotEmpty() && visibleIndices.all { it in selectedIndices }
+            selectAllBtn.text = context.getString(if (allSel) R.string.action_clear else R.string.select_all)
+            val hasAny = count > 0
+            batchDupBtn.isEnabled = hasAny
+            batchRotateBtn.isEnabled = hasAny
+            batchBmBtn.isEnabled = hasAny
+            batchDelBtn.isEnabled = hasAny && count < doc.pages.size
+        }
 
         val tabs = ChipGroup(context).apply {
             isSingleSelection = true
@@ -129,8 +298,6 @@ object PageManagerSheet {
             setTextColor(UiUtils.themeColor(context, MaterialR.attr.colorOnSurfaceVariant, Color.GRAY))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, listH)
         }
-
-        lateinit var refreshList: () -> Unit
 
         fun commitOutlines(next: List<OutlineEntry>) {
             currentOutlines = next
@@ -275,7 +442,27 @@ object PageManagerSheet {
                             pages = indexed,
                             totalCount = doc.pages.size,
                             currentIndex = currentPageIndex,
-                            onTap = { idx -> dialog.dismiss(); onJumpPage(idx) },
+                            selectionMode = selectionMode,
+                            selectedIndices = selectedIndices,
+                            onTap = { idx ->
+                                if (selectionMode) {
+                                    if (!selectedIndices.add(idx)) selectedIndices.remove(idx)
+                                    refreshBatchBar()
+                                    recycler.adapter?.notifyDataSetChanged()
+                                } else {
+                                    dialog.dismiss()
+                                    onJumpPage(idx)
+                                }
+                            },
+                            onLongPress = { idx ->
+                                if (!selectionMode) {
+                                    selectionMode = true
+                                    selectedIndices.clear()
+                                    selectedIndices.add(idx)
+                                    refreshBatchBar()
+                                    refreshList()
+                                }
+                            },
                             onBookmark = { idx -> dialog.dismiss(); onToggleBookmark(idx) },
                             onDuplicate = { idx -> dialog.dismiss(); onDuplicatePage(idx) },
                             onDelete = { idx -> dialog.dismiss(); onDeletePage(idx) },
@@ -294,14 +481,16 @@ object PageManagerSheet {
         ).forEach { (bt, label) ->
             tabs.addView(Chip(context).apply {
                 id = View.generateViewId(); text = label; isCheckable = true; isChecked = bt == tab
-                setOnClickListener { tab = bt; refreshList() }
+                setOnClickListener { tab = bt; refreshBatchBar(); refreshList() }
             })
         }
         root.addView(tabs)
+        root.addView(batchBar)
         root.addView(outlineAddRow)
         root.addView(recycler)
         root.addView(emptyMsg)
-        UiUtils.attachSheetScrollGuard(dialog, recycler, handle, header, tabs, outlineAddRow)
+        UiUtils.attachSheetScrollGuard(dialog, recycler, handle, header, tabs, batchBar, outlineAddRow)
+        refreshBatchBar()
         refreshList()
         dialog.setContentView(root)
         UiUtils.configureBottomSheet(dialog, context)
@@ -497,7 +686,10 @@ object PageManagerSheet {
         private val pages: List<Pair<Int, Page>>,
         private val totalCount: Int,
         private val currentIndex: Int,
+        private val selectionMode: Boolean,
+        private val selectedIndices: Set<Int>,
         private val onTap: (Int) -> Unit,
+        private val onLongPress: (Int) -> Unit,
         private val onBookmark: (Int) -> Unit,
         private val onDuplicate: (Int) -> Unit,
         private val onDelete: (Int) -> Unit,
@@ -511,6 +703,7 @@ object PageManagerSheet {
             val card: MaterialCardView,
             val preview: PaperPreviewView,
             val thumbImg: ImageView,
+            val checkBadge: TextView,
             val label: TextView,
             val moreBtn: ImageButton
         ) : RecyclerView.ViewHolder(card)
@@ -537,8 +730,19 @@ object PageManagerSheet {
                 visibility = View.GONE
                 layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             }
+            val checkBadge = TextView(ctx).apply {
+                textSize = 12f
+                gravity = Gravity.CENTER
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                visibility = View.GONE
+                val sz = UiUtils.dp(ctx, 24)
+                layoutParams = FrameLayout.LayoutParams(sz, sz, Gravity.TOP or Gravity.END).apply {
+                    val m = UiUtils.dp(ctx, 4); setMargins(m, m, m, m)
+                }
+            }
             box.addView(preview)
             box.addView(thumbImg)
+            box.addView(checkBadge)
             val footer = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 setPadding(UiUtils.dp(ctx, 2), UiUtils.dp(ctx, 4), 0, 0)
@@ -555,7 +759,7 @@ object PageManagerSheet {
             }
             footer.addView(label); footer.addView(moreBtn)
             col.addView(box); col.addView(footer); card.addView(col)
-            return Holder(card, preview, thumbImg, label, moreBtn)
+            return Holder(card, preview, thumbImg, checkBadge, label, moreBtn)
         }
 
         override fun onBindViewHolder(holder: Holder, position: Int) {
@@ -614,9 +818,30 @@ object PageManagerSheet {
             val baseLabel = if (page.isCover) ctx.getString(R.string.cover_label) else ctx.getString(R.string.page_number_label, pageIdx + 1)
             val bmCount = page.objects.count { it.kind == PageItemKind.STICKY_NOTE && it.isBookmark }
             holder.label.text = if (bmCount > 0) "$baseLabel ($bmCount)" else baseLabel
-            holder.card.strokeWidth = UiUtils.dp(ctx, if (isCur) 2 else 1)
-            holder.card.setStrokeColor(if (isCur) UiUtils.colorPrimary(ctx) else UiUtils.themeColor(ctx, MaterialR.attr.colorOutlineVariant, Color.GRAY))
+
+            val isSelected = selectionMode && (pageIdx in selectedIndices)
+            val primary = UiUtils.colorPrimary(ctx)
+            holder.card.strokeWidth = UiUtils.dp(ctx, if (isSelected || isCur) 2 else 1)
+            holder.card.setStrokeColor(
+                when {
+                    isSelected -> primary
+                    isCur -> primary
+                    else -> UiUtils.themeColor(ctx, MaterialR.attr.colorOutlineVariant, Color.GRAY)
+                }
+            )
+            holder.checkBadge.visibility = if (selectionMode) View.VISIBLE else View.GONE
+            if (selectionMode) {
+                holder.checkBadge.text = if (isSelected) "✓" else ""
+                holder.checkBadge.setTextColor(Color.WHITE)
+                holder.checkBadge.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(if (isSelected) primary else Color.argb(140, 30, 41, 59))
+                    setStroke(UiUtils.dp(ctx, 1), Color.WHITE)
+                }
+            }
+            holder.moreBtn.visibility = if (selectionMode) View.GONE else View.VISIBLE
             holder.card.setOnClickListener { onTap(pageIdx) }
+            holder.card.setOnLongClickListener { onLongPress(pageIdx); true }
 
             holder.moreBtn.setOnClickListener { anchor ->
                 val menu = PopupMenu(ctx, anchor)

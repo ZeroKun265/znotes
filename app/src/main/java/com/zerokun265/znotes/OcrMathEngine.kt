@@ -244,13 +244,13 @@ object OcrMathEngine {
         val targetH = 192
         val targetW = 672
 
-        // Aspect-preserving fit inside 672×192 centered on crisp white canvas
+        // Aspect-preserving fit inside 672×192 centered with official black padding
         val scale = minOf(targetW.toFloat() / src.width.coerceAtLeast(1), targetH.toFloat() / src.height.coerceAtLeast(1))
         val drawW = (src.width * scale).roundToInt().coerceIn(1, targetW)
         val drawH = (src.height * scale).roundToInt().coerceIn(1, targetH)
         val canvasBmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
         val c = Canvas(canvasBmp)
-        c.drawColor(Color.WHITE)
+        c.drawColor(Color.BLACK)
         val scaled = Bitmap.createScaledBitmap(src, drawW, drawH, true)
         c.drawBitmap(scaled, (targetW - drawW) * 0.5f, (targetH - drawH) * 0.5f, null)
         if (scaled !== src) scaled.recycle()
@@ -259,19 +259,21 @@ object OcrMathEngine {
         canvasBmp.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
         canvasBmp.recycle()
 
-        // ImageNet mean/std RGB normalization
-        val meanR = 0.485f; val meanG = 0.456f; val meanB = 0.406f
-        val stdR = 0.229f; val stdG = 0.224f; val stdB = 0.225f
+        // Official UniMERNet preprocessing: grayscale + (gray - 0.7931) / 0.1738 replicated across 3 channels
+        val uniMean = 0.7931f
+        val uniStd = 0.1738f
         val plane = targetW * targetH
         val inputData = FloatArray(3 * plane)
         for (i in 0 until plane) {
             val px = pixels[i]
-            val r = ((px ushr 16) and 0xFF) / 255f
-            val g = ((px ushr 8) and 0xFF) / 255f
-            val b = (px and 0xFF) / 255f
-            inputData[i] = (r - meanR) / stdR
-            inputData[plane + i] = (g - meanG) / stdG
-            inputData[2 * plane + i] = (b - meanB) / stdB
+            val r = ((px ushr 16) and 0xFF)
+            val g = ((px ushr 8) and 0xFF)
+            val b = (px and 0xFF)
+            val gray = (0.299f * r + 0.587f * g + 0.114f * b) / 255f
+            val norm = (gray - uniMean) / uniStd
+            inputData[i] = norm
+            inputData[plane + i] = norm
+            inputData[2 * plane + i] = norm
         }
 
         val encInName = enc.inputNames.first()

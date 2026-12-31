@@ -449,4 +449,41 @@ object LassoSelector {
             masks = transformObjectMasks(obj, nx, ny, nw, nh, obj.rotation)
         )
     }
+
+    /**
+     * Computes the new `(x, y, width, height)` for [obj] when its underlying image is cropped
+     * to normalized bounds `[normLeft..normRight, normTop..normBottom]` (each in `0f..1f`),
+     * preserving the exact on-page visual placement even when [obj.rotation] is non-zero.
+     */
+    fun cropObjectFrame(
+        obj: PageObject,
+        normLeft: Float,
+        normTop: Float,
+        normRight: Float,
+        normBottom: Float
+    ): PageObject {
+        val nL = normLeft.coerceIn(0f, 1f)
+        val nT = normTop.coerceIn(0f, 1f)
+        val nR = normRight.coerceIn(nL + 0.001f, 1f)
+        val nB = normBottom.coerceIn(nT + 0.001f, 1f)
+        val newW = (obj.width * (nR - nL)).coerceAtLeast(16f)
+        val newH = (obj.height * (nB - nT)).coerceAtLeast(16f)
+        val oldCx = obj.x + obj.width * 0.5f
+        val oldCy = obj.y + obj.height * 0.5f
+        val localDx = ((nL + nR) * 0.5f - 0.5f) * obj.width
+        val localDy = ((nT + nB) * 0.5f - 0.5f) * obj.height
+        val rotated = if (kotlin.math.abs(obj.rotation) > 0.05f) {
+            rotatePoint(Point(localDx, localDy), 0f, 0f, obj.rotation)
+        } else {
+            Point(localDx, localDy)
+        }
+        val newCx = oldCx + rotated.x
+        val newCy = oldCy + rotated.y
+        return obj.copy(
+            x = newCx - newW * 0.5f,
+            y = newCy - newH * 0.5f,
+            width = newW,
+            height = newH
+        )
+    }
 }

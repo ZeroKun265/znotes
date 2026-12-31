@@ -189,8 +189,9 @@ object BatchActionHelper {
         library: Library,
         selectedFolders: List<Folder>,
         selectedNotes: List<Note>,
-        onPickSingle: (Note, BatchExportFormat) -> Unit,
-        onPickZip: (List<Note>, BatchExportFormat) -> Unit
+        defaultHidePattern: Boolean = false,
+        onPickSingle: (Note, BatchExportFormat, ExportRenderOptions) -> Unit,
+        onPickZip: (List<Note>, BatchExportFormat, ExportRenderOptions) -> Unit
     ) {
         val allNotes = LinkedHashMap<String, Note>()
         selectedNotes.forEach { allNotes[it.id] = it }
@@ -202,31 +203,86 @@ object BatchActionHelper {
             Toast.makeText(context, context.getString(R.string.no_notes_to_export), Toast.LENGTH_SHORT).show()
             return
         }
+        val isSingle = list.size == 1
+        var selectedFormat = BatchExportFormat.PDF
         val formats = listOf(BatchExportFormat.PDF, BatchExportFormat.SVG, BatchExportFormat.ONOTE)
-        if (list.size == 1) {
-            val single = list.first()
-            MaterialAlertDialogBuilder(context)
-                .setTitle(context.getString(R.string.export_single_title, single.title))
-                .setItems(
-                    arrayOf(
-                        context.getString(R.string.es_export_pdf),
-                        context.getString(R.string.es_export_notebook_svg),
-                        context.getString(R.string.es_export_onote)
-                    )
-                ) { _, which ->
-                    onPickSingle(single, formats[which])
-                }
-                .setNegativeButton(context.getString(R.string.cancel), null)
-                .show()
+        val formatLabels = if (isSingle) {
+            listOf(
+                context.getString(R.string.es_export_pdf),
+                context.getString(R.string.es_export_notebook_svg),
+                context.getString(R.string.es_export_onote)
+            )
         } else {
-            MaterialAlertDialogBuilder(context)
-                .setTitle(context.getString(R.string.export_multi_zip_title, list.size))
-                .setItems(arrayOf("ZIP (PDF)", "ZIP (SVG)", "ZIP (.onote)")) { _, which ->
-                    onPickZip(list, formats[which])
-                }
-                .setNegativeButton(context.getString(R.string.cancel), null)
-                .show()
+            listOf("ZIP (PDF)", "ZIP (SVG)", "ZIP (.onote)")
         }
+
+        val formatGroup = com.google.android.material.chip.ChipGroup(context).apply {
+            isSingleSelection = true
+            isSelectionRequired = true
+            chipSpacingHorizontal = UiUtils.dp(context, 6)
+        }
+        val includeAnnSwitch = com.google.android.material.materialswitch.MaterialSwitch(context).apply {
+            text = context.getString(R.string.export_include_annotations)
+            isChecked = true
+            setPadding(0, UiUtils.dp(context, 8), 0, 0)
+        }
+        val includePatSwitch = com.google.android.material.materialswitch.MaterialSwitch(context).apply {
+            text = context.getString(R.string.export_include_pattern)
+            isChecked = !defaultHidePattern
+            setPadding(0, UiUtils.dp(context, 6), 0, 0)
+        }
+        val includePdfBgSwitch = com.google.android.material.materialswitch.MaterialSwitch(context).apply {
+            text = context.getString(R.string.export_include_pdf_bg)
+            isChecked = true
+            setPadding(0, UiUtils.dp(context, 6), 0, 0)
+        }
+        val renderOptionsWrap = android.widget.LinearLayout(context).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            addView(includeAnnSwitch)
+            addView(includePatSwitch)
+            addView(includePdfBgSwitch)
+        }
+
+        formats.forEachIndexed { idx, fmt ->
+            formatGroup.addView(com.google.android.material.chip.Chip(context).apply {
+                id = android.view.View.generateViewId()
+                text = formatLabels[idx]
+                isCheckable = true
+                isChecked = fmt == selectedFormat
+                setOnClickListener {
+                    selectedFormat = fmt
+                    renderOptionsWrap.visibility = if (fmt == BatchExportFormat.ONOTE) android.view.View.GONE else android.view.View.VISIBLE
+                }
+            })
+        }
+
+        val body = android.widget.LinearLayout(context).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            val p = UiUtils.dp(context, 20)
+            setPadding(p, UiUtils.dp(context, 10), p, UiUtils.dp(context, 6))
+            addView(formatGroup)
+            addView(renderOptionsWrap)
+        }
+
+        val title = if (isSingle) {
+            context.getString(R.string.export_single_title, list.first().title)
+        } else {
+            context.getString(R.string.export_multi_zip_title, list.size)
+        }
+        MaterialAlertDialogBuilder(context)
+            .setTitle(title)
+            .setView(body)
+            .setPositiveButton(context.getString(R.string.action_export)) { _, _ ->
+                val opts = ExportRenderOptions(
+                    includeAnnotations = includeAnnSwitch.isChecked,
+                    includePattern = includePatSwitch.isChecked,
+                    includePdfBackground = includePdfBgSwitch.isChecked
+                )
+                if (isSingle) onPickSingle(list.first(), selectedFormat, opts)
+                else onPickZip(list, selectedFormat, opts)
+            }
+            .setNegativeButton(context.getString(R.string.cancel), null)
+            .show()
     }
 
     fun mergeSelected(
@@ -255,7 +311,8 @@ object BatchActionHelper {
                         patternColor = runCatching { ColorHex.parse(n.patternColor) }.getOrDefault(TemplateSpec.DEFAULT_PATTERN_COLOR),
                         paperColor = runCatching { ColorHex.parse(n.paperColor) }.getOrDefault(TemplateSpec.DEFAULT_PAPER_COLOR)
                     )
-                    store.loadDoc(n.id, n.kind, spec)
+                    // Materialize any zero-copy sidecar PDFs into embedded assets so merged notebooks are 100% self-contained
+                    store.materializeForExport(store.loadDoc(n.id, n.kind, spec))
                 }
                 val mergedDoc = NoteMerger.merge(docs)
                 val t = mergedDoc.defaultTemplate

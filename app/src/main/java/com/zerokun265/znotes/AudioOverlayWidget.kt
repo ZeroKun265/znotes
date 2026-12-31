@@ -46,6 +46,7 @@ class AudioOverlayWidget(
     private val onRequestPermission: () -> Unit,
     private val onAddClip: (AudioClip, ByteArray) -> Unit,
     private val onDeleteClip: (String) -> Unit,
+    private val onOpenManager: () -> Unit = {},
     private val onRecordingStateChanged: (recording: Boolean, clipId: String?, tagStrokes: Boolean, startUptimeMs: Long) -> Unit,
     private val onReplayTick: (clipId: String?, posMs: Long?) -> Unit,
     private val onActiveIndicatorChanged: (active: Boolean) -> Unit
@@ -93,6 +94,7 @@ class AudioOverlayWidget(
     private val playBtn = TextView(context)
     private val timerLabel = TextView(context)
     private val clipPickerBtn = TextView(context)
+    private val managerBtn = TextView(context)
     private val tagToggleBtn = TextView(context)
     private val syncReplayBtn = TextView(context)
     private val closeBtn = TextView(context)
@@ -240,7 +242,28 @@ class AudioOverlayWidget(
             }
         }
 
+        managerBtn.apply {
+            text = context.getString(R.string.audio_manage_btn)
+            textSize = 10.5f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(onSurface)
+            setPadding(UiUtils.dp(context, 8), UiUtils.dp(context, 3), UiUtils.dp(context, 8), UiUtils.dp(context, 3))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = UiUtils.dpF(context, 10f)
+                setColor(UiUtils.themeColor(context, MaterialR.attr.colorSurfaceContainerHighest, Color.GRAY))
+            }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = UiUtils.dp(context, 6)
+            }
+            setOnClickListener {
+                stopPlayback()
+                onOpenManager()
+            }
+        }
+
         bottomRow.addView(clipPickerBtn)
+        bottomRow.addView(managerBtn)
         bottomRow.addView(tagToggleBtn)
         bottomRow.addView(syncReplayBtn)
 
@@ -257,6 +280,11 @@ class AudioOverlayWidget(
         view.visibility = View.VISIBLE
         ensureSelectedClip()
         refreshUi()
+    }
+
+    fun showAndStartRecording() {
+        show()
+        if (!isRecording) toggleRecording()
     }
 
     fun hide() {

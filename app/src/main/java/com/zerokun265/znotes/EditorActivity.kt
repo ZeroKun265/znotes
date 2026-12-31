@@ -108,6 +108,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     private lateinit var objOcrTextBtn: MaterialButton
     private lateinit var objOcrLatexBtn: MaterialButton
     private lateinit var objOcrMoreBtn: MaterialButton
+    private lateinit var objCropBtn: MaterialButton
     private lateinit var objCopyLatexBtn: MaterialButton
     private lateinit var objRecolorBtn: MaterialButton
     private lateinit var objOrderBtn: MaterialButton
@@ -119,6 +120,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     private lateinit var workAreaView: FrameLayout
     private var readingMode = false
     private var pendingImageTarget: Triple<Int, Float, Float>? = null
+    private var pendingStickerImportSectionId: String? = null
     private var internalCopyTimestampMs: Long = 0L
     private var systemClipSigAtInternalCopy: String? = null
 
@@ -169,37 +171,74 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     private fun activeTitle(): String = if (activePane == 1 && isSplitActive()) splitTitle else noteTitle
 
     private var pendingExportPageIndices: List<Int>? = null
-    private var pendingExportIncludeAnnotations: Boolean = true
+    private var pendingExportOptions: ExportRenderOptions = ExportRenderOptions()
+    private var pendingExportAudioClip: com.zerokun265.znotes.core.AudioClip? = null
+
+    private val exportAudioClipLauncher = registerForActivityResult(CreateDocument("audio/mp4")) { uri ->
+        val clip = pendingExportAudioClip ?: return@registerForActivityResult
+        if (uri != null) runExport(getString(R.string.recordings_exported_toast)) {
+            val bytes = activeInk().getDocument().assets[clip.assetPath]
+                ?: throw IllegalStateException("Audio clip data missing")
+            contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                ?: throw IllegalStateException("Cannot open output stream")
+        }
+    }
 
     private val exportPdfLauncher = registerForActivityResult(CreateDocument("application/pdf")) { uri ->
         val pages = pendingExportPageIndices
-        val incAnn = pendingExportIncludeAnnotations
+        val opts = pendingExportOptions
         if (uri != null) runExport(getString(R.string.exported_pdf)) {
             DocumentExporter.exportPdf(
                 this, uri,
                 activeInk().getDocument().copy(smartDarkInversion = appSettings.smartDarkPaper),
                 appSettings.highlighterBlendMode,
                 pageIndices = pages,
-                includeAnnotations = incAnn
+                includeAnnotations = opts.includeAnnotations,
+                includePattern = opts.includePattern,
+                includePdfBackground = opts.includePdfBackground
             )
         }
     }
     private val exportPngLauncher = registerForActivityResult(CreateDocument("image/png")) { uri ->
-        if (uri != null) runExport(getString(R.string.exported_png)) { DocumentExporter.exportPng(this, uri, activeInk().getDocument().copy(smartDarkInversion = appSettings.smartDarkPaper), activeInk().currentPageIndex(), appSettings.highlighterBlendMode) }
+        val opts = pendingExportOptions
+        if (uri != null) runExport(getString(R.string.exported_png)) {
+            DocumentExporter.exportPng(
+                this, uri,
+                activeInk().getDocument().copy(smartDarkInversion = appSettings.smartDarkPaper),
+                activeInk().currentPageIndex(),
+                appSettings.highlighterBlendMode,
+                includeAnnotations = opts.includeAnnotations,
+                includePattern = opts.includePattern,
+                includePdfBackground = opts.includePdfBackground
+            )
+        }
     }
     private val exportSvgLauncher = registerForActivityResult(CreateDocument("image/svg+xml")) { uri ->
-        if (uri != null) runExport(getString(R.string.exported_svg)) { DocumentExporter.exportSvg(this, uri, activeInk().getDocument().copy(smartDarkInversion = appSettings.smartDarkPaper), activeInk().currentPageIndex(), appSettings.highlighterBlendMode) }
+        val opts = pendingExportOptions
+        if (uri != null) runExport(getString(R.string.exported_svg)) {
+            DocumentExporter.exportSvg(
+                this, uri,
+                activeInk().getDocument().copy(smartDarkInversion = appSettings.smartDarkPaper),
+                activeInk().currentPageIndex(),
+                appSettings.highlighterBlendMode,
+                includeAnnotations = opts.includeAnnotations,
+                includePattern = opts.includePattern,
+                includePdfBackground = opts.includePdfBackground
+            )
+        }
     }
     private val exportNotebookSvgLauncher = registerForActivityResult(CreateDocument("image/svg+xml")) { uri ->
         val pages = pendingExportPageIndices
-        val incAnn = pendingExportIncludeAnnotations
+        val opts = pendingExportOptions
         if (uri != null) runExport(getString(R.string.exported_notebook_svg)) {
             DocumentExporter.exportNotebookSvg(
                 this, uri,
                 activeInk().getDocument().copy(smartDarkInversion = appSettings.smartDarkPaper),
                 appSettings.highlighterBlendMode,
                 pageIndices = pages,
-                includeAnnotations = incAnn
+                includeAnnotations = opts.includeAnnotations,
+                includePattern = opts.includePattern,
+                includePdfBackground = opts.includePdfBackground
             )
         }
     }
@@ -674,6 +713,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
                 )
                 applyUpdatedDoc(updated, null, true)
             },
+            onOpenManager = { openRecordingsManager() },
             onRecordingStateChanged = { recording, clipId, tagStrokes, startUptimeMs ->
                 val cur = activeInk()
                 if (recording && clipId != null && tagStrokes) {
@@ -1150,6 +1190,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         })
         lassoRow.addView(pillBtn(getString(R.string.action_paste)) { activeInk().pasteLassoSelection() })
         lassoRow.addView(pillBtn(getString(R.string.action_dup)) { activeInk().duplicateLassoSelection() })
+        lassoRow.addView(pillBtn(getString(R.string.action_save_to_stickers)) { saveCurrentSelectionToStickers(fromObject = false) })
         lassoRow.addView(pillDivider())
         lassoRow.addView(pillBtn(getString(R.string.action_color)) {
             ColorPickerDialog.showWithPalettes(this, getString(R.string.recolor_selection), activeInk().activePreset().color, appSettings.allGlobalPalettes()) {
@@ -1183,6 +1224,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
                 runOcrOnSelectedImage(forMath = spec.kind == OcrModelKind.MATH, overrideModelId = spec.id)
             }
         }
+        objCropBtn = pillBtn(getString(R.string.action_crop), PillStyle.TONAL) { cropSelectedImage() }
         objCopyLatexBtn = pillBtn(getString(R.string.action_copy_latex)) {
             activeInk().selectedObject()?.takeIf { it.kind == PageItemKind.LATEX }?.let { lx ->
                 OcrUiHelper.copyToClipboard(this, "LaTeX", lx.text, R.string.ocr_latex_copied)
@@ -1218,6 +1260,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         objRow.addView(objOcrTextBtn)
         objRow.addView(objOcrLatexBtn)
         objRow.addView(objOcrMoreBtn)
+        objRow.addView(objCropBtn)
         objRow.addView(objCollapseBtn)
         objRow.addView(objBookmarkBtn)
         objRow.addView(objGroupSep1)
@@ -1229,6 +1272,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             }
         })
         objRow.addView(pillBtn(getString(R.string.action_duplicate)) { activeInk().duplicateSelectedObject() })
+        objRow.addView(pillBtn(getString(R.string.action_save_to_stickers)) { saveCurrentSelectionToStickers(fromObject = true) })
         objRow.addView(pillDivider())
         objRow.addView(pillBtn(getString(R.string.action_delete), PillStyle.DESTRUCTIVE) { activeInk().deleteSelectedObject() })
         objRow.addView(pillBtn(getString(R.string.action_done), PillStyle.PRIMARY) { activeInk().clearObjectSelection() })
@@ -1275,6 +1319,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         objOcrTextBtn.visibility = if (obj.kind == PageItemKind.IMAGE) View.VISIBLE else View.GONE
         objOcrLatexBtn.visibility = if (obj.kind == PageItemKind.IMAGE) View.VISIBLE else View.GONE
         objOcrMoreBtn.visibility = if (obj.kind == PageItemKind.IMAGE) View.VISIBLE else View.GONE
+        objCropBtn.visibility = if ((obj.kind == PageItemKind.IMAGE || obj.kind == PageItemKind.STICKER) && obj.assetPath != null) View.VISIBLE else View.GONE
         val isSticky = obj.kind == PageItemKind.STICKY_NOTE
         objCollapseBtn.visibility = if (isSticky) View.VISIBLE else View.GONE
         objBookmarkBtn.visibility = if (isSticky) View.VISIBLE else View.GONE
@@ -1287,6 +1332,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             objRecolorBtn.visibility == View.VISIBLE ||
             objCopyLatexBtn.visibility == View.VISIBLE ||
             objOcrTextBtn.visibility == View.VISIBLE ||
+            objCropBtn.visibility == View.VISIBLE ||
             objCollapseBtn.visibility == View.VISIBLE
         objGroupSep1.visibility = if (hasPrimaryGroup) View.VISIBLE else View.GONE
         objectPillContainer.visibility = View.VISIBLE
@@ -1307,6 +1353,27 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             }
             PageItemKind.LATEX -> openLatexEditorForExisting(pIdx, obj)
             else -> Unit
+        }
+    }
+
+    private fun cropSelectedImage() {
+        val cur = activeInk()
+        val obj = cur.selectedObject() ?: return
+        val pIdx = cur.selectedObjectPageIndex()
+        val path = obj.assetPath ?: return
+        val bytes = cur.model.snapshot().assets[path] ?: return
+        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return
+        ImageCropDialog.show(this, bmp, recycleSourceOnDismiss = true) { res ->
+            val newAssetPath = "assets/crop_${UUID.randomUUID().toString().take(8)}.png"
+            cur.model.addAsset(newAssetPath, res.pngBytes)
+            val cropped = com.zerokun265.znotes.core.LassoSelector.cropObjectFrame(
+                obj = obj,
+                normLeft = res.normLeft,
+                normTop = res.normTop,
+                normRight = res.normRight,
+                normBottom = res.normBottom
+            ).copy(assetPath = newAssetPath)
+            cur.updateObjectOnPage(pIdx, cropped)
         }
     }
 
@@ -2157,10 +2224,10 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         }.start()
     }
 
-    private fun insertStickerPrompt(startOnCustom: Boolean = false) {
+    private fun insertStickerPrompt(initialSectionId: String? = null) {
         StickerPickerDialog.show(
             context = this,
-            startOnCustom = startOnCustom,
+            initialSectionId = initialSectionId,
             onPickBuiltIn = { def ->
                 val dstInk = activeInk()
                 val (pIdx, cx, cy) = dstInk.viewportCenterOnPage()
@@ -2173,27 +2240,90 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
             onPickCustom = { sticker ->
                 insertCustomSticker(sticker)
             },
-            onImportCustom = {
+            onImportCustom = { targetSectionId ->
+                pendingStickerImportSectionId = targetSectionId
                 importStickerLauncher.launch(arrayOf("image/*", "image/svg+xml"))
             }
         )
     }
 
+    private fun saveCurrentSelectionToStickers(fromObject: Boolean) {
+        val cur = activeInk()
+        val strokes: List<com.zerokun265.znotes.core.Stroke>
+        val objects: List<PageObject>
+        if (fromObject) {
+            val sel = cur.selectedObject() ?: return
+            strokes = emptyList()
+            objects = listOf(sel)
+        } else {
+            strokes = cur.model.selectedStrokes.toList()
+            objects = cur.model.selectedObjects.toList()
+            if (strokes.isEmpty() && objects.isEmpty()) return
+        }
+        val assets = cur.model.snapshot().assets
+        StickerPickerDialog.showSaveToStickerDialog(this) { label, sectionId ->
+            Thread {
+                val saved = CustomStickerStore.saveSelectionSnippet(
+                    context = this,
+                    label = label,
+                    sectionId = sectionId,
+                    strokes = strokes,
+                    objects = objects,
+                    sourceAssets = assets
+                )
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (saved != null) {
+                        Toast.makeText(this, getString(R.string.stickers_saved_toast, saved.label), Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(this, getString(R.string.stickers_save_failed), Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }.start()
+        }
+    }
+
     private fun importCustomStickerFromUri(uri: Uri) {
+        val targetSecId = pendingStickerImportSectionId
         Toast.makeText(this, getString(R.string.stickers_importing), Toast.LENGTH_SHORT).show()
-        CustomStickerStore.importFromUri(this, uri) { sticker ->
+        CustomStickerStore.importFromUri(this, uri, sectionId = targetSecId) { sticker ->
             if (isFinishing || isDestroyed) return@importFromUri
             if (sticker == null) {
                 Toast.makeText(this, getString(R.string.stickers_import_failed), Toast.LENGTH_SHORT).show()
             } else {
                 Toast.makeText(this, getString(R.string.stickers_import_ok, sticker.label), Toast.LENGTH_SHORT).show()
-                insertStickerPrompt(startOnCustom = true)
+                insertStickerPrompt(initialSectionId = sticker.sectionId)
             }
         }
     }
 
     private fun insertCustomSticker(sticker: CustomSticker) {
         val dstInk = activeInk()
+        if (sticker.kind == CustomStickerKind.VECTOR_SNIPPET) {
+            Thread {
+                val snippetDoc = CustomStickerStore.loadVectorSnippet(sticker) ?: return@Thread
+                val snippetPage = snippetDoc.pages.firstOrNull() ?: return@Thread
+                val assetRemap = HashMap<String, String>()
+                val newAssets = LinkedHashMap<String, ByteArray>()
+                snippetDoc.assets.forEach { (oldPath, bytes) ->
+                    val ext = oldPath.substringAfterLast('.', "png")
+                    val freshPath = "assets/stk_${UUID.randomUUID().toString().take(8)}.$ext"
+                    assetRemap[oldPath] = freshPath
+                    newAssets[freshPath] = bytes
+                }
+                val remappedObjects = snippetPage.objects.map { obj ->
+                    val mapped = obj.assetPath?.let { assetRemap[it] ?: it }
+                    if (mapped != obj.assetPath) obj.copy(assetPath = mapped) else obj
+                }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    newAssets.forEach { (k, v) -> dstInk.model.addAsset(k, v) }
+                    val (pIdx, cx, cy) = dstInk.viewportCenterOnPage()
+                    dstInk.pasteSnippetAt(pIdx, cx, cy, snippetPage.strokes, remappedObjects)
+                }
+            }.start()
+            return
+        }
         Thread {
             val bytes = CustomStickerStore.readPngBytes(sticker) ?: return@Thread
             val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@Thread
@@ -2446,14 +2576,23 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     }
 
     // ---- EditorSettingsCallbacks ----
-    override fun onExportPdf() = showExportOptionsDialog(isSvg = false)
-    override fun onExportPng() = exportPngLauncher.launch("${activeTitle()}_p${activeInk().currentPageIndex() + 1}.png")
-    override fun onExportSvg() = exportSvgLauncher.launch("${activeTitle()}_p${activeInk().currentPageIndex() + 1}.svg")
-    override fun onExportNotebookSvg() = showExportOptionsDialog(isSvg = true)
+    override fun onExportPdf() = showExportOptionsDialog(kind = 0)
+    override fun onExportPng() = showExportOptionsDialog(kind = 2)
+    override fun onExportSvg() = showExportOptionsDialog(kind = 3)
+    override fun onExportNotebookSvg() = showExportOptionsDialog(kind = 1)
     override fun onExportOnote() = exportOnoteLauncher.launch("${activeTitle()}.onote")
 
-    private fun showExportOptionsDialog(isSvg: Boolean) {
-        val totalPages = activeDoc().pages.size.coerceAtLeast(1)
+    /** @param kind 0 = PDF, 1 = Notebook SVG, 2 = Current Page PNG, 3 = Current Page SVG */
+    private fun showExportOptionsDialog(kind: Int) {
+        val curDoc = activeDoc()
+        val isMultiPageExport = (kind == 0 || kind == 1)
+        val totalPages = curDoc.pages.size.coerceAtLeast(1)
+        val hasPdfBackground = if (isMultiPageExport) {
+            curDoc.pages.any { it.pdfAssetPath != null }
+        } else {
+            curDoc.pages.getOrNull(activeInk().currentPageIndex())?.pdfAssetPath != null
+        }
+
         val rangeInput = android.widget.EditText(this).apply {
             hint = getString(R.string.export_page_range_hint, totalPages)
             setSingleLine(true)
@@ -2461,13 +2600,23 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         val includeAnnSwitch = com.google.android.material.materialswitch.MaterialSwitch(this).apply {
             text = getString(R.string.export_include_annotations)
             isChecked = true
-            setPadding(0, UiUtils.dp(context, 10), 0, 0)
+            setPadding(0, UiUtils.dp(context, 8), 0, 0)
+        }
+        val includePatSwitch = com.google.android.material.materialswitch.MaterialSwitch(this).apply {
+            text = getString(R.string.export_include_pattern)
+            isChecked = !appSettings.hideBackgroundPattern
+            setPadding(0, UiUtils.dp(context, 6), 0, 0)
+        }
+        val includePdfBgSwitch = com.google.android.material.materialswitch.MaterialSwitch(this).apply {
+            text = getString(R.string.export_include_pdf_bg)
+            isChecked = true
+            setPadding(0, UiUtils.dp(context, 6), 0, 0)
         }
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val p = UiUtils.dp(context, 20)
             setPadding(p, UiUtils.dp(context, 10), p, UiUtils.dp(context, 6))
-            if (totalPages > 1) {
+            if (isMultiPageExport && totalPages > 1) {
                 addView(TextView(context).apply {
                     text = getString(R.string.export_page_range_label, totalPages)
                     textSize = 12.5f
@@ -2475,20 +2624,40 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
                 addView(rangeInput)
             }
             addView(includeAnnSwitch)
+            addView(includePatSwitch)
+            if (hasPdfBackground) addView(includePdfBgSwitch)
+        }
+        val titleRes = when (kind) {
+            0 -> R.string.es_export_pdf
+            1 -> R.string.es_export_notebook_svg
+            2 -> R.string.es_export_png
+            else -> R.string.es_export_svg
         }
         MaterialAlertDialogBuilder(this)
-            .setTitle(getString(if (isSvg) R.string.es_export_notebook_svg else R.string.es_export_pdf))
+            .setTitle(getString(titleRes))
             .setView(body)
             .setPositiveButton(getString(R.string.action_export)) { _, _ ->
-                val rawRange = if (totalPages > 1) rangeInput.text.toString() else ""
-                val parsed = PageRangeParser.parse(rawRange, totalPages)
-                parsed.onFailure { err ->
-                    Toast.makeText(this, err.message ?: getString(R.string.export_invalid_range), Toast.LENGTH_LONG).show()
-                }.onSuccess { indices ->
-                    pendingExportPageIndices = indices
-                    pendingExportIncludeAnnotations = includeAnnSwitch.isChecked
-                    if (isSvg) exportNotebookSvgLauncher.launch("${activeTitle()}.svg")
-                    else exportPdfLauncher.launch("${activeTitle()}.pdf")
+                val opts = ExportRenderOptions(
+                    includeAnnotations = includeAnnSwitch.isChecked,
+                    includePattern = includePatSwitch.isChecked,
+                    includePdfBackground = if (hasPdfBackground) includePdfBgSwitch.isChecked else true
+                )
+                if (isMultiPageExport) {
+                    val rawRange = if (totalPages > 1) rangeInput.text.toString() else ""
+                    val parsed = PageRangeParser.parse(rawRange, totalPages)
+                    parsed.onFailure { err ->
+                        Toast.makeText(this, err.message ?: getString(R.string.export_invalid_range), Toast.LENGTH_LONG).show()
+                    }.onSuccess { indices ->
+                        pendingExportPageIndices = indices
+                        pendingExportOptions = opts
+                        if (kind == 1) exportNotebookSvgLauncher.launch("${activeTitle()}.svg")
+                        else exportPdfLauncher.launch("${activeTitle()}.pdf")
+                    }
+                } else {
+                    pendingExportOptions = opts
+                    val pageNum = activeInk().currentPageIndex() + 1
+                    if (kind == 2) exportPngLauncher.launch("${activeTitle()}_p${pageNum}.png")
+                    else exportSvgLauncher.launch("${activeTitle()}_p${pageNum}.svg")
                 }
             }
             .setNegativeButton(getString(R.string.cancel), null)
@@ -2509,6 +2678,53 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     override fun onTogglePinToolbar(enabled: Boolean) = updateAppSettings(appSettings.copy(pinEditorToolbar = enabled))
     override fun onCustomizeToolbar() = ToolbarCustomizeDialog.show(this, appSettings.toolPresets) { updateAppSettings(appSettings.copy(toolPresets = it)) }
     override fun onOpenAudio() = openAudioDialog()
+
+    private fun openRecordingsManager() {
+        RecordingsManagerSheet.show(
+            context = this,
+            getDoc = { activeInk().getDocument() },
+            onStartNewRecording = { audioWidget.showAndStartRecording() },
+            onUpdateClip = { updatedClip ->
+                val cur = activeInk().getDocument()
+                val updated = cur.copy(audioClips = cur.audioClips.map { if (it.id == updatedClip.id) updatedClip else it })
+                applyUpdatedDoc(updated, null, true)
+            },
+            onDeleteClip = { clipId ->
+                val cur = activeInk().getDocument()
+                val target = cur.audioClips.firstOrNull { it.id == clipId }
+                val updated = cur.copy(
+                    audioClips = cur.audioClips.filterNot { it.id == clipId },
+                    assets = if (target != null) cur.assets - target.assetPath else cur.assets
+                )
+                applyUpdatedDoc(updated, null, true)
+            },
+            onExportClip = { clip ->
+                pendingExportAudioClip = clip
+                val safeName = clip.title.replace(Regex("[^a-zA-Z0-9._ -]"), "_").ifBlank { clip.id }
+                exportAudioClipLauncher.launch("$safeName.m4a")
+            },
+            onInsertTranscriptText = { text ->
+                val dstInk = activeInk()
+                val (pIdx, cx, cy) = dstInk.viewportCenterOnPage()
+                val w = 520f
+                val h = 180f
+                dstInk.insertObjectOnPage(
+                    pIdx,
+                    PageObject(
+                        id = UUID.randomUUID().toString(),
+                        kind = PageItemKind.TEXT,
+                        x = (cx - w * 0.5f).coerceAtLeast(16f),
+                        y = (cy - h * 0.5f).coerceAtLeast(16f),
+                        width = w,
+                        height = h,
+                        text = text,
+                        color = Color.parseColor("#FF111827"),
+                        fontSize = appSettings.toolPresets.firstOrNull { it.slot == EditorToolSlot.TEXT }?.textFontSize ?: 28f
+                    )
+                )
+            }
+        )
+    }
     override fun onShowAllTape() = activeInk().showAllTape()
     override fun onHideAllTape() = activeInk().hideAllTape()
     override fun onOpenTimer() = timerWidget.toggleVisibility()

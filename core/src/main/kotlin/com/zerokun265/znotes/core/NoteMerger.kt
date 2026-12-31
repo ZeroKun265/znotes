@@ -16,6 +16,8 @@ object NoteMerger {
 
         fun remapAsset(docIdx: Int, doc: NotebookDoc, oldPath: String?): String? {
             if (oldPath == null) return null
+            // Preserve unmaterialized local sidecar references instead of mapping to a missing assets/ entry
+            if (oldPath.startsWith("file:") && oldPath !in doc.assets) return oldPath
             val filePart = oldPath.removePrefix("assets/").replace('/', '_')
             val remapped = "assets/m${docIdx}_$filePart"
             if (remapped !in mergedAssets) {

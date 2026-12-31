@@ -4,7 +4,7 @@ ZNotes is a free, open-source handwriting and PDF note-taking app for Android ta
 
 I started building it because I wanted an offline Android note app with tablet features (proper stylus/palm rejection, infinite whiteboards, good PDF annotation, study tape, split screen, etc.) without subscriptions, accounts, or locked-in proprietary file formats. It takes a lot of feature inspiration from FreeNotes while sticking to Material You and staying completely FOSS.
 
-> **Status:** `v0.4` release. The app is usable day-to-day, offline-first with optional FOSS cloud/folder sync, and bug reports/feedback are welcome.
+> **Status:** `v0.5` release. The app is usable day-to-day, offline-first with optional FOSS cloud/folder sync, and bug reports/feedback are welcome.
 
 ## What it does
 
@@ -15,7 +15,7 @@ I started building it because I wanted an offline Android note app with tablet f
 - **Writing & Drawing Tools**
   - Fountain pen, ballpoint, textured pencil, highlighter (Multiply, Screen, or Normal blend modes), study tape (with patterns and tap-to-reveal), laser pointer (persists while held, fades on lift), shapes (with gradients, alpha transparency, borders, and shadows), and lasso selection.
   - Layer-scoped **Z-Ordering** (bring forward / send backward / bring to front / send to back, including placing objects above or below ink).
-  - Multiple presets per tool with custom icon colors, global shared color palettes, stroke stabilization, shape recognition (lines, arcs, circles, ellipses, polygons, stars), and a calibrated rotatable ruler.
+  - Multiple presets per tool with custom icon colors, global shared color palettes, stroke stabilization, zoom- and size-aware fine stroke sampling, shape recognition (lines, arcs, circles, ellipses, polygons, stars), and a calibrated rotatable ruler that can be pinned in place to the page.
   - Non-destructive precision eraser (works on ink, highlighters, study tape, and shapes) plus whole-stroke erasing and target filters.
   - Layers per page (show/hide, lock, merge, layer-scoped editing).
 - **Two-Way Cloud & Local Folder Sync (100% FOSS)**
@@ -29,8 +29,8 @@ I started building it because I wanted an offline Android note app with tablet f
   - Convert handwritten or image math formulas into crisp high-DPI **LaTeX (SVG)** objects via downloadable local ONNX models (Pix2Text MFR 1.5, UniMERNet Small INT8, TeXlet INT8) rendered 100% offline with bundled MathJax 3 — with live formula editing, customizable formula color & recoloring, and one-tap copy for raw LaTeX or Obsidian `$$...$$`.
   - Quick **More OCR** selector on Lasso & Image selections to test or run any installed model on the fly without changing your default.
 - **Text, Objects & Study Tools**
-  - Direct on-canvas rich text boxes (with an optional fit-to-page mode), collapsible sticky notes (which can also act as exact-position bookmarks), images, built-in vector stickers & custom imported SVG/image stickers, internal/external links, and a screen eyedropper color picker.
-  - Floating, draggable **Audio Recorder/Player** with waveform display and optional stroke-to-audio time sync.
+  - Direct on-canvas rich text boxes (with an optional fit-to-page mode), collapsible sticky notes (which can also act as exact-position bookmarks), images with **rectangle & freehand transparent-cutout cropping**, built-in **Icons** stickers, custom organizeable sticker tabs, **lossless copy-paste vector stickers** saved directly from any selection (preserving strokes, images, and partial erasures), internal/external links, and a screen eyedropper color picker.
+  - Floating, draggable **Audio Recorder/Player** with waveform display, stroke-to-audio time sync, and a full **Recordings Manager** featuring variable-speed playback, `.m4a` export, and **100% offline Speech-to-Text transcription** powered by downloadable Telegram **TinyASR** ONNX INT4 models.
   - Floating, draggable **Study Timer** with customizable Pomodoro, countdown timer presets, and a stopwatch with laps.
   - Floating, movable & resizable **Study Browser / Video Panel** with favorites and WebEx playback speed controls.
 - **Multitasking & Navigation**
@@ -39,7 +39,7 @@ I started building it because I wanted an offline Android note app with tablet f
   - Up to 900% zoom with two-finger pan/zoom and momentum scrolling, plus a distraction-free reading mode.
 - **Imports, Exports & Library**
   - Import PDFs (vector-sharp on zoom, with Table of Contents/outlines and searchable PDF text extraction), EPUBs, images, SVGs, and FreeNotes archives.
-  - Export to PDF, PNG, single-page or multi-page SVG, or `.onote`, with custom page ranges, annotation toggle, and Smart Dark paper mode support.
+  - Export to PDF, PNG, single-page or multi-page SVG, or `.onote`, with custom page ranges, annotation/pattern/background-PDF toggles, batch page selection in Page Manager, and Smart Dark paper mode support.
   - Global fuzzy & filtered library search across titles, outlines, text, sticky notes, LaTeX, PDF text, and opt-in offline handwriting OCR page indexing.
   - Folders with a collapsible sidebar tree, color tags, grid/list/custom drag sorting, favorites, batch actions (move, duplicate, tag, merge notebooks, delete), trash bin with configurable auto-cleanup, standalone settings profile export/import, and full device ZIP backups.
 - **Stylus, Keyboard & Customization**

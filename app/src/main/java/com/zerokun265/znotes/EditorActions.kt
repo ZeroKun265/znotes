@@ -70,6 +70,50 @@ object EditorActions {
             onAddOutline = { idx -> promptAddOutline(context, currentDoc, idx, onUpdateDoc) },
             onOutlinesChanged = { nextOutlines ->
                 onUpdateDoc(ink.getDocument().copy(outlines = nextOutlines), null, true)
+            },
+            onBatchDeletePages = { indices ->
+                val valid = indices.filter { it in currentDoc.pages.indices }.distinct().sortedDescending()
+                if (valid.isNotEmpty() && currentDoc.pages.size - valid.size >= 1) {
+                    val mutable = currentDoc.pages.toMutableList()
+                    var outlines = currentDoc.outlines
+                    for (idx in valid) {
+                        mutable.removeAt(idx)
+                        outlines = OutlineEditor.onPageDeleted(outlines, idx, mutable.size)
+                    }
+                    val targetPage = (valid.last() - 1).coerceIn(0, mutable.lastIndex)
+                    onUpdateDoc(currentDoc.copy(pages = mutable, outlines = outlines), targetPage, false)
+                    Toast.makeText(context, context.getString(R.string.pages_deleted_toast, valid.size), Toast.LENGTH_SHORT).show()
+                }
+            },
+            onBatchDuplicatePages = { indices ->
+                val valid = indices.filter { it in currentDoc.pages.indices }.distinct().sorted()
+                if (valid.isNotEmpty()) {
+                    val mutable = currentDoc.pages.toMutableList()
+                    var outlines = currentDoc.outlines
+                    var insertedCount = 0
+                    for (origIdx in valid) {
+                        val pos = origIdx + insertedCount
+                        val copyPage = mutable[pos].copy(isCover = false)
+                        mutable.add(pos + 1, copyPage)
+                        outlines = OutlineEditor.onPageInserted(outlines, pos + 1)
+                        insertedCount++
+                    }
+                    onUpdateDoc(currentDoc.copy(pages = mutable, outlines = outlines), null, true)
+                    Toast.makeText(context, context.getString(R.string.pages_duplicated_toast, valid.size), Toast.LENGTH_SHORT).show()
+                }
+            },
+            onBatchRotatePages = { indices ->
+                val set = indices.toSet()
+                val updatedPages = currentDoc.pages.mapIndexed { i, p -> if (i in set) p.rotate90() else p }
+                onUpdateDoc(currentDoc.copy(pages = updatedPages), null, true)
+                Toast.makeText(context, context.getString(R.string.pages_rotated_toast, set.size), Toast.LENGTH_SHORT).show()
+            },
+            onBatchToggleBookmarkPages = { indices ->
+                val set = indices.toSet()
+                val allBookmarked = set.all { currentDoc.pages.getOrNull(it)?.bookmarked == true }
+                val targetState = !allBookmarked
+                val updatedPages = currentDoc.pages.mapIndexed { i, p -> if (i in set) p.copy(bookmarked = targetState) else p }
+                onUpdateDoc(currentDoc.copy(pages = updatedPages), null, true)
             }
         )
     }

@@ -21,11 +21,18 @@ import kotlin.math.roundToInt
 
 enum class BatchExportFormat { PDF, SVG, ONOTE }
 
+data class ExportRenderOptions(
+    val includeAnnotations: Boolean = true,
+    val includePattern: Boolean = true,
+    val includePdfBackground: Boolean = true
+)
+
 /**
  * Exports notebooks and whiteboards to standard file formats:
  * multi-page PDF, PNG image, vector SVG (with unified `<g id="background">`),
  * and portable .onote ZIP archive. All visual exports respect Smart Dark Paper,
- * global canvas Highlighter Blend Mode, optional page ranges, and annotation toggles.
+ * global canvas Highlighter Blend Mode, optional page ranges, and toggles for
+ * annotations, paper pattern, and background PDF.
  */
 object DocumentExporter {
 
@@ -35,7 +42,9 @@ object DocumentExporter {
         doc: NotebookDoc,
         highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL,
         pageIndices: List<Int>? = null,
-        includeAnnotations: Boolean = true
+        includeAnnotations: Boolean = true,
+        includePattern: Boolean = true,
+        includePdfBackground: Boolean = true
     ) {
         val pdf = PdfDocument()
         val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -53,10 +62,13 @@ object DocumentExporter {
                 val info = PdfDocument.PageInfo.Builder(pw, ph, outPos + 1).create()
                 val pdfPage = pdf.startPage(info)
                 val decodedAssets = HashMap<String, Bitmap>()
-                val pdfBg = if (page.pdfAssetPath != null && page.pdfPageIndex != null) {
+                val pdfBg = if (includePdfBackground && page.pdfAssetPath != null && page.pdfPageIndex != null) {
                     PdfPageRenderCache.renderSync(context, page.pdfAssetPath!!, doc.assets, page.pdfPageIndex!!, (pw * 2).coerceAtMost(2400))
                 } else null
-                val bg = pdfBg ?: page.backgroundAsset?.let { doc.assets[it] }
+                val rawBgAsset = page.backgroundAsset?.takeIf {
+                    page.isCover || includePattern || !it.startsWith(CustomMediaKind.TEMPLATE.assetPrefix)
+                }
+                val bg = pdfBg ?: rawBgAsset?.let { doc.assets[it] }
                     ?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
                 PageRenderer.drawPage(
                     canvas = pdfPage.canvas,
@@ -73,7 +85,8 @@ object DocumentExporter {
                     scaleHint = 1f,
                     smartDarkInversion = doc.smartDarkInversion,
                     allTapeRevealed = doc.allTapeRevealed,
-                    highlighterBlendMode = highlighterBlendMode
+                    highlighterBlendMode = highlighterBlendMode,
+                    hideBackgroundPattern = !includePattern
                 )
                 if (pdfBg == null) bg?.recycle()
                 decodedAssets.values.forEach { if (!it.isRecycled) it.recycle() }
@@ -93,7 +106,9 @@ object DocumentExporter {
         doc: NotebookDoc,
         pageIndex: Int,
         highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL,
-        includeAnnotations: Boolean = true
+        includeAnnotations: Boolean = true,
+        includePattern: Boolean = true,
+        includePdfBackground: Boolean = true
     ) {
         val rawPage = doc.pages.getOrElse(pageIndex) { doc.pages.first() }
         val page = if (includeAnnotations) rawPage else rawPage.copy(strokes = emptyList(), objects = emptyList())
@@ -105,10 +120,13 @@ object DocumentExporter {
         c.scale(scale, scale)
 
         val decodedAssets = HashMap<String, Bitmap>()
-        val pdfBg = if (page.pdfAssetPath != null && page.pdfPageIndex != null) {
+        val pdfBg = if (includePdfBackground && page.pdfAssetPath != null && page.pdfPageIndex != null) {
             PdfPageRenderCache.renderSync(context, page.pdfAssetPath!!, doc.assets, page.pdfPageIndex!!, w.coerceAtMost(2400))
         } else null
-        val bg = pdfBg ?: page.backgroundAsset?.let { doc.assets[it] }
+        val rawBgAsset = page.backgroundAsset?.takeIf {
+            page.isCover || includePattern || !it.startsWith(CustomMediaKind.TEMPLATE.assetPrefix)
+        }
+        val bg = pdfBg ?: rawBgAsset?.let { doc.assets[it] }
             ?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
         PageRenderer.drawPage(
             canvas = c,
@@ -125,7 +143,8 @@ object DocumentExporter {
             scaleHint = scale,
             smartDarkInversion = doc.smartDarkInversion,
             allTapeRevealed = doc.allTapeRevealed,
-            highlighterBlendMode = highlighterBlendMode
+            highlighterBlendMode = highlighterBlendMode,
+            hideBackgroundPattern = !includePattern
         )
         if (pdfBg == null) bg?.recycle()
         decodedAssets.values.forEach { if (!it.isRecycled) it.recycle() }
@@ -142,9 +161,18 @@ object DocumentExporter {
         doc: NotebookDoc,
         pageIndex: Int,
         highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL,
-        includeAnnotations: Boolean = true
+        includeAnnotations: Boolean = true,
+        includePattern: Boolean = true,
+        includePdfBackground: Boolean = true
     ) {
-        val svgText = SvgExporter.exportPage(doc, pageIndex, highlighterBlendMode, includeAnnotations) { idx ->
+        val svgText = SvgExporter.exportPage(
+            doc = doc,
+            pageIndex = pageIndex,
+            highlighterBlendMode = highlighterBlendMode,
+            includeAnnotations = includeAnnotations,
+            includePattern = includePattern,
+            includePdfBackground = includePdfBackground
+        ) { idx ->
             renderPdfPagePngForSvg(context, doc, idx)
         }
         context.contentResolver.openOutputStream(uri)?.use { out ->
@@ -158,9 +186,18 @@ object DocumentExporter {
         doc: NotebookDoc,
         highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL,
         pageIndices: List<Int>? = null,
-        includeAnnotations: Boolean = true
+        includeAnnotations: Boolean = true,
+        includePattern: Boolean = true,
+        includePdfBackground: Boolean = true
     ) {
-        val svgText = SvgExporter.exportDocument(doc, highlighterBlendMode, pageIndices, includeAnnotations) { idx ->
+        val svgText = SvgExporter.exportDocument(
+            doc = doc,
+            highlighterBlendMode = highlighterBlendMode,
+            pageIndices = pageIndices,
+            includeAnnotations = includeAnnotations,
+            includePattern = includePattern,
+            includePdfBackground = includePdfBackground
+        ) { idx ->
             renderPdfPagePngForSvg(context, doc, idx)
         }
         context.contentResolver.openOutputStream(uri)?.use { out ->
@@ -191,7 +228,8 @@ object DocumentExporter {
         store: LibraryStore,
         notes: List<Note>,
         format: BatchExportFormat,
-        highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL
+        highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL,
+        options: ExportRenderOptions = ExportRenderOptions()
     ) {
         val usedNames = HashSet<String>()
         context.contentResolver.openOutputStream(uri)?.use { out ->
@@ -216,9 +254,15 @@ object DocumentExporter {
 
                     z.putNextEntry(ZipEntry(name))
                     when (format) {
-                        BatchExportFormat.PDF -> z.write(renderPdfBytes(context, doc, highlighterBlendMode))
+                        BatchExportFormat.PDF -> z.write(renderPdfBytes(context, doc, highlighterBlendMode, options))
                         BatchExportFormat.SVG -> {
-                            val svg = SvgExporter.exportDocument(doc, highlighterBlendMode) { idx ->
+                            val svg = SvgExporter.exportDocument(
+                                doc = doc,
+                                highlighterBlendMode = highlighterBlendMode,
+                                includeAnnotations = options.includeAnnotations,
+                                includePattern = options.includePattern,
+                                includePdfBackground = options.includePdfBackground
+                            ) { idx ->
                                 renderPdfPagePngForSvg(context, doc, idx)
                             }
                             z.write(svg.toByteArray(Charsets.UTF_8))
@@ -235,21 +279,30 @@ object DocumentExporter {
         } ?: throw IllegalStateException("Cannot open output stream")
     }
 
-    private fun renderPdfBytes(context: Context, doc: NotebookDoc, highlighterBlendMode: HighlighterBlendMode): ByteArray {
+    private fun renderPdfBytes(
+        context: Context,
+        doc: NotebookDoc,
+        highlighterBlendMode: HighlighterBlendMode,
+        options: ExportRenderOptions = ExportRenderOptions()
+    ): ByteArray {
         val pdf = PdfDocument()
         val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG)
         val patternPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         return try {
-            doc.pages.forEachIndexed { idx, page ->
+            doc.pages.forEachIndexed { idx, rawPage ->
+                val page = if (options.includeAnnotations) rawPage else rawPage.copy(strokes = emptyList(), objects = emptyList())
                 val pw = page.width.roundToInt().coerceAtLeast(100)
                 val ph = page.height.roundToInt().coerceAtLeast(100)
                 val pdfPage = pdf.startPage(PdfDocument.PageInfo.Builder(pw, ph, idx + 1).create())
                 val decodedAssets = HashMap<String, Bitmap>()
-                val pdfBg = if (page.pdfAssetPath != null && page.pdfPageIndex != null) {
+                val pdfBg = if (options.includePdfBackground && page.pdfAssetPath != null && page.pdfPageIndex != null) {
                     PdfPageRenderCache.renderSync(context, page.pdfAssetPath!!, doc.assets, page.pdfPageIndex!!, (pw * 2).coerceAtMost(2400))
                 } else null
-                val bg = pdfBg ?: page.backgroundAsset?.let { doc.assets[it] }
+                val rawBgAsset = page.backgroundAsset?.takeIf {
+                    page.isCover || options.includePattern || !it.startsWith(CustomMediaKind.TEMPLATE.assetPrefix)
+                }
+                val bg = pdfBg ?: rawBgAsset?.let { doc.assets[it] }
                     ?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
                 PageRenderer.drawPage(
                     canvas = pdfPage.canvas,
@@ -266,7 +319,8 @@ object DocumentExporter {
                     scaleHint = 1f,
                     smartDarkInversion = doc.smartDarkInversion,
                     allTapeRevealed = doc.allTapeRevealed,
-                    highlighterBlendMode = highlighterBlendMode
+                    highlighterBlendMode = highlighterBlendMode,
+                    hideBackgroundPattern = !options.includePattern
                 )
                 if (pdfBg == null) bg?.recycle()
                 decodedAssets.values.forEach { if (!it.isRecycled) it.recycle() }

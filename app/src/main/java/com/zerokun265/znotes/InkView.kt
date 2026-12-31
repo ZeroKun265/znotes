@@ -485,6 +485,29 @@ class InkView(context: Context) : View(context) {
             onHistoryChanged?.invoke(); onDocChanged?.invoke(); onLassoStateChanged?.invoke(true); invalidate()
         }
     }
+    fun pasteSnippetAt(
+        pageIdx: Int,
+        pageX: Float,
+        pageY: Float,
+        strokes: List<Stroke>,
+        objects: List<PageObject>
+    ): Boolean {
+        val ok = model.pasteItemsAt(pageIdx, pageX, pageY, strokes, objects)
+        if (ok) {
+            onHistoryChanged?.invoke()
+            onDocChanged?.invoke()
+            val selObj = model.selectedObject()
+            if (selObj != null) {
+                onLassoStateChanged?.invoke(false)
+                onObjectSelectedChanged?.invoke(selObj)
+            } else {
+                onObjectSelectedChanged?.invoke(null)
+                onLassoStateChanged?.invoke(true)
+            }
+            invalidate()
+        }
+        return ok
+    }
     fun duplicateLassoSelection() {
         if (model.duplicateSelection()) {
             onHistoryChanged?.invoke(); onDocChanged?.invoke(); onLassoStateChanged?.invoke(true); invalidate()
@@ -1020,10 +1043,21 @@ class InkView(context: Context) : View(context) {
             (event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS || event.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                if (viewport.hitTestRulerPinHandle(event.x, event.y)) {
+                    val pinned = viewport.toggleRulerPinned()
+                    android.widget.Toast.makeText(
+                        context,
+                        context.getString(if (pinned) R.string.ruler_pinned_toast else R.string.ruler_unpinned_toast),
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                    invalidate()
+                    return true
+                }
                 if (viewport.hitTestRulerRotateHandle(event.x, event.y)) {
+                    val (rcx, rcy) = viewport.effectiveRulerCenter()
                     rulerMode = RulerMode.ROTATE_HANDLE
                     rulerStartAngle = viewport.rulerAngleDeg
-                    rulerStartTouchAngle = Math.toDegrees(atan2((event.y - viewport.rulerCenterY).toDouble(), (event.x - viewport.rulerCenterX).toDouble())).toFloat()
+                    rulerStartTouchAngle = Math.toDegrees(atan2((event.y - rcy).toDouble(), (event.x - rcx).toDouble())).toFloat()
                     return true
                 }
                 val bodyHit = if (isStylus) {
@@ -1053,21 +1087,20 @@ class InkView(context: Context) : View(context) {
             }
             MotionEvent.ACTION_MOVE -> when (rulerMode) {
                 RulerMode.MOVE -> {
-                    viewport.rulerCenterX = (viewport.rulerCenterX + (event.x - rulerLastX)).coerceIn(80f, (width - 80f).coerceAtLeast(100f))
-                    viewport.rulerCenterY = (viewport.rulerCenterY + (event.y - rulerLastY)).coerceIn(80f, (height - 80f).coerceAtLeast(100f))
+                    viewport.moveRulerByScreenDelta(event.x - rulerLastX, event.y - rulerLastY, width, height)
                     rulerLastX = event.x; rulerLastY = event.y
                     invalidate(); return true
                 }
                 RulerMode.ROTATE_HANDLE -> {
-                    val cur = Math.toDegrees(atan2((event.y - viewport.rulerCenterY).toDouble(), (event.x - viewport.rulerCenterX).toDouble())).toFloat()
+                    val (rcx, rcy) = viewport.effectiveRulerCenter()
+                    val cur = Math.toDegrees(atan2((event.y - rcy).toDouble(), (event.x - rcx).toDouble())).toFloat()
                     viewport.rulerAngleDeg = viewport.snapRulerAngle(rulerStartAngle + (cur - rulerStartTouchAngle))
                     invalidate(); return true
                 }
                 RulerMode.TWO_FINGER -> if (event.pointerCount >= 2) {
                     val midX = (event.getX(0) + event.getX(1)) * 0.5f
                     val midY = (event.getY(0) + event.getY(1)) * 0.5f
-                    viewport.rulerCenterX = (viewport.rulerCenterX + (midX - rulerLastX)).coerceIn(80f, (width - 80f).coerceAtLeast(100f))
-                    viewport.rulerCenterY = (viewport.rulerCenterY + (midY - rulerLastY)).coerceIn(80f, (height - 80f).coerceAtLeast(100f))
+                    viewport.moveRulerByScreenDelta(midX - rulerLastX, midY - rulerLastY, width, height)
                     rulerLastX = midX; rulerLastY = midY
                     val cur = Math.toDegrees(atan2((event.getY(1) - event.getY(0)).toDouble(), (event.getX(1) - event.getX(0)).toDouble())).toFloat()
                     viewport.rulerAngleDeg = viewport.snapRulerAngle(rulerStartAngle + (cur - rulerStartTouchAngle))
@@ -1311,7 +1344,15 @@ class InkView(context: Context) : View(context) {
                                 current.add(rawPt)
                             } else {
                                 val smoothLvl = if (isBrushTool(effTool) && effTool != EditorTool.TAPE) currentPreset.smoothing else 0
-                                val minDistSq = if (effTool == EditorTool.LASSO) 9.0f else 1.44f
+                                val minDistSq = if (effTool == EditorTool.LASSO) {
+                                    val d = (3.0f / viewport.zoom.coerceAtLeast(0.5f)).coerceIn(0.4f, 4.0f)
+                                    d * d
+                                } else {
+                                    val brushStep = (currentPreset.width * 0.14f).coerceIn(0.06f, 1.2f)
+                                    val zoomStep = (0.75f / viewport.zoom.coerceAtLeast(0.5f)).coerceIn(0.05f, 1.2f)
+                                    val d = minOf(brushStep, zoomStep).coerceAtLeast(0.05f)
+                                    d * d
+                                }
                                 fun appendIfMoved(candidate: Point) {
                                     val prev = current.last()
                                     val dx = candidate.x - prev.x

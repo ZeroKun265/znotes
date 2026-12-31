@@ -8,7 +8,8 @@ App data under filesDir:
     notes/pdf_<id>.pdf    local zero-copy sidecar PDFs (bundled into assets/source.pdf on .onote export)
     custom_templates/     user-imported custom template PNGs + manifest.json
     custom_covers/        user-imported custom cover PNGs + manifest.json
-    stickers/             user-imported custom sticker PNGs + manifest.json
+    stickers/             custom sticker sections (sections.json), imported PNGs, and lossless vector snippets (.zstk + .png)
+    speech_models/        optional offline Telegram TinyASR ONNX INT4 speech-to-text packs
     sync_state.json       local 3-way sync base snapshot (per-file SHA-256 + base library JSON)
     sync_credentials.json Android Keystore AES-GCM encrypted local WebDAV / Nextcloud / Google Drive OAuth credentials (never exported)
 

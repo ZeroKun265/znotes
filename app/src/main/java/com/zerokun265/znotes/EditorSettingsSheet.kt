@@ -131,7 +131,7 @@ object EditorSettingsSheet {
                     contentCol.addView(ui.divider())
                     contentCol.addView(ui.actionRow(context.getString(R.string.es_duplicate_view), context.getString(R.string.es_duplicate_view_sub), R.drawable.ic_copy) { dialog.dismiss(); cb.onReadingInDuplicate() })
                     contentCol.addView(ui.divider())
-                    contentCol.addView(ui.actionRow(context.getString(R.string.es_study_video), context.getString(R.string.es_study_video_sub), R.drawable.ic_read_mode) { dialog.dismiss(); cb.onOpenVideo() })
+                    contentCol.addView(ui.actionRow(context.getString(R.string.es_study_video), context.getString(R.string.es_study_video_sub), R.drawable.ic_video) { dialog.dismiss(); cb.onOpenVideo() })
                     contentCol.addView(ui.divider())
                     contentCol.addView(ui.switchRow(context.getString(R.string.es_smart_dark), context.getString(R.string.es_smart_dark_sub), settings.smartDarkPaper, R.drawable.ic_dark_mode) {
                         cb.onToggleSmartDark(it)

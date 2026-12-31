@@ -104,7 +104,9 @@ data class AudioClip(
     val assetPath: String,
     val durationMs: Long = 0L,
     val created: Long = 0L,
-    val waveform: List<Int> = emptyList()
+    val waveform: List<Int> = emptyList(),
+    val transcript: String = "",
+    val language: String = ""
 )
 
 /**

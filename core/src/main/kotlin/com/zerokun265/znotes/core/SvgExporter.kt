@@ -29,6 +29,8 @@ object SvgExporter {
         pageIndex: Int,
         highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL,
         includeAnnotations: Boolean = true,
+        includePattern: Boolean = true,
+        includePdfBackground: Boolean = true,
         pdfPagePngLookup: (Int) -> ByteArray? = { null }
     ): String {
         val safeIdx = pageIndex.coerceIn(0, (doc.pages.size - 1).coerceAtLeast(0))
@@ -42,7 +44,9 @@ object SvgExporter {
             idPrefix = "",
             highlighterBlendMode = highlighterBlendMode,
             includeAnnotations = includeAnnotations,
-            pdfBgBytes = pdfPagePngLookup(safeIdx),
+            includePattern = includePattern,
+            includePdfBackground = includePdfBackground,
+            pdfBgBytes = if (includePdfBackground) pdfPagePngLookup(safeIdx) else null,
             defs = defs,
             body = body
         )
@@ -70,6 +74,8 @@ object SvgExporter {
         highlighterBlendMode: HighlighterBlendMode = HighlighterBlendMode.NORMAL,
         pageIndices: List<Int>? = null,
         includeAnnotations: Boolean = true,
+        includePattern: Boolean = true,
+        includePdfBackground: Boolean = true,
         pdfPagePngLookup: (Int) -> ByteArray? = { null }
     ): String {
         val allPages = doc.pages.ifEmpty { listOf(Page()) }
@@ -96,7 +102,9 @@ object SvgExporter {
                 idPrefix = "p${outPos}_",
                 highlighterBlendMode = highlighterBlendMode,
                 includeAnnotations = includeAnnotations,
-                pdfBgBytes = pdfPagePngLookup(origIdx),
+                includePattern = includePattern,
+                includePdfBackground = includePdfBackground,
+                pdfBgBytes = if (includePdfBackground) pdfPagePngLookup(origIdx) else null,
                 defs = defs,
                 body = pageBody
             )
@@ -129,6 +137,8 @@ object SvgExporter {
         idPrefix: String,
         highlighterBlendMode: HighlighterBlendMode,
         includeAnnotations: Boolean,
+        includePattern: Boolean,
+        includePdfBackground: Boolean,
         pdfBgBytes: ByteArray?,
         defs: StringBuilder,
         body: StringBuilder
@@ -142,7 +152,7 @@ object SvgExporter {
         val patColor = if (dark) SmartDarkColors.invertInk(page.patternColor) else page.patternColor
         val patHex = cssHex(patColor)
         val step = page.patternSpacing.coerceAtLeast(8f)
-        val bgPatternId = if (!page.isCover) buildBgPatternDef(defs, "${idPrefix}bg-pattern", page.template, step, patHex) else null
+        val bgPatternId = if (!page.isCover && includePattern) buildBgPatternDef(defs, "${idPrefix}bg-pattern", page.template, step, patHex) else null
 
         val visibleLayers = page.layers.filter { it.visible }
         val tapePatternIds = LinkedHashMap<Pair<Int, TapePattern>, String>()
@@ -206,13 +216,20 @@ object SvgExporter {
         } else {
             val paperColor = if (dark) SmartDarkColors.invertPaper(page.paperColor) else page.paperColor
             body.append("""    <rect x="0" y="0" width="$w" height="$h" fill="${cssHex(paperColor)}"/>""").append('\n')
-            val bgBytes = pdfBgBytes ?: page.backgroundAsset?.let { doc.assets[it] }
+            val bgBytes = if (includePdfBackground) {
+                pdfBgBytes ?: page.backgroundAsset?.let { doc.assets[it] }
+            } else {
+                // Keep non-PDF custom template background only if includePattern is true
+                if (includePattern) page.backgroundAsset?.let { doc.assets[it] } else null
+            }
             if (bgBytes != null && bgBytes.isNotEmpty()) {
                 val b64 = Base64.getEncoder().encodeToString(bgBytes)
                 val dataUri = "data:image/png;base64,$b64"
                 body.append("""    <image x="0" y="0" width="$w" height="$h" preserveAspectRatio="none" href="$dataUri" xlink:href="$dataUri"/>""").append('\n')
             }
-            appendTemplateBackground(body, page, bgPatternId, patHex, step)
+            if (includePattern) {
+                appendTemplateBackground(body, page, bgPatternId, patHex, step)
+            }
         }
         body.append("  </g>\n")
 
@@ -223,18 +240,40 @@ object SvgExporter {
             val lid = xmlEscape("$idPrefix${layer.id}")
             body.append("""  <g id="$lid" data-name="${xmlEscape(layer.name)}" clip-path="url(#$clipId)">""").append('\n')
             val layerObjects = page.objects.filter { it.layerId == layer.id }
-            layerObjects.filterNot { it.aboveInk }.forEach { obj ->
+            val layerStrokes = page.strokes.filter { it.layerId == layer.id }
+
+            // Pass 1: Images, stickers, shapes, sticky notes, links (!aboveInk)
+            layerObjects.filter { !it.aboveInk && it.kind != PageItemKind.TEXT && it.kind != PageItemKind.LATEX }.forEach { obj ->
                 gradCounter = appendObject(body, defs, doc, obj, dark, idPrefix, gradCounter)
             }
-            val layerStrokes = page.strokes.filter { it.layerId == layer.id }
+            // Pass 2: Highlighters
             layerStrokes.forEachIndexed { idx, stroke ->
-                if (stroke.tool != Tool.ERASER) {
+                if (stroke.tool == Tool.HIGHLIGHTER) {
                     val maskId = strokeMaskMap[layer.id to idx]
                     appendStroke(body, stroke, dark, doc.allTapeRevealed, highlighterBlendMode, tapePatternIds, maskId)
                 }
             }
+            // Pass 3: LaTeX & Text boxes (!aboveInk)
+            layerObjects.filter { !it.aboveInk && (it.kind == PageItemKind.TEXT || it.kind == PageItemKind.LATEX) }.forEach { obj ->
+                gradCounter = appendObject(body, defs, doc, obj, dark, idPrefix, gradCounter)
+            }
+            // Pass 4: Pen / Ink strokes
+            layerStrokes.forEachIndexed { idx, stroke ->
+                if (stroke.tool != Tool.ERASER && stroke.tool != Tool.HIGHLIGHTER && stroke.tool != Tool.TAPE) {
+                    val maskId = strokeMaskMap[layer.id to idx]
+                    appendStroke(body, stroke, dark, doc.allTapeRevealed, highlighterBlendMode, tapePatternIds, maskId)
+                }
+            }
+            // Pass 5: Explicitly above-ink objects
             layerObjects.filter { it.aboveInk }.forEach { obj ->
                 gradCounter = appendObject(body, defs, doc, obj, dark, idPrefix, gradCounter)
+            }
+            // Pass 6: Study Tape (topmost)
+            layerStrokes.forEachIndexed { idx, stroke ->
+                if (stroke.tool == Tool.TAPE) {
+                    val maskId = strokeMaskMap[layer.id to idx]
+                    appendStroke(body, stroke, dark, doc.allTapeRevealed, highlighterBlendMode, tapePatternIds, maskId)
+                }
             }
             body.append("  </g>\n")
         }
