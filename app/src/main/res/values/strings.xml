@@ -226,7 +226,8 @@
     <string name="app_icon_updated">App icon updated</string>
 
     <string name="section_cloud">Cloud Storage &amp; Backup</string>
-    <string name="not_connected">Not connected (coming soon)</string>
+    <string name="not_connected">Not connected</string>
+    <string name="not_connected_coming_soon">Not connected (coming soon)</string>
     <string name="export_settings_profile">Export Settings, Templates &amp; Palettes</string>
     <string name="export_settings_profile_sub">Save app settings, palettes, tool presets &amp; defaults (.json)</string>
     <string name="import_settings_profile">Import Settings, Templates &amp; Palettes</string>
@@ -351,9 +352,7 @@
     <string name="blend_multiply">Multiply</string>
     <string name="blend_screen">Screen</string>
 
-    <string name="cloud_gdrive_detail">Google Drive sync is planned for a future update. Use local ZIP backup below to transfer your notes anytime.</string>
-    <string name="cloud_onedrive_detail">OneDrive sync is planned for a future update. Use local ZIP backup below to transfer your notes anytime.</string>
-    <string name="cloud_nextcloud_detail">Nextcloud WebDAV sync is planned for a future FOSS release.</string>
+    <string name="cloud_onedrive_detail">OneDrive sync is planned for a future update. Use local ZIP backup or another sync provider to transfer your notes anytime.</string>
     <string name="stylus_bound_sub">Bound: %1$s (code=%2$d, scan=%3$d)</string>
     <string name="stylus_detected_status">Detected: %1$s (%2$s) → %3$s</string>
     <string name="stylus_holding_erase">Holding stylus button → Eraser active</string>
@@ -1046,7 +1045,7 @@
     <string name="sync_nextcloud_starting_login">Contacting Nextcloud server…</string>
     <string name="sync_nextcloud_login_success">✓ Signed in as %1$s — pick a sync folder or tap Save</string>
     <string name="sync_nextcloud_signin_first">Sign in with Nextcloud first (or switch to Manual WebDAV)</string>
-    <string name="sync_nextcloud_no_browser">No web browser found to open Nextcloud login</string>
+    <string name="sync_no_browser">No web browser found to open sign-in</string>
     <string name="sync_nextcloud_waiting_browser">Finish signing in and granting access in your browser, then return to ZNotes…</string>
     <string name="sync_nextcloud_reopen_browser">Reopen Browser</string>
     <string name="sync_nextcloud_login_timeout">Nextcloud sign-in timed out. Please try again.</string>
@@ -1101,4 +1100,9 @@
     <string name="sync_gdrive_root_empty_hint">ZNotes only sees folders it creates (drive.file privacy scope). Tap above to create a “ZNotes” folder or + for a custom name.</string>
     <string name="sync_gdrive_folder_row_title">Google Drive Sync Folder</string>
     <string name="sync_gdrive_advanced_toggle">Advanced: Custom OAuth Client ID</string>
+    <string name="font_size_pt">Font size: %1$dpt</string>
+    <string name="add_text_box">Add Text Box</string>
+    <string name="edit_text_box">Edit Text Box</string>
+    <string name="add_sticky_note">Add Sticky Note</string>
+    <string name="edit_sticky_note">Edit Sticky Note</string>
 </resources>

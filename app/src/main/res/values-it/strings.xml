@@ -226,7 +226,8 @@
     <string name="app_icon_updated">Icona app aggiornata</string>
 
     <string name="section_cloud">Cloud e Backup</string>
-    <string name="not_connected">Non connesso (in arrivo)</string>
+    <string name="not_connected">Non connesso</string>
+    <string name="not_connected_coming_soon">Non connesso (in arrivo)</string>
     <string name="export_settings_profile">Esporta impostazioni, modelli e palette</string>
     <string name="export_settings_profile_sub">Salva impostazioni, palette, strumenti e predefiniti (.json)</string>
     <string name="import_settings_profile">Importa impostazioni, modelli e palette</string>
@@ -351,9 +352,7 @@
     <string name="blend_multiply">Moltiplica</string>
     <string name="blend_screen">Scolora</string>
 
-    <string name="cloud_gdrive_detail">La sincronizzazione con Google Drive è prevista in un aggiornamento futuro. Usa il backup ZIP locale qui sotto per trasferire le tue note in qualsiasi momento.</string>
-    <string name="cloud_onedrive_detail">La sincronizzazione con OneDrive è prevista in un aggiornamento futuro. Usa il backup ZIP locale qui sotto per trasferire le tue note in qualsiasi momento.</string>
-    <string name="cloud_nextcloud_detail">La sincronizzazione Nextcloud WebDAV è prevista in una futura versione FOSS.</string>
+    <string name="cloud_onedrive_detail">La sincronizzazione con OneDrive è prevista in un aggiornamento futuro. Usa il backup ZIP locale o un altro provider di sync per trasferire le tue note in qualsiasi momento.</string>
     <string name="stylus_bound_sub">Associato: %1$s (codice=%2$d, scan=%3$d)</string>
     <string name="stylus_detected_status">Rilevato: %1$s (%2$s) → %3$s</string>
     <string name="stylus_holding_erase">Pulsante pennino premuto → Gomma attiva</string>
@@ -1046,7 +1045,7 @@
     <string name="sync_nextcloud_starting_login">Connessione al server Nextcloud…</string>
     <string name="sync_nextcloud_login_success">✓ Accesso riuscito come %1$s — scegli una cartella o tocca Salva</string>
     <string name="sync_nextcloud_signin_first">Accedi prima con Nextcloud (oppure passa a WebDAV manuale)</string>
-    <string name="sync_nextcloud_no_browser">Nessun browser trovato per aprire il login Nextcloud</string>
+    <string name="sync_no_browser">Nessun browser trovato per aprire l\'accesso</string>
     <string name="sync_nextcloud_waiting_browser">Completa l\'accesso e concedi l\'autorizzazione nel browser, poi torna a ZNotes…</string>
     <string name="sync_nextcloud_reopen_browser">Riapri browser</string>
     <string name="sync_nextcloud_login_timeout">Tempo scaduto per l\'accesso a Nextcloud. Riprova.</string>
@@ -1101,4 +1100,9 @@
     <string name="sync_gdrive_root_empty_hint">ZNotes vede solo le cartelle che crea (ambito privacy drive.file). Tocca sopra per creare una cartella “ZNotes” o + per un nome personalizzato.</string>
     <string name="sync_gdrive_folder_row_title">Cartella di sync Google Drive</string>
     <string name="sync_gdrive_advanced_toggle">Avanzate: Client ID OAuth personalizzato</string>
+    <string name="font_size_pt">Dimensione testo: %1$dpt</string>
+    <string name="add_text_box">Aggiungi casella di testo</string>
+    <string name="edit_text_box">Modifica casella di testo</string>
+    <string name="add_sticky_note">Aggiungi nota adesiva</string>
+    <string name="edit_sticky_note">Modifica nota adesiva</string>
 </resources>

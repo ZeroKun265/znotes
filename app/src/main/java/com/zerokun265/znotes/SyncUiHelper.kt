@@ -531,7 +531,7 @@ object SyncUiHelper {
             runCatching {
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(init.login)))
             }.onFailure {
-                Toast.makeText(context, context.getString(R.string.sync_nextcloud_no_browser), Toast.LENGTH_LONG).show()
+                Toast.makeText(context, context.getString(R.string.sync_no_browser), Toast.LENGTH_LONG).show()
             }
         }
 

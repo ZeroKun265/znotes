@@ -472,7 +472,7 @@ class SettingsActivity : AppCompatActivity() {
                 addView(ui.divider())
             }
 
-            addView(ui.actionRow("Microsoft OneDrive", getString(R.string.not_connected), R.drawable.ic_cloud) {
+            addView(ui.actionRow("Microsoft OneDrive", getString(R.string.not_connected_coming_soon), R.drawable.ic_cloud) {
                 SettingsDialogs.showCloudPlaceholder(this@SettingsActivity, "OneDrive", getString(R.string.cloud_onedrive_detail))
             })
             addView(ui.divider())
