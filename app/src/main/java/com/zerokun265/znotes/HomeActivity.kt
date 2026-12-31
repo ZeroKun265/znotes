@@ -150,6 +150,21 @@ class HomeActivity : AppCompatActivity() {
 
     private val upArrow by lazy { ContextCompat.getDrawable(this, R.drawable.ic_arrow_back) }
     private val openNoteLauncher = registerForActivityResult(StartActivityForResult()) { reload() }
+    private val firstSetupLauncher = registerForActivityResult(StartActivityForResult()) {
+        val latest = settingsStore.load()
+        val themeChanged = latest.viewMode != appSettings.viewMode ||
+            latest.colorTheme != appSettings.colorTheme ||
+            latest.language != appSettings.language
+        appSettings = latest
+        if (themeChanged) {
+            recreate()
+        } else {
+            ThemeHelper.applyWindowFlags(this, appSettings)
+            invalidateOptionsMenu()
+            autoSyncTriggeredThisLaunch = true // FirstSetupActivity already ran initial sync if configured
+            reload()
+        }
+    }
     private val settingsLauncher = registerForActivityResult(StartActivityForResult()) {
         val latest = settingsStore.load()
         if (latest.viewMode != appSettings.viewMode ||
@@ -258,7 +273,17 @@ class HomeActivity : AppCompatActivity() {
                 }
             }
         })
-        reload()
+        if (!appSettings.hasCompletedFirstSetup) {
+            if (store.exists()) {
+                appSettings = appSettings.copy(hasCompletedFirstSetup = true)
+                settingsStore.save(appSettings)
+                reload()
+            } else {
+                firstSetupLauncher.launch(Intent(this, FirstSetupActivity::class.java))
+            }
+        } else {
+            reload()
+        }
         handleIncomingIntent(intent)
     }
 

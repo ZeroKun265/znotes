@@ -22,7 +22,8 @@ object SettingsSyncHelper {
         syncLocalFolderUri = "",
         syncLocalFolderLabel = "",
         syncLastTimestampMs = 0L,
-        syncLastStatus = ""
+        syncLastStatus = "",
+        hasCompletedFirstSetup = false
     )
 
     /** Applies portable preferences from [remote] onto [local], preserving all device-local state. */
@@ -46,6 +47,7 @@ object SettingsSyncHelper {
         syncIncludeSettings = local.syncIncludeSettings,
         syncConflictPolicy = local.syncConflictPolicy,
         syncLastTimestampMs = local.syncLastTimestampMs,
-        syncLastStatus = local.syncLastStatus
+        syncLastStatus = local.syncLastStatus,
+        hasCompletedFirstSetup = local.hasCompletedFirstSetup
     )
 }

@@ -20,6 +20,14 @@ class LibraryStore(private val context: Context) {
     private val file = File(context.filesDir, "library.json")
     val notesDir = File(context.filesDir, "notes")
 
+    fun exists(): Boolean = file.exists() && file.length() > 0
+
+    /** Loads existing library.json if present, or returns an empty Library without seeding starter notes. */
+    fun loadExistingOrEmpty(): Library = synchronized(ioLock) {
+        if (!exists()) return Library()
+        return runCatching { file.inputStream().use { LibraryCodec.read(it) } }.getOrDefault(Library())
+    }
+
     fun noteFile(id: String): File = File(notesDir, "$id.onote")
 
     fun pdfSidecarFile(fileName: String): File = File(notesDir, fileName)

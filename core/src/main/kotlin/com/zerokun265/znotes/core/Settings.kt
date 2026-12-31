@@ -314,7 +314,8 @@ data class AppSettings(
     val syncIncludeSettings: Boolean = true,
     val syncConflictPolicy: SyncConflictPolicy = SyncConflictPolicy.KEEP_BOTH,
     val syncLastTimestampMs: Long = 0L,
-    val syncLastStatus: String = ""
+    val syncLastStatus: String = "",
+    val hasCompletedFirstSetup: Boolean = false
 ) {
     fun effectiveGlobalQuickSizes(): List<Float> = globalQuickSizes.ifEmpty { listOf(3.0f, 6.0f, 16.0f) }
     /** Returns the unified global list of editable palettes (merging any legacy customPalettes). */

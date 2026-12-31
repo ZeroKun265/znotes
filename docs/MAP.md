@@ -20,6 +20,7 @@ app/src/main/java/com/zerokun265/znotes/EditorActivity.kt: compact multi-tab/spl
 app/src/main/java/com/zerokun265/znotes/EditorSettingsSheet.kt: 4-tab in-editor settings sheet (Common, Canvas, Writing, More)
 app/src/main/java/com/zerokun265/znotes/EditorTabsHelper.kt: compact unified top bar (Back, open note tabs, Undo/Redo, Pages, Layers, Search, Settings)
 app/src/main/java/com/zerokun265/znotes/EditorToolbarHelper.kt: reorderable brush/tape/object tool strip with tap-again config popover
+app/src/main/java/com/zerokun265/znotes/FirstSetupActivity.kt: first-boot onboarding screen for choosing Nextcloud/WebDAV, Local Folder, Google Drive/OneDrive (coming soon), or offline mode
 app/src/main/java/com/zerokun265/znotes/FolderTreePanel.kt: collapsible left-side sidebar with Favorites, Unfiled, folder tree, and Trash
 app/src/main/java/com/zerokun265/znotes/HomeActivity.kt: library screen with tree panel, favorites, grid/list, sort, batch selection, and create/import
 app/src/main/java/com/zerokun265/znotes/HomeAdapter.kt: RecyclerView adapter with grid/list styles, selection, and drag reorder
@@ -36,6 +37,7 @@ app/src/main/java/com/zerokun265/znotes/LocalFolderSyncTransport.kt: Android SAF
 app/src/main/java/com/zerokun265/znotes/LocalizedLabels.kt: maps pure-Kotlin :core enums and built-in stickers to localized Android string resources
 app/src/main/java/com/zerokun265/znotes/MergeNotesDialog.kt: drag-to-reorder merge dialog with name and destination folder picker
 app/src/main/java/com/zerokun265/znotes/NewMenuBottomSheet.kt: Material 3 bottom sheet for creating and importing items
+app/src/main/java/com/zerokun265/znotes/NextcloudAuthClient.kt: pure-JDK Nextcloud Login Flow v2 browser sign-in, OCS user lookup, and app-password revocation client
 app/src/main/java/com/zerokun265/znotes/NoteBrowserPickerDialog.kt: folder-tree & search file browser dialog for split-screen and new tab selection
 app/src/main/java/com/zerokun265/znotes/NoteSecurityHelper.kt: SHA-256 PIN lock and manual history version snapshots
 app/src/main/java/com/zerokun265/znotes/NotebookDialogs.kt: dialogs for creating/editing notebooks, whiteboards, folders, and moves
@@ -60,7 +62,7 @@ app/src/main/java/com/zerokun265/znotes/StickerRenderer.kt: procedural FOSS stud
 app/src/main/java/com/zerokun265/znotes/StudyToolsHelper.kt: study timer, in-doc search, go-to-page, rich text box, sticky note, hyperlink, expand page
 app/src/main/java/com/zerokun265/znotes/StylusInputHandler.kt: brand-agnostic stylus button detector with custom key/scan binding, hold-to-erase, and optional double-click trigger
 app/src/main/java/com/zerokun265/znotes/SyncTransport.kt: sync storage backend interface and SHA-256 helper
-app/src/main/java/com/zerokun265/znotes/SyncUiHelper.kt: Material 3 WebDAV setup dialog and live two-way sync progress UI
+app/src/main/java/com/zerokun265/znotes/SyncUiHelper.kt: Material 3 Nextcloud Login Flow v2, manual WebDAV, interactive remote folder picker, and live sync progress UI
 app/src/main/java/com/zerokun265/znotes/TagDialogs.kt: colored tag creator with contrast-aware dots, note/batch tag assignment, and tag filter dropdown
 app/src/main/java/com/zerokun265/znotes/TemplatePickerHelper.kt: reusable size, orientation, cover, template, spacing, and color picker
 app/src/main/java/com/zerokun265/znotes/ThemeHelper.kt: applies Light/Dark/OLED, 12 color themes, keep-screen-on, and locale
@@ -70,7 +72,7 @@ app/src/main/java/com/zerokun265/znotes/ToolbarCustomizeDialog.kt: drag-to-reord
 app/src/main/java/com/zerokun265/znotes/TouchRouter.kt: stylus hover tracking, palm rejection, and stylus button remapping
 app/src/main/java/com/zerokun265/znotes/UiUtils.kt: dp helpers, Material theme colors, contrast-aware tag palette, insets, and palettes
 app/src/main/java/com/zerokun265/znotes/VideoStudyDialog.kt: embedded study video / online course WebView panel
-app/src/main/java/com/zerokun265/znotes/WebDavSyncTransport.kt: pure-JDK Nextcloud / RFC 4918 WebDAV transport (HttpURLConnection + TLS MKCOL/PROPFIND)
+app/src/main/java/com/zerokun265/znotes/WebDavSyncTransport.kt: pure-JDK Nextcloud / RFC 4918 WebDAV transport (TLS SNI, redirects, XML PROPFIND, folder browser & MKCOL)
 core/src/main/kotlin/com/zerokun265/znotes/core/DocumentExtractor.kt: pure-Kotlin PPTX, DOCX, EPUB, and legacy text extractors
 core/src/main/kotlin/com/zerokun265/znotes/core/DocumentTextHelper.kt: ZIP, XML, HTML-to-blocks, and pagination helpers
 core/src/main/kotlin/com/zerokun265/znotes/core/Eraser.kt: distance-to-segment stroke erasing (catches crossings mid-stroke)
@@ -81,6 +83,7 @@ core/src/main/kotlin/com/zerokun265/znotes/core/LibraryCodec.kt: read/write libr
 core/src/main/kotlin/com/zerokun265/znotes/core/LibraryMerger.kt: pure-Kotlin 3-way Library merger for concurrent multi-device edits and deletions
 core/src/main/kotlin/com/zerokun265/znotes/core/LibraryModels.kt: Tag, Folder, and Note serializable library entities
 core/src/main/kotlin/com/zerokun265/znotes/core/Model.kt: Point, Tool, StrokeStyle, PageTemplate, PageSize, CoverStyle, TemplateSpec
+core/src/main/kotlin/com/zerokun265/znotes/core/NextcloudProtocol.kt: pure-Kotlin Nextcloud Login Flow v2, OCS user JSON, and RFC 4918 WebDAV XML PROPFIND parsers
 core/src/main/kotlin/com/zerokun265/znotes/core/NoteCodec.kt: read/write .onote ZIP archives with layers, objects, styles, tape, audio, and assets
 core/src/main/kotlin/com/zerokun265/znotes/core/NoteDto.kt: internal serialization DTOs for .onote manifest and pages
 core/src/main/kotlin/com/zerokun265/znotes/core/NoteMerger.kt: combines multiple NotebookDocs in order with collision-free assets

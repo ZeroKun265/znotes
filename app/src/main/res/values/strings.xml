@@ -1035,4 +1035,47 @@
     <string name="sync_step_scanning">Scanning notes for changes…</string>
     <string name="sync_step_transferring">Syncing file %1$d of %2$d…</string>
     <string name="sync_step_merging">Merging library metadata…</string>
+    <string name="sync_mode_nextcloud_login">Nextcloud Login</string>
+    <string name="sync_mode_manual_webdav">Manual WebDAV</string>
+    <string name="sync_show_password">Show</string>
+    <string name="sync_hide_password">Hide</string>
+    <string name="sync_nextcloud_login_desc">Sign in securely through your browser (supports 2FA, passkeys, and SSO) — creates a revocable App Password automatically.</string>
+    <string name="sync_nextcloud_sign_in_btn">Sign in with Nextcloud</string>
+    <string name="sync_nextcloud_reauth_btn">Sign in again in browser</string>
+    <string name="sync_nextcloud_signed_in_as">✓ Signed in as %1$s on %2$s</string>
+    <string name="sync_nextcloud_starting_login">Contacting Nextcloud server…</string>
+    <string name="sync_nextcloud_login_success">✓ Signed in as %1$s — pick a sync folder or tap Save</string>
+    <string name="sync_nextcloud_signin_first">Sign in with Nextcloud first (or switch to Manual WebDAV)</string>
+    <string name="sync_nextcloud_no_browser">No web browser found to open Nextcloud login</string>
+    <string name="sync_nextcloud_waiting_browser">Finish signing in and granting access in your browser, then return to ZNotes…</string>
+    <string name="sync_nextcloud_reopen_browser">Reopen Browser</string>
+    <string name="sync_nextcloud_login_timeout">Nextcloud sign-in timed out. Please try again.</string>
+    <string name="sync_browse_folders">Browse…</string>
+    <string name="sync_test_success_user">✓ Connected as %1$s (%2$s)</string>
+    <string name="sync_folder_root_label">/ (Root)</string>
+    <string name="sync_folder_picker_title">Choose Remote Sync Folder</string>
+    <string name="sync_folder_up">Parent folder</string>
+    <string name="sync_folder_create">New folder</string>
+    <string name="sync_folder_select_this">Use This Folder</string>
+    <string name="sync_folder_select_root">Use Root Folder (/)</string>
+    <string name="sync_folder_quick_create_znotes">Create &amp; select “ZNotes” folder</string>
+    <string name="sync_folder_empty_hint">No subfolders here. Tap “Use This Folder” or + to create one.</string>
+    <string name="sync_folder_loading">Loading folders…</string>
+    <string name="sync_retry">Retry</string>
+    <string name="sync_remote_folder_row_title">Remote Sync Folder</string>
+    <string name="sync_folder_updated_toast">Remote sync folder updated</string>
+
+    <!-- First-Boot Sync Setup -->
+    <string name="setup_welcome_title">Welcome to ZNotes</string>
+    <string name="setup_welcome_subtitle">Want to sync your notebooks across devices? Pick a sync method below, or start offline right away.</string>
+    <string name="setup_opt_nextcloud_sub">Sign in with Nextcloud or connect any WebDAV server and choose your sync folder</string>
+    <string name="setup_opt_local_sub">Sync with a device folder for Syncthing, FolderSync, or external storage</string>
+    <string name="setup_opt_coming_soon_sub">Not supported yet — planned for a future update</string>
+    <string name="setup_badge_available">Available</string>
+    <string name="setup_badge_connected">✓ Connected</string>
+    <string name="setup_badge_coming_soon">Coming soon</string>
+    <string name="setup_sync_and_continue">Sync Now &amp; Continue</string>
+    <string name="setup_continue_without_sync">Continue without syncing</string>
+    <string name="setup_skip_offline">Skip for now (Use offline)</string>
+    <string name="setup_change_later_hint">You can set up, switch, or disconnect sync anytime in Settings.</string>
 </resources>

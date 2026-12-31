@@ -158,5 +158,110 @@ class SyncEngineCoreTest {
             "https://dav.myhost.org/webdav/ZNotes/notes/abc.onote",
             SyncUrlHelper.resolveChildUrl("https://dav.myhost.org/webdav/ZNotes/", "notes/abc.onote")
         )
+        // Subpath Nextcloud server support
+        assertEquals(
+            "https://example.com/nextcloud/remote.php/dav/files/alice/",
+            SyncUrlHelper.buildWebDavRootUrl("https://example.com/nextcloud/apps/files/", "alice")
+        )
+        assertEquals(
+            "https://example.com/nextcloud/remote.php/dav/files/alice/Study/ZNotes/",
+            SyncUrlHelper.buildWebDavBaseUrl("https://example.com/nextcloud", "alice", "/Study/ZNotes/")
+        )
+        assertEquals(
+            5,
+            SyncUrlHelper.davMkcolStartSegmentIndex(listOf("nextcloud", "remote.php", "dav", "files", "alice", "Study", "ZNotes"))
+        )
+        assertEquals(
+            4,
+            SyncUrlHelper.davMkcolStartSegmentIndex(listOf("remote.php", "dav", "files", "alice", "ZNotes"))
+        )
+    }
+
+    @Test
+    fun nextcloudProtocolParsesLoginFlowOcsAndIpLiterals() {
+        assertEquals(
+            "https://cloud.example.com/nextcloud",
+            NextcloudProtocol.normalizeServerBase("cloud.example.com/nextcloud/index.php/apps/dashboard/")
+        )
+        assertEquals(
+            "https://cloud.example.com/index.php/login/v2",
+            NextcloudProtocol.loginFlowV2InitUrl("https://cloud.example.com/")
+        )
+
+        val init = NextcloudProtocol.parseLoginFlowInit(
+            """{"poll":{"token":"tok123","endpoint":"https://cloud.example.com/index.php/login/v2/poll"},"login":"https://cloud.example.com/index.php/login/v2/flow/abc"}"""
+        )
+        assertEquals("tok123", init?.poll?.token)
+        assertEquals("https://cloud.example.com/index.php/login/v2/flow/abc", init?.login)
+
+        val creds = NextcloudProtocol.parseLoginFlowCredentials(
+            """{"server":"https://cloud.example.com","loginName":"alice_id","appPassword":"secret-app-pw"}"""
+        )
+        assertEquals("alice_id", creds?.loginName)
+        assertEquals("secret-app-pw", creds?.appPassword)
+
+        val ocsUser = NextcloudProtocol.parseOcsUser(
+            """{"ocs":{"meta":{"status":"ok","statuscode":200},"data":{"id":"alice_uuid","display-name":"Alice Rossi"}}}"""
+        )
+        assertEquals("alice_uuid", ocsUser?.id)
+        assertEquals("Alice Rossi", ocsUser?.displayName)
+
+        assertTrue(NextcloudProtocol.isIpLiteral("192.168.1.50"))
+        assertTrue(NextcloudProtocol.isIpLiteral("100.64.0.1"))
+        assertTrue(NextcloudProtocol.isIpLiteral("::1"))
+        assertEquals(false, NextcloudProtocol.isIpLiteral("cloud.example.com"))
+    }
+
+    @Test
+    fun webDavXmlParserExtractsFoldersAndFilesAndSkipsSelf() {
+        val xml = """
+            <?xml version="1.0"?>
+            <d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
+              <d:response>
+                <d:href>/nextcloud/remote.php/dav/files/alice/Docs/</d:href>
+                <d:propstat>
+                  <d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop>
+                  <d:status>HTTP/1.1 200 OK</d:status>
+                </d:propstat>
+              </d:response>
+              <d:response>
+                <d:href>/nextcloud/remote.php/dav/files/alice/Docs/Appunti%20Universit%C3%A0/</d:href>
+                <d:propstat>
+                  <d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop>
+                  <d:status>HTTP/1.1 200 OK</d:status>
+                </d:propstat>
+              </d:response>
+              <d:response>
+                <d:href>/nextcloud/remote.php/dav/files/alice/Docs/Math%20%26%20Physics.onote</d:href>
+                <d:propstat>
+                  <d:prop>
+                    <d:resourcetype/>
+                    <d:getcontentlength>4096</d:getcontentlength>
+                    <d:getetag>"abc123"</d:getetag>
+                  </d:prop>
+                  <d:status>HTTP/1.1 200 OK</d:status>
+                </d:propstat>
+              </d:response>
+            </d:multistatus>
+        """.trimIndent()
+
+        val entries = WebDavXmlParser.parsePropfind(
+            xml = xml,
+            requestedPath = "/nextcloud/remote.php/dav/files/alice/Docs/",
+            parentRelPath = "Docs"
+        )
+        assertEquals(2, entries.size)
+
+        val folder = entries[0]
+        assertTrue(folder.isCollection)
+        assertEquals("Appunti Università", folder.name)
+        assertEquals("Docs/Appunti Università", folder.relPath)
+
+        val file = entries[1]
+        assertEquals(false, file.isCollection)
+        assertEquals("Math & Physics.onote", file.name)
+        assertEquals("Docs/Math & Physics.onote", file.relPath)
+        assertEquals(4096L, file.contentLength)
+        assertEquals("\"abc123\"", file.etag)
     }
 }

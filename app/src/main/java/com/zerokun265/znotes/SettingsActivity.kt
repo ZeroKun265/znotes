@@ -248,19 +248,17 @@ class SettingsActivity : AppCompatActivity() {
                 addView(ui.divider())
             }
 
-            val webDavSub = if (settings.syncProvider == SyncProviderType.WEBDAV && settings.syncWebDavUrl.isNotBlank()) {
-                getString(R.string.sync_connected_sub, settings.syncWebDavUrl)
-            } else {
-                getString(R.string.not_connected)
-            }
+            val webDavSub = SyncUiHelper.formatWebDavConnectionSummary(this@SettingsActivity, settings)
             addView(ui.actionRow(getString(R.string.sync_webdav_title), webDavSub, R.drawable.ic_cloud) {
                 SyncUiHelper.showWebDavConfigDialog(
                     context = this@SettingsActivity,
                     settings = settings,
-                    onSave = { url, user, pass, folder ->
+                    onSave = { url, user, pass, folder, viaFlow ->
                         val targetChanged = settings.syncProvider != SyncProviderType.WEBDAV ||
-                            settings.syncWebDavUrl != url || settings.syncWebDavRemoteFolder != folder
-                        CloudSyncManager.saveWebDavPassword(this@SettingsActivity, pass)
+                            settings.syncWebDavUrl != url ||
+                            settings.syncWebDavUsername != user ||
+                            settings.syncWebDavRemoteFolder != folder
+                        CloudSyncManager.saveWebDavCredentials(this@SettingsActivity, pass, viaFlow)
                         if (targetChanged) CloudSyncManager.resetSyncState(this@SettingsActivity)
                         updateSettings(
                             settings.copy(
@@ -275,20 +273,54 @@ class SettingsActivity : AppCompatActivity() {
                         Toast.makeText(this@SettingsActivity, getString(R.string.sync_configured_toast), Toast.LENGTH_SHORT).show()
                     },
                     onDisconnect = {
-                        CloudSyncManager.clearStateAndCredentials(this@SettingsActivity)
-                        updateSettings(
-                            settings.copy(
-                                syncProvider = SyncProviderType.NONE,
-                                syncLastTimestampMs = 0L,
-                                syncLastStatus = ""
-                            ),
-                            recreateUi = true
-                        )
-                        Toast.makeText(this@SettingsActivity, getString(R.string.sync_disconnected_toast), Toast.LENGTH_SHORT).show()
+                        CloudSyncManager.disconnectWebDavAsync(this@SettingsActivity, settings) {
+                            if (isFinishing || isDestroyed) return@disconnectWebDavAsync
+                            updateSettings(
+                                settings.copy(
+                                    syncProvider = SyncProviderType.NONE,
+                                    syncLastTimestampMs = 0L,
+                                    syncLastStatus = ""
+                                ),
+                                recreateUi = true
+                            )
+                            Toast.makeText(this@SettingsActivity, getString(R.string.sync_disconnected_toast), Toast.LENGTH_SHORT).show()
+                        }
                     }
                 )
             })
             addView(ui.divider())
+
+            if (settings.syncProvider == SyncProviderType.WEBDAV && settings.syncWebDavUrl.isNotBlank()) {
+                addView(ui.actionRow(
+                    getString(R.string.sync_remote_folder_row_title),
+                    SyncUiHelper.formatRemoteFolderDisplay(this@SettingsActivity, settings.syncWebDavRemoteFolder),
+                    R.drawable.ic_folder
+                ) {
+                    SyncUiHelper.showRemoteFolderPickerDialog(
+                        context = this@SettingsActivity,
+                        serverUrl = settings.syncWebDavUrl,
+                        username = settings.syncWebDavUsername,
+                        password = CloudSyncManager.loadWebDavPassword(this@SettingsActivity),
+                        initialFolder = settings.syncWebDavRemoteFolder
+                    ) { chosenFolder, resolvedUser ->
+                        val nextUser = resolvedUser?.takeIf { it.isNotBlank() } ?: settings.syncWebDavUsername
+                        val changed = chosenFolder != settings.syncWebDavRemoteFolder || nextUser != settings.syncWebDavUsername
+                        if (changed) {
+                            CloudSyncManager.resetSyncState(this@SettingsActivity)
+                            updateSettings(
+                                settings.copy(
+                                    syncWebDavUsername = nextUser,
+                                    syncWebDavRemoteFolder = chosenFolder,
+                                    syncLastStatus = ""
+                                ),
+                                recreateUi = true
+                            )
+                            Toast.makeText(this@SettingsActivity, getString(R.string.sync_folder_updated_toast), Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                })
+                addView(ui.divider())
+            }
 
             val localSub = if (settings.syncProvider == SyncProviderType.LOCAL_FOLDER && settings.syncLocalFolderUri.isNotBlank()) {
                 getString(R.string.sync_connected_sub, settings.syncLocalFolderLabel.ifBlank { settings.syncLocalFolderUri })

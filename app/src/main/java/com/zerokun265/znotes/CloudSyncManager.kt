@@ -4,10 +4,14 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import com.zerokun265.znotes.core.AppSettings
 import com.zerokun265.znotes.core.Library
 import com.zerokun265.znotes.core.LibraryCodec
 import com.zerokun265.znotes.core.LibraryMerger
+import com.zerokun265.znotes.core.NextcloudLoginFlowInit
 import com.zerokun265.znotes.core.NoteCodec
 import com.zerokun265.znotes.core.NoteKind
 import com.zerokun265.znotes.core.SettingsCodec
@@ -20,16 +24,21 @@ import com.zerokun265.znotes.core.SyncProviderType
 import com.zerokun265.znotes.core.SyncReport
 import com.zerokun265.znotes.core.SyncStateCodec
 import com.zerokun265.znotes.core.SyncStateSnapshot
+import com.zerokun265.znotes.core.WebDavEntry
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.security.KeyStore
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 /**
  * Coordinates conflict-safe two-way synchronization of individual `.onote` files,
@@ -38,9 +47,16 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 object CloudSyncManager {
 
+    data class WebDavTestResult(
+        val message: String,
+        val resolvedUsername: String? = null,
+        val displayName: String? = null
+    )
+
     private const val STATE_FILE = "sync_state.json"
     private const val CREDS_FILE = "sync_credentials.json"
     private const val HASH_CACHE_FILE = "sync_hash_cache.json"
+    private const val KEYSTORE_ALIAS = "znotes_sync_creds_v1"
     private const val REMOTE_MANIFEST = "sync_manifest.json"
     private const val REMOTE_LIBRARY = "library.json"
     private const val REMOTE_SETTINGS = "settings_sync.json"
@@ -48,6 +64,9 @@ object CloudSyncManager {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val syncExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "znotes-cloud-sync").apply { isDaemon = true }
+    }
+    private val uiNetExecutor = Executors.newCachedThreadPool { r ->
+        Thread(r, "znotes-sync-net").apply { isDaemon = true }
     }
     private val syncing = AtomicBoolean(false)
 
@@ -59,22 +78,89 @@ object CloudSyncManager {
         SyncProviderType.NONE -> false
     }
 
-    // ---- Private credential storage (never exported with settings profiles) ----
+    // ---- Private Keystore-encrypted credential storage (never exported with settings profiles) ----
 
     @Synchronized
     fun saveWebDavPassword(context: Context, password: String) {
-        val f = File(context.applicationContext.filesDir, CREDS_FILE)
-        val json = JSONObject().put("webdav_password", password).toString()
-        atomicWrite(f, json.toByteArray(Charsets.UTF_8))
+        saveWebDavCredentials(context, password, isNextcloudLoginFlow(context))
     }
 
     @Synchronized
-    fun loadWebDavPassword(context: Context): String {
+    fun saveWebDavCredentials(context: Context, password: String, viaNextcloudFlow: Boolean) {
         val f = File(context.applicationContext.filesDir, CREDS_FILE)
-        if (!f.exists()) return ""
-        return runCatching { JSONObject(f.readText(Charsets.UTF_8)).optString("webdav_password", "") }
-            .getOrDefault("")
+        val payload = JSONObject()
+            .put("webdav_password", password)
+            .put("via_login_flow", viaNextcloudFlow)
+            .toString()
+        val encrypted = encryptWithKeystore(payload.toByteArray(Charsets.UTF_8))
+        val storedJson = if (encrypted != null) {
+            JSONObject()
+                .put("v", 2)
+                .put("iv", Base64.encodeToString(encrypted.first, Base64.NO_WRAP))
+                .put("ct", Base64.encodeToString(encrypted.second, Base64.NO_WRAP))
+                .toString()
+        } else {
+            payload
+        }
+        atomicWrite(f, storedJson.toByteArray(Charsets.UTF_8))
     }
+
+    @Synchronized
+    fun loadWebDavPassword(context: Context): String =
+        readCredsJson(context)?.optString("webdav_password", "").orEmpty()
+
+    @Synchronized
+    fun isNextcloudLoginFlow(context: Context): Boolean =
+        readCredsJson(context)?.optBoolean("via_login_flow", false) ?: false
+
+    private fun readCredsJson(context: Context): JSONObject? {
+        val f = File(context.applicationContext.filesDir, CREDS_FILE)
+        if (!f.exists()) return null
+        return runCatching {
+            val outer = JSONObject(f.readText(Charsets.UTF_8))
+            if (outer.optInt("v", 1) == 2) {
+                val iv = Base64.decode(outer.getString("iv"), Base64.NO_WRAP)
+                val ct = Base64.decode(outer.getString("ct"), Base64.NO_WRAP)
+                val plain = decryptWithKeystore(iv, ct) ?: return null
+                JSONObject(String(plain, Charsets.UTF_8))
+            } else {
+                // Legacy v1 plaintext file — migrate transparently on next save
+                outer
+            }
+        }.getOrNull()
+    }
+
+    private fun getOrCreateKeystoreKey(): SecretKey? = runCatching {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(KEYSTORE_ALIAS, null) as? SecretKey)?.let { return@runCatching it }
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        gen.init(
+            KeyGenParameterSpec.Builder(
+                KEYSTORE_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+        )
+        gen.generateKey()
+    }.getOrNull()
+
+    private fun encryptWithKeystore(plain: ByteArray): Pair<ByteArray, ByteArray>? = runCatching {
+        val key = getOrCreateKeystoreKey() ?: return null
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        val ct = cipher.doFinal(plain)
+        cipher.iv to ct
+    }.getOrNull()
+
+    private fun decryptWithKeystore(iv: ByteArray, ct: ByteArray): ByteArray? = runCatching {
+        val key = getOrCreateKeystoreKey() ?: return null
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+        cipher.doFinal(ct)
+    }.getOrNull()
 
     @Synchronized
     fun clearStateAndCredentials(context: Context) {
@@ -82,6 +168,27 @@ object CloudSyncManager {
         File(dir, CREDS_FILE).delete()
         File(dir, STATE_FILE).delete()
         File(dir, HASH_CACHE_FILE).delete()
+    }
+
+    /**
+     * Disconnects WebDAV/Nextcloud sync. If connected via Nextcloud Login Flow v2,
+     * makes a best-effort call to revoke the issued App Password on the Nextcloud server.
+     */
+    fun disconnectWebDavAsync(context: Context, settings: AppSettings, onDone: () -> Unit) {
+        val appCtx = context.applicationContext
+        val viaFlow = isNextcloudLoginFlow(appCtx)
+        val pw = loadWebDavPassword(appCtx)
+        val server = settings.syncWebDavUrl
+        val user = settings.syncWebDavUsername
+        clearStateAndCredentials(appCtx)
+        if (viaFlow && server.isNotBlank() && pw.isNotBlank()) {
+            uiNetExecutor.execute {
+                NextcloudAuthClient.revokeAppPassword(server, user, pw)
+                mainHandler.post { onDone() }
+            }
+        } else {
+            mainHandler.post { onDone() }
+        }
     }
 
     @Synchronized
@@ -113,11 +220,102 @@ object CloudSyncManager {
         username: String,
         password: String,
         remoteFolder: String,
-        onResult: (Result<String>) -> Unit
+        onResult: (Result<WebDavTestResult>) -> Unit
     ) {
-        syncExecutor.execute {
-            val res = WebDavSyncTransport(serverUrl, username, password, remoteFolder).testConnection()
+        uiNetExecutor.execute {
+            val res = runCatching {
+                val primary = WebDavSyncTransport(serverUrl, username, password, remoteFolder).testConnection()
+                if (primary.isSuccess) {
+                    return@runCatching WebDavTestResult(primary.getOrThrow())
+                }
+                // If user entered an email/alias on Nextcloud, resolve canonical OCS user ID and retry
+                val lower = serverUrl.lowercase()
+                val looksGenericDav = lower.contains("/remote.php/dav/") || lower.contains("/dav/") || lower.contains("/webdav")
+                if (!looksGenericDav && username.isNotBlank() && password.isNotBlank()) {
+                    val ocs = NextcloudAuthClient.resolveOcsUser(serverUrl, username, password)
+                    if (ocs != null && ocs.id.isNotBlank() && ocs.id != username) {
+                        val retry = WebDavSyncTransport(serverUrl, ocs.id, password, remoteFolder).testConnection()
+                        if (retry.isSuccess) {
+                            return@runCatching WebDavTestResult(
+                                message = retry.getOrThrow(),
+                                resolvedUsername = ocs.id,
+                                displayName = ocs.displayName
+                            )
+                        }
+                    }
+                }
+                throw primary.exceptionOrNull()!!
+            }
             mainHandler.post { onResult(res) }
+        }
+    }
+
+    data class FolderListResult(
+        val entries: List<WebDavEntry>,
+        val resolvedUsername: String? = null
+    )
+
+    fun listRemoteFoldersAsync(
+        serverUrl: String,
+        username: String,
+        password: String,
+        relDir: String = "",
+        onResult: (Result<FolderListResult>) -> Unit
+    ) {
+        uiNetExecutor.execute {
+            val res = runCatching {
+                val primary = WebDavSyncTransport(serverUrl, username, password, "").listSubfolders(relDir)
+                if (primary.isSuccess) {
+                    return@runCatching FolderListResult(primary.getOrThrow())
+                }
+                val lower = serverUrl.lowercase()
+                val looksGenericDav = lower.contains("/remote.php/dav/") || lower.contains("/dav/") || lower.contains("/webdav")
+                if (!looksGenericDav && username.isNotBlank() && password.isNotBlank()) {
+                    val ocs = NextcloudAuthClient.resolveOcsUser(serverUrl, username, password)
+                    if (ocs != null && ocs.id.isNotBlank() && ocs.id != username) {
+                        val retry = WebDavSyncTransport(serverUrl, ocs.id, password, "").listSubfolders(relDir)
+                        if (retry.isSuccess) {
+                            return@runCatching FolderListResult(retry.getOrThrow(), resolvedUsername = ocs.id)
+                        }
+                    }
+                }
+                throw primary.exceptionOrNull()!!
+            }
+            mainHandler.post { onResult(res) }
+        }
+    }
+
+    fun createRemoteFolderAsync(
+        serverUrl: String,
+        username: String,
+        password: String,
+        relDir: String,
+        onResult: (Result<Unit>) -> Unit
+    ) {
+        uiNetExecutor.execute {
+            val res = WebDavSyncTransport(serverUrl, username, password, "").createSubfolder(relDir)
+            mainHandler.post { onResult(res) }
+        }
+    }
+
+    fun startNextcloudLoginFlowAsync(
+        serverUrl: String,
+        onResult: (Result<NextcloudLoginFlowInit>) -> Unit
+    ) {
+        uiNetExecutor.execute {
+            val res = NextcloudAuthClient.startLoginFlowV2(serverUrl)
+            mainHandler.post { onResult(res) }
+        }
+    }
+
+    fun pollNextcloudLoginFlowAsync(
+        pollEndpoint: String,
+        token: String,
+        onResult: (NextcloudAuthClient.PollOutcome) -> Unit
+    ) {
+        uiNetExecutor.execute {
+            val outcome = NextcloudAuthClient.pollLoginFlowV2(pollEndpoint, token)
+            mainHandler.post { onResult(outcome) }
         }
     }
 
@@ -206,7 +404,8 @@ object CloudSyncManager {
         val totalSteps = (activeItems.size + 2).coerceAtLeast(1)
 
         val finalManifestFiles = LinkedHashMap<String, SyncFileMeta>(remoteFiles)
-        val localLib = libStore.load()
+        val hadLocalLibrary = libStore.exists()
+        val localLib = libStore.loadExistingOrEmpty()
         var uploaded = 0
         var downloaded = 0
         var deletedLocal = 0
@@ -288,10 +487,30 @@ object CloudSyncManager {
         val baseLib = state.baseLibraryJson?.let {
             runCatching { LibraryCodec.read(ByteArrayInputStream(it.toByteArray(Charsets.UTF_8))) }.getOrNull()
         }
-        val mergedLib = if (remoteLib != null) {
-            LibraryMerger.merge(localLib, remoteLib, baseLib)
-        } else {
-            localLib
+        val freshlySeeded = remoteLib == null && !hadLocalLibrary && localLib.notes.isEmpty() && localLib.folders.isEmpty()
+        val mergedLib = when {
+            remoteLib != null -> LibraryMerger.merge(localLib, remoteLib, baseLib)
+            freshlySeeded -> libStore.load() // Brand-new local + brand-new empty remote: seed Welcome note once
+            else -> localLib
+        }
+        if (freshlySeeded) {
+            for (n in mergedLib.notes) {
+                val rel = "notes/${n.id}.onote"
+                if (rel !in finalManifestFiles) {
+                    val bytes = readLocalPortableBytes(context, libStore, rel) ?: continue
+                    transport.writeBytes(rel, bytes)
+                    val hash = SyncTransport.sha256Hex(bytes)
+                    val f = resolveLocalFile(context, rel)
+                    finalManifestFiles[rel] = SyncFileMeta(
+                        path = rel,
+                        sha256 = hash,
+                        modifiedMs = f.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis(),
+                        sizeBytes = bytes.size.toLong()
+                    )
+                    updateHashCacheEntry(hashCache, rel, f, hash)
+                    uploaded++
+                }
+            }
         }
 
         // Ensure every downloaded notes/<id>.onote has a corresponding Library entry

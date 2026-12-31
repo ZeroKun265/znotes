@@ -104,15 +104,23 @@ object SyncStateCodec {
  */
 object SyncUrlHelper {
 
-    fun buildWebDavBaseUrl(serverUrl: String, username: String, remoteFolder: String): String {
+    /** Cleans a user-entered remote folder path (e.g. `"/My Notes/Uni/"` -> `"My Notes/Uni"`). */
+    fun normalizeRemoteFolder(remoteFolder: String): String =
+        remoteFolder.trim().replace('\\', '/').trim('/')
+            .split('/')
+            .filter { it.isNotBlank() && it != "." && it != ".." }
+            .joinToString("/")
+
+    /**
+     * Builds the root WebDAV directory URL (WITHOUT any remote sync subfolder appended),
+     * used for browsing the user's Nextcloud/WebDAV root in the folder picker.
+     */
+    fun buildWebDavRootUrl(serverUrl: String, username: String): String {
         var base = serverUrl.trim().trimEnd('/')
         if (base.isEmpty()) return ""
         if (!base.startsWith("http://", ignoreCase = true) && !base.startsWith("https://", ignoreCase = true)) {
             base = "https://$base"
         }
-        val cleanFolder = remoteFolder.trim().trim('/').split('/').filter { it.isNotBlank() && it != "." && it != ".." }
-            .joinToString("/") { encodePathSegment(it) }
-
         val lower = base.lowercase()
         val isFullDav = lower.contains("/remote.php/dav/") || lower.contains("/remote.php/webdav") ||
             lower.contains("/dav/") || lower.contains("/webdav")
@@ -120,9 +128,21 @@ object SyncUrlHelper {
         val davRoot = if (isFullDav) {
             base
         } else {
+            val cleanBase = NextcloudProtocol.normalizeServerBase(base)
             val userSeg = encodePathSegment(username.trim())
-            if (userSeg.isNotEmpty()) "$base/remote.php/dav/files/$userSeg" else base
+            if (userSeg.isNotEmpty()) "$cleanBase/remote.php/dav/files/$userSeg" else cleanBase
         }
+        return "$davRoot/"
+    }
+
+    fun buildWebDavBaseUrl(serverUrl: String, username: String, remoteFolder: String): String {
+        val rootWithSlash = buildWebDavRootUrl(serverUrl, username)
+        if (rootWithSlash.isEmpty()) return ""
+        val davRoot = rootWithSlash.trimEnd('/')
+        val cleanFolder = normalizeRemoteFolder(remoteFolder)
+            .split('/')
+            .filter { it.isNotBlank() }
+            .joinToString("/") { encodePathSegment(it) }
 
         val joined = if (cleanFolder.isEmpty()) {
             davRoot
@@ -134,9 +154,32 @@ object SyncUrlHelper {
         return "$joined/"
     }
 
+    /**
+     * Returns the first URL path segment index that should be created via `MKCOL`.
+     * Handles root and subpath Nextcloud deployments (e.g. `/nextcloud/remote.php/dav/files/alice/ZNotes`).
+     */
+    fun davMkcolStartSegmentIndex(segments: List<String>): Int {
+        for (i in 0..segments.size - 4) {
+            if (segments[i].equals("remote.php", ignoreCase = true) &&
+                segments[i + 1].equals("dav", ignoreCase = true) &&
+                segments[i + 2].equals("files", ignoreCase = true)
+            ) {
+                return i + 4
+            }
+        }
+        for (i in 0..segments.size - 2) {
+            if (segments[i].equals("remote.php", ignoreCase = true) &&
+                segments[i + 1].equals("webdav", ignoreCase = true)
+            ) {
+                return i + 2
+            }
+        }
+        return (segments.size - 2).coerceAtLeast(0)
+    }
+
     fun resolveChildUrl(baseUrlWithSlash: String, relPath: String): String {
         val base = if (baseUrlWithSlash.endsWith("/")) baseUrlWithSlash else "$baseUrlWithSlash/"
-        val encoded = relPath.trim('/').split('/').filter { it.isNotBlank() }
+        val encoded = relPath.trim('/').split('/').filter { it.isNotBlank() && it != "." && it != ".." }
             .joinToString("/") { encodePathSegment(it) }
         return base + encoded
     }
