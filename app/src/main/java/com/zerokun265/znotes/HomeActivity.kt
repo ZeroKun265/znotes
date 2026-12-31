@@ -65,6 +65,7 @@ class HomeActivity : AppCompatActivity() {
     private var library: Library = Library()
     private val ioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private var initialLibraryLoaded = false
+    private var autoSyncTriggeredThisLaunch = false
     private var pendingIncomingImport: Pair<Uri, ImportType>? = null
     private val navStack = ArrayDeque<String>()
 
@@ -159,6 +160,7 @@ class HomeActivity : AppCompatActivity() {
         } else {
             appSettings = latest
             ThemeHelper.applyWindowFlags(this, appSettings)
+            invalidateOptionsMenu()
             reload()
         }
     }
@@ -626,6 +628,19 @@ class HomeActivity : AppCompatActivity() {
                     pendingIncomingImport = null
                     runImport(uri, type)
                 }
+                if (!autoSyncTriggeredThisLaunch && appSettings.syncAutoOnLaunch && CloudSyncManager.isConfigured(appSettings)) {
+                    autoSyncTriggeredThisLaunch = true
+                    CloudSyncManager.syncNowAsync(this) { res ->
+                        if (isFinishing || isDestroyed) return@syncNowAsync
+                        res.onSuccess { report ->
+                            appSettings = settingsStore.load()
+                            if (report.totalChanges > 0) {
+                                Toast.makeText(this, CloudSyncManager.formatReportSummary(this, report), Toast.LENGTH_SHORT).show()
+                                reload()
+                            }
+                        }
+                    }
+                }
             }
         }.start()
     }
@@ -1032,9 +1047,15 @@ class HomeActivity : AppCompatActivity() {
             }
         }
         menu.add(0, 105, 1, getString(R.string.action_select)).apply { setIcon(R.drawable.ic_select); setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS) }
-        menu.add(0, 108, 2, getString(R.string.global_search_menu))
-        menu.add(0, 107, 3, getString(R.string.trash_bin))
-        menu.add(0, 103, 4, getString(R.string.settings_title)).apply { setIcon(R.drawable.ic_settings); setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS) }
+        if (CloudSyncManager.isConfigured(appSettings)) {
+            menu.add(0, 109, 2, getString(R.string.sync_now_title)).apply {
+                setIcon(R.drawable.ic_cloud)
+                setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+            }
+        }
+        menu.add(0, 108, 3, getString(R.string.global_search_menu))
+        menu.add(0, 107, 4, getString(R.string.trash_bin))
+        menu.add(0, 103, 5, getString(R.string.settings_title)).apply { setIcon(R.drawable.ic_settings); setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS) }
         return true
     }
 
@@ -1043,6 +1064,12 @@ class HomeActivity : AppCompatActivity() {
             103 -> settingsLauncher.launch(Intent(this, SettingsActivity::class.java))
             104 -> { selectedKeys.clear(); adapter.currentItems().forEach { selectedKeys.add(it.key) }; render() }
             105 -> enterSelectionMode(null)
+            109 -> SyncUiHelper.runSyncWithDialog(this) { res ->
+                if (!isFinishing && !isDestroyed && res.isSuccess) {
+                    appSettings = settingsStore.load()
+                    reload()
+                }
+            }
             108 -> openGlobalSearch()
             106 -> NotebookDialogs.showDeleteConfirm(this, getString(R.string.empty_trash_title), getString(R.string.empty_trash_msg)) {
                 val ids = library.emptyTrash()

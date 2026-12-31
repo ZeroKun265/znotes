@@ -13,6 +13,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -27,6 +28,8 @@ import com.zerokun265.znotes.core.ColorTheme
 import com.zerokun265.znotes.core.OcrModelCatalog
 import com.zerokun265.znotes.core.PalmRejectionMode
 import com.zerokun265.znotes.core.StylusGestureAction
+import com.zerokun265.znotes.core.SyncConflictPolicy
+import com.zerokun265.znotes.core.SyncProviderType
 import com.zerokun265.znotes.core.TrashRetention
 import com.zerokun265.znotes.core.ViewMode
 
@@ -54,6 +57,9 @@ class SettingsActivity : AppCompatActivity() {
     }
     private val importSettingsLauncher = registerForActivityResult(OpenDocument()) { uri ->
         if (uri != null) runSettingsProfileImport(uri)
+    }
+    private val pickSyncFolderLauncher = registerForActivityResult(OpenDocumentTree()) { uri ->
+        if (uri != null) handleLocalSyncFolderPicked(uri)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -226,17 +232,149 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun addCloudBackupSection(col: LinearLayout, ui: SettingsUiBuilder) {
         col.addView(ui.sectionHeader(getString(R.string.section_cloud)))
+        val syncActive = CloudSyncManager.isConfigured(settings)
         col.addView(ui.sectionCard {
+            if (syncActive) {
+                addView(ui.actionRow(
+                    getString(R.string.sync_now_title),
+                    SyncUiHelper.formatLastSyncSubtitle(this@SettingsActivity, settings),
+                    R.drawable.ic_cloud
+                ) {
+                    SyncUiHelper.runSyncWithDialog(this@SettingsActivity) {
+                        settings = store.load()
+                        populateSections()
+                    }
+                })
+                addView(ui.divider())
+            }
+
+            val webDavSub = if (settings.syncProvider == SyncProviderType.WEBDAV && settings.syncWebDavUrl.isNotBlank()) {
+                getString(R.string.sync_connected_sub, settings.syncWebDavUrl)
+            } else {
+                getString(R.string.not_connected)
+            }
+            addView(ui.actionRow(getString(R.string.sync_webdav_title), webDavSub, R.drawable.ic_cloud) {
+                SyncUiHelper.showWebDavConfigDialog(
+                    context = this@SettingsActivity,
+                    settings = settings,
+                    onSave = { url, user, pass, folder ->
+                        val targetChanged = settings.syncProvider != SyncProviderType.WEBDAV ||
+                            settings.syncWebDavUrl != url || settings.syncWebDavRemoteFolder != folder
+                        CloudSyncManager.saveWebDavPassword(this@SettingsActivity, pass)
+                        if (targetChanged) CloudSyncManager.resetSyncState(this@SettingsActivity)
+                        updateSettings(
+                            settings.copy(
+                                syncProvider = SyncProviderType.WEBDAV,
+                                syncWebDavUrl = url,
+                                syncWebDavUsername = user,
+                                syncWebDavRemoteFolder = folder,
+                                syncLastStatus = ""
+                            ),
+                            recreateUi = true
+                        )
+                        Toast.makeText(this@SettingsActivity, getString(R.string.sync_configured_toast), Toast.LENGTH_SHORT).show()
+                    },
+                    onDisconnect = {
+                        CloudSyncManager.clearStateAndCredentials(this@SettingsActivity)
+                        updateSettings(
+                            settings.copy(
+                                syncProvider = SyncProviderType.NONE,
+                                syncLastTimestampMs = 0L,
+                                syncLastStatus = ""
+                            ),
+                            recreateUi = true
+                        )
+                        Toast.makeText(this@SettingsActivity, getString(R.string.sync_disconnected_toast), Toast.LENGTH_SHORT).show()
+                    }
+                )
+            })
+            addView(ui.divider())
+
+            val localSub = if (settings.syncProvider == SyncProviderType.LOCAL_FOLDER && settings.syncLocalFolderUri.isNotBlank()) {
+                getString(R.string.sync_connected_sub, settings.syncLocalFolderLabel.ifBlank { settings.syncLocalFolderUri })
+            } else {
+                getString(R.string.sync_local_folder_sub)
+            }
+            addView(ui.actionRow(getString(R.string.sync_local_folder_title), localSub, R.drawable.ic_folder) {
+                if (settings.syncProvider == SyncProviderType.LOCAL_FOLDER && settings.syncLocalFolderUri.isNotBlank()) {
+                    MaterialAlertDialogBuilder(this@SettingsActivity)
+                        .setTitle(getString(R.string.sync_local_folder_title))
+                        .setItems(
+                            arrayOf(
+                                getString(R.string.sync_change_folder),
+                                getString(R.string.sync_disconnect)
+                            )
+                        ) { _, which ->
+                            if (which == 0) {
+                                pickSyncFolderLauncher.launch(null)
+                            } else {
+                                CloudSyncManager.resetSyncState(this@SettingsActivity)
+                                updateSettings(
+                                    settings.copy(
+                                        syncProvider = SyncProviderType.NONE,
+                                        syncLocalFolderUri = "",
+                                        syncLocalFolderLabel = "",
+                                        syncLastTimestampMs = 0L,
+                                        syncLastStatus = ""
+                                    ),
+                                    recreateUi = true
+                                )
+                                Toast.makeText(this@SettingsActivity, getString(R.string.sync_disconnected_toast), Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        .setNegativeButton(getString(R.string.cancel), null)
+                        .show()
+                } else {
+                    pickSyncFolderLauncher.launch(null)
+                }
+            })
+            addView(ui.divider())
+
+            if (syncActive) {
+                addView(ui.switchRow(
+                    getString(R.string.sync_auto_launch),
+                    getString(R.string.sync_auto_launch_sub),
+                    settings.syncAutoOnLaunch,
+                    R.drawable.ic_restore
+                ) { updateSettings(settings.copy(syncAutoOnLaunch = it), recreateUi = false) })
+                addView(ui.divider())
+                addView(ui.switchRow(
+                    getString(R.string.sync_auto_save),
+                    getString(R.string.sync_auto_save_sub),
+                    settings.syncAutoOnSave,
+                    R.drawable.ic_cloud
+                ) { updateSettings(settings.copy(syncAutoOnSave = it), recreateUi = false) })
+                addView(ui.divider())
+                addView(ui.switchRow(
+                    getString(R.string.sync_include_settings),
+                    getString(R.string.sync_include_settings_sub),
+                    settings.syncIncludeSettings,
+                    R.drawable.ic_palette
+                ) { updateSettings(settings.copy(syncIncludeSettings = it), recreateUi = false) })
+                addView(ui.divider())
+                addView(ui.actionRow(
+                    getString(R.string.sync_conflict_policy_title),
+                    SyncUiHelper.conflictPolicyLabel(this@SettingsActivity, settings.syncConflictPolicy),
+                    R.drawable.ic_merge
+                ) {
+                    SettingsDialogs.pickEnum(
+                        this@SettingsActivity,
+                        getString(R.string.sync_conflict_policy_title),
+                        SyncConflictPolicy.entries.map { it to SyncUiHelper.conflictPolicyLabel(this@SettingsActivity, it) },
+                        settings.syncConflictPolicy
+                    ) { chosen ->
+                        updateSettings(settings.copy(syncConflictPolicy = chosen), recreateUi = true)
+                    }
+                })
+                addView(ui.divider())
+            }
+
             addView(ui.actionRow("Google Drive", getString(R.string.not_connected), R.drawable.ic_cloud) {
                 SettingsDialogs.showCloudPlaceholder(this@SettingsActivity, "Google Drive", getString(R.string.cloud_gdrive_detail))
             })
             addView(ui.divider())
             addView(ui.actionRow("Microsoft OneDrive", getString(R.string.not_connected), R.drawable.ic_cloud) {
                 SettingsDialogs.showCloudPlaceholder(this@SettingsActivity, "OneDrive", getString(R.string.cloud_onedrive_detail))
-            })
-            addView(ui.divider())
-            addView(ui.actionRow("Nextcloud (WebDAV)", getString(R.string.not_connected), R.drawable.ic_cloud) {
-                SettingsDialogs.showCloudPlaceholder(this@SettingsActivity, "Nextcloud", getString(R.string.cloud_nextcloud_detail))
             })
             addView(ui.divider())
             addView(ui.actionRow(getString(R.string.export_settings_profile), getString(R.string.export_settings_profile_sub), R.drawable.ic_export) {
@@ -262,6 +400,27 @@ class SettingsActivity : AppCompatActivity() {
                 }
             })
         })
+    }
+
+    private fun handleLocalSyncFolderPicked(uri: android.net.Uri) {
+        val flags = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+            android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        runCatching { contentResolver.takePersistableUriPermission(uri, flags) }
+        val label = uri.lastPathSegment?.substringAfterLast(':')?.substringAfterLast('/')
+            ?.ifBlank { uri.lastPathSegment } ?: getString(R.string.sync_local_folder_title)
+        if (settings.syncProvider != SyncProviderType.LOCAL_FOLDER || settings.syncLocalFolderUri != uri.toString()) {
+            CloudSyncManager.resetSyncState(this)
+        }
+        updateSettings(
+            settings.copy(
+                syncProvider = SyncProviderType.LOCAL_FOLDER,
+                syncLocalFolderUri = uri.toString(),
+                syncLocalFolderLabel = label,
+                syncLastStatus = ""
+            ),
+            recreateUi = true
+        )
+        Toast.makeText(this, getString(R.string.sync_configured_toast), Toast.LENGTH_SHORT).show()
     }
 
     private fun addStylusSection(col: LinearLayout, ui: SettingsUiBuilder) {

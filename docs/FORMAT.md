@@ -9,6 +9,8 @@ App data under filesDir:
     custom_templates/     user-imported custom template PNGs + manifest.json
     custom_covers/        user-imported custom cover PNGs + manifest.json
     stickers/             user-imported custom sticker PNGs + manifest.json
+    sync_state.json       local 3-way sync base snapshot (per-file SHA-256 + base library JSON)
+    sync_credentials.json private local WebDAV password (never exported in settings profiles)
 
 library.json
     {"version":1,

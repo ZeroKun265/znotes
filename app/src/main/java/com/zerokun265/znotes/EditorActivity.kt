@@ -128,6 +128,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
     private var noteTitle = ""
     private var doc: NotebookDoc = NotebookDoc()
     private var dirty = false
+    private var sessionHadEdits = false
     private var unlocked = false
     private var pendingTargetPage = -1
     private var primaryLoadGen = 0L
@@ -2386,6 +2387,7 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
 
     private fun saveAsync(targetId: String?, snapshot: NotebookDoc, updateThumbnail: Boolean = false) {
         val id = targetId ?: return
+        sessionHadEdits = true
         executeSave {
             store.saveDoc(id, snapshot)
             if (updateThumbnail) {
@@ -2421,7 +2423,13 @@ class EditorActivity : AppCompatActivity(), EditorSettingsCallbacks {
         if (::inlineTextOverlay.isInitialized) inlineTextOverlay.commitAndClose()
         if (::videoContainer.isInitialized) VideoStudyDialog.pauseInside(videoContainer)
         super.onPause()
+        val hadPending = dirty || splitDirty || sessionHadEdits
         persistIfDirty()
+        if (hadPending && appSettings.syncAutoOnSave && CloudSyncManager.isConfigured(appSettings)) {
+            sessionHadEdits = false
+            val appCtx = applicationContext
+            executeSave { CloudSyncManager.syncNowAsync(appCtx) }
+        }
     }
 
     override fun onDestroy() {
