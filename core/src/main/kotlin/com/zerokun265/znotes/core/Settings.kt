@@ -302,7 +302,23 @@ data class AppSettings(
     val ocrLanguage: String = "auto",
     val ocrCustomShorthands: Map<String, String> = OcrFuzzyCleaner.DEFAULT_SHORTHANDS,
     val ocrBackgroundIndexing: Boolean = false,
-    val latexToolMigrated: Boolean = false
+    val latexToolMigrated: Boolean = false,
+    val syncProvider: SyncProviderType = SyncProviderType.NONE,
+    val syncWebDavUrl: String = "",
+    val syncWebDavUsername: String = "",
+    val syncWebDavRemoteFolder: String = "ZNotes",
+    val syncLocalFolderUri: String = "",
+    val syncLocalFolderLabel: String = "",
+    val syncGoogleDriveEmail: String = "",
+    val syncGoogleDriveFolderId: String = "",
+    val syncGoogleDriveFolderName: String = "ZNotes",
+    val syncAutoOnLaunch: Boolean = false,
+    val syncAutoOnSave: Boolean = false,
+    val syncIncludeSettings: Boolean = true,
+    val syncConflictPolicy: SyncConflictPolicy = SyncConflictPolicy.KEEP_BOTH,
+    val syncLastTimestampMs: Long = 0L,
+    val syncLastStatus: String = "",
+    val hasCompletedFirstSetup: Boolean = false
 ) {
     fun effectiveGlobalQuickSizes(): List<Float> = globalQuickSizes.ifEmpty { listOf(3.0f, 6.0f, 16.0f) }
     /** Returns the unified global list of editable palettes (merging any legacy customPalettes). */

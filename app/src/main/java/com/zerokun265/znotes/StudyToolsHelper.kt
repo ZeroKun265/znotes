@@ -730,13 +730,13 @@ object StudyToolsHelper {
         }
         fmtRow.addView(colorDot)
 
-        val sizeLabel = TextView(context).apply { text = "Font size: ${fontSize}pt"; textSize = 12f }
+        val sizeLabel = TextView(context).apply { text = context.getString(R.string.font_size_pt, fontSize); textSize = 12f }
         val sizeBar = SeekBar(context).apply {
             max = 50
             progress = fontSize - 14
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                    fontSize = 14 + p; sizeLabel.text = "Font size: ${fontSize}pt"
+                    fontSize = 14 + p; sizeLabel.text = context.getString(R.string.font_size_pt, fontSize)
                 }
                 override fun onStartTrackingTouch(sb: SeekBar?) = Unit
                 override fun onStopTrackingTouch(sb: SeekBar?) = Unit
@@ -752,9 +752,9 @@ object StudyToolsHelper {
             addView(sizeBar)
         }
         MaterialAlertDialogBuilder(context)
-            .setTitle(if (existing == null) "Add Text Box" else "Edit Text Box")
+            .setTitle(context.getString(if (existing == null) R.string.add_text_box else R.string.edit_text_box))
             .setView(body)
-            .setPositiveButton("Save") { _, _ ->
+            .setPositiveButton(context.getString(R.string.save)) { _, _ ->
                 val txt = input.text.toString().trim()
                 if (txt.isNotEmpty()) {
                     val obj = (existing ?: PageObject(
@@ -776,7 +776,7 @@ object StudyToolsHelper {
                     onSave(obj)
                 }
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(context.getString(R.string.cancel), null)
             .show()
     }
 
@@ -837,9 +837,9 @@ object StudyToolsHelper {
         }
 
         MaterialAlertDialogBuilder(context)
-            .setTitle(if (existing == null) "Add Sticky Note" else "Edit Sticky Note")
+            .setTitle(context.getString(if (existing == null) R.string.add_sticky_note else R.string.edit_sticky_note))
             .setView(body)
-            .setPositiveButton("Save") { _, _ ->
+            .setPositiveButton(context.getString(R.string.save)) { _, _ ->
                 val txt = input.text.toString().trim()
                 if (txt.isNotEmpty()) {
                     val obj = (existing ?: PageObject(
@@ -855,7 +855,7 @@ object StudyToolsHelper {
                     onSave(obj)
                 }
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(context.getString(R.string.cancel), null)
             .show()
     }
 
@@ -993,10 +993,10 @@ object StudyToolsHelper {
             addView(timeLabel); addView(row)
         }
         MaterialAlertDialogBuilder(context)
-            .setTitle("Study Timer")
+            .setTitle(context.getString(R.string.es_study_timer))
             .setView(body)
             .setOnDismissListener { running = false; handler.removeCallbacks(tick) }
-            .setPositiveButton("Close", null)
+            .setPositiveButton(context.getString(R.string.close), null)
             .show()
     }
 }

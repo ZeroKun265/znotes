@@ -4,19 +4,26 @@ ZNotes is a free, open-source handwriting and PDF note-taking app for Android ta
 
 I started building it because I wanted an offline Android note app with tablet features (proper stylus/palm rejection, infinite whiteboards, good PDF annotation, study tape, split screen, etc.) without subscriptions, accounts, or locked-in proprietary file formats. It takes a lot of feature inspiration from FreeNotes while sticking to Material You and staying completely FOSS.
 
-> **Status:** `v0.3` release. The app is usable day-to-day, offline-first, and bug reports/feedback are welcome.
+> **Status:** `v0.4` release. The app is usable day-to-day, offline-first with optional FOSS cloud/folder sync, and bug reports/feedback are welcome.
 
 ## What it does
 
 - **Notebooks & Infinite Whiteboards**
-  - Multi-page notebooks with customizable templates (plain, dots, grid, ruled, Cornell, music staff, weekly), configurable spacing and colors, writable covers, and a quick-hide toggle for the background pattern.
+  - Multi-page notebooks with built-in and custom imported image/PDF templates & covers (plain, dots, grid, ruled, Cornell, music staff, weekly), configurable spacing and colors, writable covers, hierarchical Outline / Table of Contents editor, and a quick-hide toggle for the background pattern.
   - Unbounded whiteboards for freeform diagrams and mind maps.
   - Per-notebook remembered position (reopens on the page, zoom, and scroll offset where you left off).
 - **Writing & Drawing Tools**
   - Fountain pen, ballpoint, textured pencil, highlighter (Multiply, Screen, or Normal blend modes), study tape (with patterns and tap-to-reveal), laser pointer (persists while held, fades on lift), shapes (with gradients, alpha transparency, borders, and shadows), and lasso selection.
+  - Layer-scoped **Z-Ordering** (bring forward / send backward / bring to front / send to back, including placing objects above or below ink).
   - Multiple presets per tool with custom icon colors, global shared color palettes, stroke stabilization, shape recognition (lines, arcs, circles, ellipses, polygons, stars), and a calibrated rotatable ruler.
   - Non-destructive precision eraser (works on ink, highlighters, study tape, and shapes) plus whole-stroke erasing and target filters.
   - Layers per page (show/hide, lock, merge, layer-scoped editing).
+- **Two-Way Cloud & Local Folder Sync (100% FOSS)**
+  - Conflict-safe 3-way synchronization of individual `.onote` files, `library.json`, custom templates/covers/stickers, and portable preferences (keeping stylus bindings, open tabs, and credentials device-local).
+  - **Nextcloud / WebDAV** — official Nextcloud Login Flow v2 browser sign-in (supports 2FA, passkeys, SSO, automatic App Password revocation on disconnect) + Manual WebDAV + interactive remote folder browser & creator.
+  - **Google Drive** — zero-Play-Services OAuth 2.0 PKCE sign-in with privacy-scoped `drive.file` access, automatic deep-link return, and interactive Drive folder picker.
+  - **Local Sync Folder (SAF)** — sync directly into any device folder for Syncthing, FolderSync, or external storage.
+  - First-boot onboarding screen, Android Keystore (`AES/GCM`) encrypted credentials, configurable conflict resolution (`Keep Both`, `Newest Wins`, `This Device`, `Remote`), and optional auto-sync on launch and after editing.
 - **Offline OCR & Math → LaTeX**
   - Recognize handwritten notes or imported images into editable text using downloadable local ONNX models (PP-OCRv5 Mobile/Server Latin, Full Multilingual, English) with configurable fuzzy STEM cleanup and custom shorthand/abbreviation rules.
   - Convert handwritten or image math formulas into crisp high-DPI **LaTeX (SVG)** objects via downloadable local ONNX models (Pix2Text MFR 1.5, UniMERNet Small INT8, TeXlet INT8) rendered 100% offline with bundled MathJax 3 — with live formula editing, customizable formula color & recoloring, and one-tap copy for raw LaTeX or Obsidian `$$...$$`.
@@ -31,12 +38,13 @@ I started building it because I wanted an offline Android note app with tablet f
   - Built-in split screen (horizontal or vertical, resizable, flippable), including live-synced "reading in duplicate" when viewing two parts of the same note at once.
   - Up to 900% zoom with two-finger pan/zoom and momentum scrolling, plus a distraction-free reading mode.
 - **Imports, Exports & Library**
-  - Import PDFs (vector-sharp on zoom, with Table of Contents/outlines), EPUBs, images, SVGs, and FreeNotes archives.
-  - Export to PDF, PNG, single-page or multi-page SVG, or `.onote`, respecting Smart Dark paper mode.
-  - Folders with a collapsible sidebar tree, color tags, search, grid/list/custom drag sorting, favorites, batch actions (move, duplicate, tag, merge notebooks, delete), trash bin with configurable auto-cleanup, and full device ZIP backups.
-- **Stylus & Customization**
-  - Palm rejection, hover rejection, hold-still-to-erase, and hardware stylus button detection (including hold-to-erase and optional double-click trigger).
-  - Light, Dark, and True Black (OLED) modes, 12 Material color themes, 8 switchable app icons, and English + Italian localization.
+  - Import PDFs (vector-sharp on zoom, with Table of Contents/outlines and searchable PDF text extraction), EPUBs, images, SVGs, and FreeNotes archives.
+  - Export to PDF, PNG, single-page or multi-page SVG, or `.onote`, with custom page ranges, annotation toggle, and Smart Dark paper mode support.
+  - Global fuzzy & filtered library search across titles, outlines, text, sticky notes, LaTeX, PDF text, and opt-in offline handwriting OCR page indexing.
+  - Folders with a collapsible sidebar tree, color tags, grid/list/custom drag sorting, favorites, batch actions (move, duplicate, tag, merge notebooks, delete), trash bin with configurable auto-cleanup, standalone settings profile export/import, and full device ZIP backups.
+- **Stylus, Keyboard & Customization**
+  - Palm rejection, hover rejection, hold-still-to-erase, hardware stylus button detection + interactive Stylus Event Debugger, and hardware keyboard shortcuts.
+  - Light, Dark, and True Black (OLED) modes, 12 Material color themes, 8 switchable app icons, and complete English + Italian localization.
 
 ## The `.onote` open format
 
